@@ -10,7 +10,7 @@ from flask import Blueprint, jsonify
 from core.http_errors import error_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import func, case
-from models import db, User, SavedContent, Project, Task, processed_bookmark_clause
+from models import db, User, SavedContent, Project, Task
 from core import cache_keys
 from utils.redis_utils import redis_cache
 from core.logging_config import get_logger
@@ -19,6 +19,28 @@ from utils.timefmt import iso_utc
 logger = get_logger(__name__)
 
 dashboard_bp = Blueprint('dashboard', __name__, url_prefix='/api/dashboard')
+
+_UNREADABLE = ('FAILED_FETCH', 'FAILED', 'BLOCKED', 'DISALLOWED')
+STAGES = ('scraping', 'embedding', 'analyzing', 'analyzed', 'unreadable')
+
+
+def pipeline_stage():
+    """The one stage each bookmark is in, first match wins, so the stages always add up to the total.
+
+    The reconciler retries embeddings that are not SUCCESS and analyses that are PENDING or FAILED, so those
+    are still in progress. A page read with no text has nothing to analyse: it counts as unreadable.
+    """
+    scrape = func.coalesce(SavedContent.scrape_status, 'PENDING')
+    no_text = SavedContent.extracted_text.is_(None) | (SavedContent.extracted_text == '')
+    return case(
+        (SavedContent.analysis_status == 'SUCCESS', 'analyzed'),
+        (scrape.in_(_UNREADABLE), 'unreadable'),
+        (scrape == 'PENDING', 'scraping'),
+        (func.coalesce(SavedContent.embedding_status, 'PENDING') != 'SUCCESS', 'embedding'),
+        (no_text, 'unreadable'),
+        else_='analyzing',
+    )
+
 
 _DEFAULT_API_KEY_STATUS = {
     'has_api_key': False,
@@ -104,6 +126,7 @@ def get_dashboard_summary():
         week_ago = today - timedelta(days=7)
         last_week_start = week_ago - timedelta(days=7)
 
+        stage = pipeline_stage()
         stats_result = db.session.query(
             func.count(SavedContent.id).label('total_bookmarks'),
             func.sum(
@@ -115,31 +138,7 @@ def get_dashboard_summary():
                     else_=0
                 )
             ).label('bookmarks_last_week'),
-            func.sum(
-                case((processed_bookmark_clause(), 1), else_=0)
-            ).label('successful_bookmarks'),
-            # Work still to do, by stage. Stages only ever record PENDING/SUCCESS/FAILED*; the
-            # old RUNNING counters were always 0.
-            func.sum(
-                case((SavedContent.scrape_status == 'PENDING', 1), else_=0)
-            ).label('scraping_count'),
-            func.sum(
-                case(((SavedContent.scrape_status != 'PENDING') & (SavedContent.embedding_status == 'PENDING'), 1),
-                     else_=0)
-            ).label('embedding_count'),
-            func.sum(
-                case(((SavedContent.embedding_status == 'SUCCESS') & (SavedContent.analysis_status == 'PENDING')
-                      & SavedContent.extracted_text.isnot(None) & (SavedContent.extracted_text != ''), 1), else_=0)
-            ).label('analyzing_count'),
-            # Fetching ended without readable text (robots.txt, errors, a site that refuses us): nothing to
-            # embed or analyze, so these were in no counter and the stage counts did not add up to the total.
-            func.sum(
-                case(((SavedContent.scrape_status.in_(('FAILED_FETCH', 'FAILED', 'BLOCKED', 'DISALLOWED')))
-                      & (SavedContent.analysis_status != 'SUCCESS'), 1), else_=0)
-            ).label('unreadable_count'),
-            func.sum(
-                case((SavedContent.analysis_status == 'SUCCESS', 1), else_=0)
-            ).label('analyzed_count')
+            *[func.sum(case((stage == name, 1), else_=0)).label(f'{name}_count') for name in STAGES],
         ).filter(SavedContent.user_id == user_id).first()
 
         active_projects = db.session.query(func.count(Project.id)).filter_by(
@@ -149,17 +148,10 @@ def get_dashboard_summary():
         total_bookmarks = int(stats_result.total_bookmarks or 0)
         bookmarks_this_week = int(stats_result.bookmarks_this_week or 0)
         bookmarks_last_week = int(stats_result.bookmarks_last_week or 0)
-        successful_bookmarks = int(stats_result.successful_bookmarks or 0)
-
-        success_rate = (successful_bookmarks / total_bookmarks * 100) if total_bookmarks > 0 else 0
-
-        response_data['pipeline_stats'] = {
-            'scraping': int(stats_result.scraping_count or 0),
-            'embedding': int(stats_result.embedding_count or 0),
-            'analyzing': int(stats_result.analyzing_count or 0),
-            'analyzed': int(stats_result.analyzed_count or 0),
-            'unreadable': int(stats_result.unreadable_count or 0)
-        }
+        response_data['pipeline_stats'] = {name: int(getattr(stats_result, f'{name}_count') or 0) for name in STAGES}
+        # "Fully processed" is the Done stage over all bookmarks, so the two always agree.
+        done = response_data['pipeline_stats']['analyzed']
+        success_rate = (done / total_bookmarks * 100) if total_bookmarks > 0 else 0
 
         changes = stat_changes(bookmarks_this_week, bookmarks_last_week)
         response_data['stats'] = {
