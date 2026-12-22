@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import AskBookmarks from '../../components/AskBookmarks'
+import Ask from '../../pages/Ask'
 import api from '../../services/api'
 
 vi.mock('../../services/api', () => ({
@@ -25,6 +26,15 @@ const ANSWER = {
   used_passages: 6,
 }
 
+describe('Ask page copy', () => {
+  it('states once what answers are based on, without promising a source for every claim', () => {
+    // The model is asked to cite every claim, but nothing guarantees it: the page says only what holds.
+    render(<MemoryRouter><Ask /></MemoryRouter>)
+    expect(screen.getAllByText('Answers are written from pages you have saved and cite their sources.')).toHaveLength(1)
+    expect(screen.queryByText(/source for each claim|every answer cites/i)).not.toBeInTheDocument()
+  })
+})
+
 describe('AskBookmarks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -33,7 +43,7 @@ describe('AskBookmarks', () => {
   it('shows the empty state and fills the box from an example', async () => {
     const user = userEvent.setup()
     renderAsk()
-    expect(screen.getByText(/every answer cites the bookmarks/i)).toBeInTheDocument()
+    expect(screen.getByText('Ask about anything you have saved.')).toBeInTheDocument()
     const example = screen.getByRole('button', { name: /tuning postgres indexes/i })
     await user.click(example)
     expect(screen.getByLabelText(/ask a question/i)).toHaveValue(example.textContent)

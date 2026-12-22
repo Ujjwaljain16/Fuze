@@ -263,7 +263,7 @@ const AskBookmarks = () => {
         {!result && !error && !loading && (
           <div>
             <p className="max-w-[60ch] text-body text-muted">
-              Ask about anything you have saved. Every answer cites the bookmarks it came from.
+              Ask about anything you have saved.
             </p>
             <p className="mt-5 text-small font-medium text-ink">Try a question like</p>
             <ul className="mt-2 flex flex-col items-start gap-1">
