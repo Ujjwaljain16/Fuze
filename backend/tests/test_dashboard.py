@@ -75,3 +75,36 @@ def test_the_pipeline_counters_add_up_to_the_total(app, client, auth_headers, te
     stages = data['pipeline_stats']
     assert stages == {'scraping': 1, 'embedding': 1, 'analyzing': 1, 'analyzed': 2, 'unreadable': 3}
     assert sum(stages.values()) == len(rows) == data['stats']['total_bookmarks']['value']
+
+
+def test_every_bookmark_is_in_exactly_one_stage_and_the_rate_is_done_over_total(app, client, auth_headers, test_user):
+    """249 bookmarks showed stages adding up to 243, and "Fully processed" read 89% against 217 done (87%):
+    failed embeddings, failed analyses and pages read with no text were in no stage, a failed read still being
+    indexed was in two, and the rate counted bookmarks that were read and embedded, not done."""
+    from datetime import datetime
+    from models import db, SavedContent
+    now = datetime.utcnow()
+    rows = [  # (scrape, embedding, analysis, text) -> the one stage it belongs to
+        (('SUCCESS', 'SUCCESS', 'SUCCESS', 'text'), 'analyzed'),
+        (('DISALLOWED', 'SUCCESS', 'SUCCESS', None), 'analyzed'),        # analysed from its title and notes
+        (('SUCCESS', 'FAILED', 'PENDING', 'text'), 'embedding'),         # the reconciler retries the embedding
+        (('SUCCESS', 'SUCCESS', 'FAILED', 'text'), 'analyzing'),         # ...and the analysis
+        (('SUCCESS', 'SUCCESS', 'PENDING', ''), 'unreadable'),           # read, but no text came back
+        (('FAILED_FETCH', 'PENDING', 'PENDING', None), 'unreadable'),    # was counted as indexing too
+        (('PENDING', 'PENDING', 'FAILED', None), 'scraping'),
+    ]
+    with app.app_context():
+        SavedContent.query.filter_by(user_id=test_user['id']).delete()
+        for i, ((scrape, embedding, analysis, text), _) in enumerate(rows):
+            db.session.add(SavedContent(user_id=test_user['id'], url=f'https://e.com/stage/{i}', title=f't{i}',
+                                        saved_at=now, scrape_status=scrape, embedding_status=embedding,
+                                        analysis_status=analysis, extracted_text=text))
+        db.session.commit()
+
+    data = client.get('/api/dashboard/summary', headers=auth_headers).json
+    stages = data['pipeline_stats']
+    expected = {stage: sum(1 for _, s in rows if s == stage)
+                for stage in ('scraping', 'embedding', 'analyzing', 'analyzed', 'unreadable')}
+    assert stages == expected
+    assert sum(stages.values()) == len(rows) == data['stats']['total_bookmarks']['value']
+    assert data['stats']['success_rate']['value'] == round(stages['analyzed'] / len(rows) * 100, 1)

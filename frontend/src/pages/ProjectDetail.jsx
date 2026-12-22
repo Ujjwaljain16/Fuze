@@ -244,7 +244,7 @@ const ProjectDetail = () => {
   if (loading) {
     return (
       <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
-        <div className="max-w-[880px]" role="status" aria-label="Loading the project">
+        <div className="mx-auto max-w-[880px]" role="status" aria-label="Loading the project">
           {backLink}
           <Skeleton className="mt-4 h-7 w-1/2" />
           <Skeleton className="mt-3 h-4 w-3/4" />
@@ -281,7 +281,7 @@ const ProjectDetail = () => {
 
   return (
     <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
-      <div className="max-w-[880px]">
+      <div className="mx-auto max-w-[880px]">
         {backLink}
         <header className="mt-3">
           <h1 className="text-heading font-semibold tracking-[-0.01em] text-ink">{project.title}</h1>
