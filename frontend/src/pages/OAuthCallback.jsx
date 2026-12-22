@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { completeOAuth, readOAuthRedirect } from '../services/oauth'
 import { getSafeInternalRedirect } from '../utils/urlSafety'
+import { buttonClass, cx } from '../components/ui/classes'
 
 const EXCHANGE_LOCK_KEY = 'oauth_exchange_in_progress'
 
@@ -54,24 +56,25 @@ export default function OAuthCallback() {
   }, [])
 
   return (
-    <div className="flex items-center justify-center min-h-screen">
-      <div className="text-center p-8 max-w-md">
+    <div className="page flex min-h-screen items-center justify-center px-4">
+      <div className="max-w-[400px]" role={error ? 'alert' : 'status'}>
         {error ? (
-          <div>
-            <h2 className="text-xl font-semibold mb-2">
-              {errorCode === 'account_link_required' ? 'You already have an account' : 'Authentication Error'}
-            </h2>
-            <p className="text-sm text-red-400">{error}</p>
-            <div className="mt-4">
-              <a href="/login" className="text-cyan-400">
-                {errorCode === 'account_link_required' ? 'Sign in with your password' : 'Return to login'}
-              </a>
-            </div>
-          </div>
+          <>
+            <h1 className="text-title font-semibold text-ink">
+              {errorCode === 'account_link_required' ? 'You already have an account' : 'Google sign-in didn’t finish'}
+            </h1>
+            <p className="mt-2 text-body text-muted">{error}</p>
+            <a href="/login" className={cx(buttonClass({ variant: 'primary' }), 'mt-5')}>
+              {errorCode === 'account_link_required' ? 'Log in with your password' : 'Back to log in'}
+            </a>
+          </>
         ) : (
-          <div>
-            <h2 className="text-xl font-semibold mb-2">Signing you in...</h2>
-            <p className="text-sm text-gray-400">Completing authentication, you will be redirected shortly.</p>
+          <div className="flex items-center gap-3">
+            <Loader2 aria-hidden="true" className="size-5 animate-spin text-faint motion-reduce:animate-none" />
+            <div>
+              <h1 className="text-body font-semibold text-ink">Signing you in</h1>
+              <p className="text-small text-muted">You’ll be taken to Fuze in a moment.</p>
+            </div>
           </div>
         )}
       </div>
