@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, useContext, useState, useCallback, useRef } from 'react'
 import { CheckCircle, XCircle, AlertCircle, X } from 'lucide-react'
 
 const ToastContext = createContext()
@@ -14,17 +14,21 @@ export const useToast = () => {
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([])
+  const nextId = useRef(0)
 
   const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(toast => toast.id !== id))
   }, [])
 
   const addToast = useCallback(({ type = 'info', message, duration = 5000 }) => {
-    const id = Date.now()
+    nextId.current += 1
+    const id = nextId.current
     const newToast = { id, type, message, duration }
-    
-    setToasts(prev => [...prev, newToast])
-    
+
+    // The same failure is often reported by more than one caller at once (and twice in development,
+    // where effects run twice); one toast per message is enough.
+    setToasts(prev => (prev.some(t => t.type === type && t.message === message) ? prev : [...prev, newToast]))
+
     if (duration > 0) {
       setTimeout(() => {
         removeToast(id)
