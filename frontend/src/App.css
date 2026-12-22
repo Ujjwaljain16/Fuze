@@ -99,19 +99,6 @@ body:has(.page),
   }
 }
 
-/* Login page: full black background */
-.main-content:has(div[data-login-page="true"]),
-.app-container:has(.main-content > div[data-login-page="true"]),
-.App:has(div[data-login-page="true"]),
-body:has(div[data-login-page="true"]),
-html:has(div[data-login-page="true"]) {
-  background-color: #000;
-}
-
-.main-content:has(div[data-login-page="true"]) {
-  padding: 0;
-}
-
 /* Logo used in the headers of pages not yet moved to the new design */
 .logo-container {
   display: flex;
