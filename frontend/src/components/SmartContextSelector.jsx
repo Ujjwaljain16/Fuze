@@ -178,7 +178,7 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
   const taskContext = (task, project) => ({
     type: 'task',
     id: task.id,
-    projectId: project.id,
+    project_id: project.id,
     title: task.title,
     description: task.description,
     projectTitle: project.title,
@@ -308,8 +308,8 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
                                             onClick={() => handleSelectContext({
                                               type: 'subtask',
                                               id: subtask.id,
-                                              taskId: task.id,
-                                              projectId: project.id,
+                                              task_id: task.id,
+                                              project_id: project.id,
                                               title: subtask.title,
                                               description: subtask.description,
                                               taskTitle: task.title,
