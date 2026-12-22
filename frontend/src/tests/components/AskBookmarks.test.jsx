@@ -86,11 +86,13 @@ describe('AskBookmarks', () => {
     const user = userEvent.setup()
     renderAsk()
     await askQuestion(user)
-    const toggles = await screen.findAllByRole('button', { name: /show passage/i })
+    // The first source starts open; the second is collapsed until asked for.
+    const toggle = await screen.findByRole('button', { name: /show passage/i })
     expect(screen.queryByText('IVFFlat needs lists chosen at build time.', { selector: 'blockquote' })).not.toBeInTheDocument()
-    await user.click(toggles[1])
+    await user.click(toggle)
     expect(screen.getByText('IVFFlat needs lists chosen at build time.', { selector: 'blockquote' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /hide passage/i })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('button', { name: /hide passage/i }).map((b) => b.getAttribute('aria-expanded')))
+      .toEqual(['true', 'true'])
   })
 
   it('lists a page once, with every passage that was cited from it', async () => {
@@ -115,7 +117,8 @@ describe('AskBookmarks', () => {
     // the answer still has a chip for every citation
     expect(within(screen.getByTestId('ask-answer')).getAllByRole('link')).toHaveLength(3)
 
-    await user.click(within(rows[0]).getByRole('button', { name: /show 2 passages/i }))
+    // the first source is open from the start, with both of its passages
+    expect(within(rows[0]).getByRole('button', { name: /hide 2 passages/i })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('A curated list of Docker resources.', { selector: 'blockquote' })).toBeInTheDocument()
     expect(screen.getByText('Docker Engine is a portable runtime.', { selector: 'blockquote' })).toBeInTheDocument()
     expect(within(rows[1]).getByRole('button', { name: /show passage$/i })).toBeInTheDocument()   // a single passage keeps its label
@@ -194,9 +197,62 @@ describe('AskBookmarks', () => {
     const user = userEvent.setup()
     renderAsk()
     await askQuestion(user)
-    await user.click(await screen.findByRole('button', { name: /show passage/i }))
+    await screen.findByRole('button', { name: /hide passage/i })   // the only source starts open
     const marks = document.querySelectorAll('blockquote mark')
     expect(marks).toHaveLength(1)
     expect(marks[0]).toHaveTextContent('A checkpoint later copies the log back into the main database file.')
+  })
+})
+
+describe('AskBookmarks citation numbers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('numbers an answer that cites only passage 2 as 1, and the chip still opens passage 2', async () => {
+    api.post.mockResolvedValueOnce({ data: {
+      answer: 'Raise ef_search for recall [2].',
+      citations: [{ n: 2, bookmark_id: 12, title: 'HNSW tuning', url: 'https://example.com/hnsw', snippet: 'Raise ef_search to trade speed for recall.' }],
+      used_passages: 6,
+    } })
+    const user = userEvent.setup()
+    renderAsk()
+    await askQuestion(user)
+
+    const chip = await screen.findByRole('link', { name: 'Source 1: HNSW tuning' })
+    expect(chip).toHaveTextContent(/^1$/)
+    expect(chip).toHaveAttribute('href', 'https://example.com/hnsw')
+    expect(screen.queryByRole('link', { name: /^Source 2/ })).not.toBeInTheDocument()
+
+    const sources = screen.getByRole('list', { name: 'Sources' })
+    expect(within(sources).getByTestId('source-numbers')).toHaveTextContent(/^1$/)
+    // the first cited source starts open, with its passage shown
+    expect(within(sources).getByRole('button', { name: /hide passage/i })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(sources).getByText(/trade speed for recall/)).toBeInTheDocument()
+  })
+
+  it('numbers citations by first appearance, and every chip opens its own source', async () => {
+    api.post.mockResolvedValueOnce({ data: {
+      answer: 'HNSW is faster [5]. IVFFlat needs lists [2]. Both need tuning [5].',
+      citations: [
+        { n: 5, bookmark_id: 15, title: 'HNSW guide', url: 'https://example.com/hnsw', snippet: 'HNSW is faster to query.' },
+        { n: 2, bookmark_id: 12, title: 'IVFFlat notes', url: 'https://example.com/ivf', snippet: 'IVFFlat needs lists.' },
+      ],
+      used_passages: 6,
+    } })
+    const user = userEvent.setup()
+    renderAsk()
+    await askQuestion(user)
+
+    const answer = await screen.findByTestId('ask-answer')
+    const chips = within(answer).getAllByRole('link')
+    expect(chips.map((c) => c.textContent)).toEqual(['1', '2', '1'])
+    expect(chips.map((c) => c.getAttribute('href'))).toEqual(
+      ['https://example.com/hnsw', 'https://example.com/ivf', 'https://example.com/hnsw'])
+
+    const sources = screen.getByRole('list', { name: 'Sources' })
+    expect(within(sources).getAllByTestId('source-numbers').map((n) => n.textContent)).toEqual(['1', '2'])
+    const toggles = within(sources).getAllByRole('button', { name: /passage/i })
+    expect(toggles.map((t) => t.getAttribute('aria-expanded'))).toEqual(['true', 'false'])   // only the first is open
   })
 })
