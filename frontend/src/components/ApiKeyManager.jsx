@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import { useErrorHandler } from '../hooks/useErrorHandler'
 import api, { getApiErrorMessage } from '../services/api'
-import { Key, Eye, EyeOff, CheckCircle, XCircle, Trash2, TestTube, ExternalLink, TrendingUp, Shield, Zap } from 'lucide-react'
+import { Button, IconButton } from './ui/Button'
+import { cx, focusRing } from './ui/classes'
+import { ConfirmDialog } from './ui/Dialog'
+import { FormField, TextField } from './ui/Field'
 
 const ApiKeyManager = () => {
   const { handleError, handleSuccess } = useErrorHandler()
@@ -12,8 +16,8 @@ const ApiKeyManager = () => {
   const [testing, setTesting] = useState(false)
   const [status, setStatus] = useState(null)
   const [usage, setUsage] = useState(null)
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
 
-  // Helper functions for error/success messages
   const error = (message) => handleError(new Error(message), message)
   const success = (message) => handleSuccess(message)
 
@@ -24,7 +28,6 @@ const ApiKeyManager = () => {
 
   const loadStatus = async () => {
     try {
-      // Use shorter timeout for status check
       const response = await api.get('/api/user/api-key/status', { timeout: 10000 })
       if (response.data) {
         setStatus(response.data)
@@ -35,8 +38,7 @@ const ApiKeyManager = () => {
         }
       }
     } catch (err) {
-      handleError(err, 'loading API key status', false) // Don't show toast for initial load
-      // On error, assume no API key
+      handleError(err, 'loading API key status', false) // no toast for the initial load
       setStatus({ has_api_key: false })
     }
   }
@@ -54,14 +56,14 @@ const ApiKeyManager = () => {
 
   const handleSave = async (e) => {
     e.preventDefault()
-    
+
     if (!apiKey.trim()) {
-      error('Please enter your API key')
+      error('Enter your API key')
       return
     }
 
     if (apiKey.length < 20) {
-      error('Invalid API key format. API keys must be at least 20 characters.')
+      error('That doesn’t look like an API key. Keys are at least 20 characters.')
       return
     }
 
@@ -69,26 +71,22 @@ const ApiKeyManager = () => {
     try {
       const response = await api.post('/api/user/api-key', {
         api_key: apiKey.trim(),
-        api_key_name: apiKeyName.trim() || 'My API Key'
+        api_key_name: apiKeyName.trim() || 'My API Key',
       })
 
       if (response.data) {
-        success('API key saved successfully!')
+        success('API key saved')
 
-        // Optimistically update status immediately
         setStatus({
           has_api_key: true,
-          api_key_name: apiKeyName.trim() || 'My API Key'
+          api_key_name: apiKeyName.trim() || 'My API Key',
         })
 
-        // Check if user was redirected here for API key setup
-        const urlParams = new URLSearchParams(window.location.search);
-        const wasRequired = urlParams.get('api_key_required') === 'true';
+        const urlParams = new URLSearchParams(window.location.search)
+        const wasRequired = urlParams.get('api_key_required') === 'true'
 
         if (wasRequired) {
-          success('Great! Your API key is now active. Redirecting to dashboard...')
-
-          // Remove the query parameter and redirect to dashboard after a short delay
+          success('Your key is active. Taking you to the dashboard…')
           setTimeout(() => {
             window.location.href = '/dashboard'
           }, 2000)
@@ -96,17 +94,16 @@ const ApiKeyManager = () => {
 
         setApiKey('')
         setApiKeyName('')
-        
-        // Reload status from server to ensure consistency
+
         await loadStatus()
         await loadUsage()
 
-        // Trigger a custom event for onboarding modal to update
+        // The onboarding modal listens for this to tick off its key step.
         window.dispatchEvent(new CustomEvent('apiKeyAdded'))
       }
     } catch (err) {
       console.error('Error saving API key:', err)
-      error(getApiErrorMessage(err, 'Failed to save API key. Please try again.'))
+      error(getApiErrorMessage(err, "Couldn't save the API key. Try again."))
     } finally {
       setLoading(false)
     }
@@ -116,31 +113,26 @@ const ApiKeyManager = () => {
     setTesting(true)
     try {
       const response = await api.post('/api/user/api-key/test')
-      
       if (response.data?.valid) {
-        success('API key is valid and working!')
+        success('Your API key works')
       } else {
-        error(response.data?.message || 'API key test failed')
+        error(response.data?.message || 'The API key test failed')
       }
     } catch (err) {
       console.error('Error testing API key:', err)
-      error('Failed to test API key. Please try again.')
+      error("Couldn't test the API key. Try again.")
     } finally {
       setTesting(false)
     }
   }
 
   const handleRemove = async () => {
-    if (!confirm('Are you sure you want to remove your API key? AI features will use the default key.')) {
-      return
-    }
-
+    setConfirmingRemove(false)
     setLoading(true)
     try {
       const response = await api.delete('/api/user/api-key')
-      
       if (response.data) {
-        success('API key removed successfully')
+        success('API key removed')
         setApiKey('')
         setApiKeyName('')
         setStatus(null)
@@ -149,7 +141,7 @@ const ApiKeyManager = () => {
       }
     } catch (err) {
       console.error('Error removing API key:', err)
-      error('Failed to remove API key. Please try again.')
+      error("Couldn't remove the API key. Try again.")
     } finally {
       setLoading(false)
     }
@@ -161,228 +153,94 @@ const ApiKeyManager = () => {
     }
   }, [status])
 
-  // Check if user was redirected here because API key is required
-  const urlParams = new URLSearchParams(window.location.search);
-  const apiKeyRequired = urlParams.get('api_key_required') === 'true' || !status?.has_api_key;
+  const urlParams = new URLSearchParams(window.location.search)
+  const sentHereForKey = urlParams.get('api_key_required') === 'true'
+  const hasKey = Boolean(status?.has_api_key)
+
+  const usageRows = usage ? [
+    ['Today', usage.usage_stats?.requests_today || 0, usage.limits?.requests_per_day || 1500],
+    ['This month', usage.usage_stats?.requests_this_month || 0, usage.limits?.requests_per_month || 45000],
+  ] : []
 
   return (
-    <div className={`bg-gray-900/50 backdrop-blur-sm border rounded-lg p-6 ${apiKeyRequired ? 'ring-2 ring-cyan-500/50 border-cyan-500/50' : 'border-gray-800'}`}>
-      {apiKeyRequired && (
-        <div className="mb-6 p-4 bg-cyan-500/10 border border-cyan-500/20 rounded-lg">
-          <div className="flex items-start space-x-3">
-            <Key className="w-5 h-5 text-cyan-400 mt-0.5 flex-shrink-0" />
-            <div>
-              <h4 className="text-cyan-400 font-semibold mb-1">API Key Setup Required</h4>
-              <p className="text-gray-300 text-sm">
-                Add your Gemini API key below to unlock all of Fuze's AI features. Get your free key from Google AI Studio - it only takes 2 minutes!
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center space-x-3">
-          <div className={`p-2 rounded-lg ${apiKeyRequired ? 'bg-cyan-500/20' : 'bg-cyan-500/20'}`}>
-            <Key className="w-5 h-5 text-cyan-400" />
-          </div>
-          <div>
-            <h3 className="text-xl font-semibold text-white">Gemini API Key</h3>
-            <p className="text-sm text-gray-400">
-              {apiKeyRequired
-                ? "Required for AI features - get your free key from Google AI Studio"
-                : "Use your own API key for better performance"
-              }
-            </p>
-          </div>
-        </div>
-        {status?.has_api_key && (
-          <span className="px-3 py-1 bg-green-500/20 text-green-400 rounded-full text-sm flex items-center space-x-1">
-            <CheckCircle className="w-4 h-4" />
-            <span>Active</span>
-          </span>
-        )}
+    <div className={cx(sentHereForKey && !hasKey && 'rounded-md border border-accent p-4')}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <p className="max-w-[64ch] text-body text-muted">
+          Ask and recommendations work without it. Add your own key to use your own Gemini quota instead of the shared one.
+        </p>
+        {hasKey && <span className="text-small font-medium text-ink">In use{status.api_key_name ? `: ${status.api_key_name}` : ''}</span>}
       </div>
 
-      <form onSubmit={handleSave} className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">
-            API Key
-          </label>
-          <div className="relative">
-            <input
+      <form onSubmit={handleSave} className="mt-4 max-w-[560px] space-y-5">
+        <FormField
+          label={hasKey ? 'Replace the key' : 'API key'}
+          htmlFor="gemini-key"
+          hint={(
+            <>
+              Get a free key from{' '}
+              <a
+                href="https://makersuite.google.com/app/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cx('rounded-sm text-accent underline', focusRing)}
+              >
+                Google AI Studio
+              </a>
+              .
+            </>
+          )}
+        >
+          <div className="flex gap-1">
+            <TextField
+              id="gemini-key"
+              className="flex-1"
               type={showKey ? 'text' : 'password'}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="Enter your Gemini API key..."
               maxLength={100}
-              className="w-full px-4 py-2 bg-gray-800/50 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent pr-12"
+              autoComplete="off"
             />
-            <button
-              type="button"
-              onClick={() => setShowKey(!showKey)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
-            >
-              {showKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-            </button>
+            <IconButton icon={showKey ? EyeOff : Eye} label={showKey ? 'Hide key' : 'Show key'} onClick={() => setShowKey(!showKey)} aria-pressed={showKey} />
           </div>
-          <p className="mt-1 text-xs text-gray-500">
-            Get your free API key from{' '}
-            <a
-              href="https://makersuite.google.com/app/apikey"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-cyan-400 hover:text-cyan-300 inline-flex items-center space-x-1"
-            >
-              <span>Google AI Studio</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </p>
-        </div>
+        </FormField>
 
-        <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">
-            Key Name (Optional)
-          </label>
-          <input
-            type="text"
-            value={apiKeyName}
-            onChange={(e) => setApiKeyName(e.target.value)}
-            placeholder="My Personal Key"
-            className="w-full px-4 py-2 bg-gray-800/50 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-          />
-        </div>
+        <FormField label="Name" htmlFor="gemini-key-name" optional>
+          <TextField id="gemini-key-name" value={apiKeyName} onChange={(e) => setApiKeyName(e.target.value)} placeholder="My personal key" />
+        </FormField>
 
-        <div className="flex space-x-3">
-          <button
-            type="submit"
-            disabled={loading || !apiKey.trim()}
-            className="flex-1 px-4 py-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors flex items-center justify-center space-x-2"
-          >
-            {loading ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Saving...</span>
-              </>
-            ) : (
-              <>
-                <Key className="w-4 h-4" />
-                <span>Save API Key</span>
-              </>
-            )}
-          </button>
-
-          {status?.has_api_key && (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" disabled={loading || !apiKey.trim()}>{loading ? 'Saving…' : 'Save key'}</Button>
+          {hasKey && (
             <>
-              <button
-                type="button"
-                onClick={handleTest}
-                disabled={testing}
-                className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 text-white rounded-lg font-medium transition-colors flex items-center space-x-2"
-              >
-                {testing ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Testing...</span>
-                  </>
-                ) : (
-                  <>
-                    <TestTube className="w-4 h-4" />
-                    <span>Test</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleRemove}
-                disabled={loading}
-                className="px-4 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg font-medium transition-colors flex items-center space-x-2"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Remove</span>
-              </button>
+              <Button onClick={handleTest} disabled={testing}>{testing ? 'Testing…' : 'Test key'}</Button>
+              <Button onClick={() => setConfirmingRemove(true)} disabled={loading}>Remove key</Button>
             </>
           )}
         </div>
       </form>
 
-      {status?.has_api_key && usage && (
-        <div className="mt-6 pt-6 border-t border-gray-800">
-          <h4 className="text-sm font-medium text-gray-300 mb-4 flex items-center space-x-2">
-            <TrendingUp className="w-4 h-4" />
-            <span>Usage Statistics</span>
-          </h4>
-          
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <div className="flex justify-between text-sm mb-1">
-                <span className="text-gray-400">Daily</span>
-                <span className="text-white">
-                  {usage.usage_stats?.requests_today || 0} / {usage.limits?.requests_per_day || 1500}
-                </span>
-              </div>
-              <div className="w-full bg-gray-800 rounded-full h-2">
-                <div
-                  className="bg-cyan-500 h-2 rounded-full transition-all"
-                  style={{
-                    width: `${Math.min(100, ((usage.usage_stats?.requests_today || 0) / (usage.limits?.requests_per_day || 1500)) * 100)}%`
-                  }}
-                />
-              </div>
+      {hasKey && usage && (
+        <dl className="mt-6 grid max-w-[360px] grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-small">
+          {usageRows.map(([label, used, limit]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted">Requests {label.toLowerCase()}</dt>
+              <dd className="text-right tabular-nums text-ink">{used.toLocaleString()} of {limit.toLocaleString()}</dd>
             </div>
-
-            <div>
-              <div className="flex justify-between text-sm mb-1">
-                <span className="text-gray-400">Monthly</span>
-                <span className="text-white">
-                  {usage.usage_stats?.requests_this_month || 0} / {usage.limits?.requests_per_month || 45000}
-                </span>
-              </div>
-              <div className="w-full bg-gray-800 rounded-full h-2">
-                <div
-                  className="bg-teal-500 h-2 rounded-full transition-all"
-                  style={{
-                    width: `${Math.min(100, ((usage.usage_stats?.requests_this_month || 0) / (usage.limits?.requests_per_month || 45000)) * 100)}%`
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 p-3 bg-cyan-500/10 border border-cyan-500/20 rounded-lg">
-            <div className="flex items-start space-x-2">
-              <Shield className="w-4 h-4 text-cyan-400 mt-0.5" />
-              <div className="text-xs text-gray-300">
-                <p className="font-medium text-cyan-400 mb-1">Why use your own key?</p>
-                <ul className="space-y-1 text-gray-400">
-                  <li>• No rate limit conflicts with other users</li>
-                  <li>• You control your own API usage and costs</li>
-                  <li>• Better performance and reliability</li>
-                  <li>• Free tier: 15/min, 1,500/day, 45,000/month</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
+          ))}
+        </dl>
       )}
 
-      {!status?.has_api_key && (
-        <div className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
-          <div className="flex items-start space-x-2">
-            <Zap className="w-4 h-4 text-yellow-400 mt-0.5" />
-            <div className="text-xs text-gray-300">
-              <p className="font-medium text-yellow-400 mb-1">No API key configured</p>
-              <p className="text-gray-400">
-                You're currently using the default shared API key. Add your own key for better performance and no rate limit conflicts.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmingRemove}
+        title="Remove your API key?"
+        confirmLabel="Remove key"
+        onConfirm={handleRemove}
+        onCancel={() => setConfirmingRemove(false)}
+      >
+        Ask and recommendations will go back to the shared key.
+      </ConfirmDialog>
     </div>
   )
 }
 
 export default ApiKeyManager
-
