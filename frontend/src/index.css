@@ -1,44 +1,98 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');
 
-/* stylelint-disable-next-line unknownAtRules */
-@theme {
-  --color-primary-50: #eff6ff;
-  --color-primary-100: #dbeafe;
-  --color-primary-200: #bfdbfe;
-  --color-primary-300: #93c5fd;
-  --color-primary-400: #60a5fa;
-  --color-primary-500: #3b82f6;
-  --color-primary-600: #2563eb;
-  --color-primary-700: #1d4ed8;
-  --color-primary-800: #1e40af;
-  --color-primary-900: #1e3a8a;
-  
-  --color-secondary-50: #ecfeff;
-  --color-secondary-100: #cffafe;
-  --color-secondary-200: #a5f3fc;
-  --color-secondary-300: #67e8f9;
-  --color-secondary-400: #22d3ee;
-  --color-secondary-500: #06b6d4;
-  --color-secondary-600: #0891b2;
-  --color-secondary-700: #0e7490;
-  --color-secondary-800: #155e75;
-  --color-secondary-900: #164e63;
-  
-  --color-accent-50: #fffbeb;
-  --color-accent-100: #fef3c7;
-  --color-accent-200: #fde68a;
-  --color-accent-300: #fcd34d;
-  --color-accent-400: #fbbf24;
-  --color-accent-500: #f59e0b;
-  --color-accent-600: #d97706;
-  --color-accent-700: #b45309;
-  --color-accent-800: #92400e;
-  --color-accent-900: #78350f;
-  
-  --font-family-sans: 'Inter', system-ui, sans-serif;
-  --font-family-mono: 'JetBrains Mono', monospace;
+/* Design tokens. Light is the default; dark follows the system setting.
+   Contrast ratios for every pair in use are listed in the redesign notes. */
+:root {
+  --canvas: #F7F8FA;
+  --rail: #EEF1F5;
+  --field: #FFFFFF;
+  --ink: #121820;
+  --muted: #4A5361;
+  --faint: #5F6978;
+  --rule: #DDE2E8;
+  --rule-strong: #848E9C;
+  --accent: #2244B0;
+  --accent-hover: #1B3893;
+  --on-accent: #FFFFFF;
+  --accent-wash: #E6ECFB;
+  --mark: #F9D45C;
+  --mark-ink: #121820;
+  --danger: #B3261E;
+  --danger-wash: #FBEAE8;
+  --warn: #8A5300;
+  --skeleton: #E4E8EE;
+  --shadow-float: 0 8px 24px rgb(18 24 32 / 0.12), 0 1px 2px rgb(18 24 32 / 0.08);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0F1217;
+    --rail: #151A21;
+    --field: #191F27;
+    --ink: #E6EAF0;
+    --muted: #AAB3C0;
+    --faint: #8F99A8;
+    --rule: #262D37;
+    --rule-strong: #6B7584;
+    --accent: #8EA8FF;
+    --accent-hover: #AFC1FF;
+    --on-accent: #0B1020;
+    --accent-wash: #1A2340;
+    --mark: #7A5F10;
+    --mark-ink: #F7F1DE;
+    --danger: #FF8A80;
+    --danger-wash: #3A1A19;
+    --warn: #E9B45A;
+    --skeleton: #1F252E;
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px #262D37;
+
+    color-scheme: dark;
+  }
+}
+
+/* stylelint-disable-next-line at-rule-no-unknown */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-rail: var(--rail);
+  --color-field: var(--field);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-wash: var(--accent-wash);
+  --color-mark: var(--mark);
+  --color-mark-ink: var(--mark-ink);
+  --color-danger: var(--danger);
+  --color-danger-wash: var(--danger-wash);
+  --color-warn: var(--warn);
+  --color-skeleton: var(--skeleton);
+  --shadow-float: var(--shadow-float);
+
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Source Serif 4', ui-serif, Georgia, serif;
+
+  /* Type scale. Named by role so the Tailwind defaults (text-sm, text-base…) that unconverted pages
+     still use keep their old sizes. */
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-small: 13px;
+  --text-small--line-height: 20px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-read: 16px;
+  --text-read--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-heading: 24px;
+  --text-heading--line-height: 32px;
+  --text-display: 32px;
+  --text-display--line-height: 40px;
 }
 
 @layer base {
@@ -52,7 +106,7 @@
   }
   
   body {
-    font-family: 'Inter', system-ui, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background-color: #0F0F1E;
@@ -206,109 +260,6 @@
 }
 
 /* ============================================================================
-   TOAST NOTIFICATIONS
-   ============================================================================ */
-
-.toast-container {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 420px;
-  pointer-events: none;
-}
-
-.toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 12px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  animation: slideInRight 0.3s ease-out;
-  pointer-events: auto;
-  min-width: 320px;
-  max-width: 420px;
-}
-
-.toast-success {
-  background: linear-gradient(135deg, rgba(34, 197, 94, 0.15), rgba(22, 163, 74, 0.15));
-  border-color: rgba(34, 197, 94, 0.3);
-}
-
-.toast-error {
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.15), rgba(220, 38, 38, 0.15));
-  border-color: rgba(239, 68, 68, 0.3);
-}
-
-.toast-warning {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(217, 119, 6, 0.15));
-  border-color: rgba(245, 158, 11, 0.3);
-}
-
-.toast-info {
-  background: linear-gradient(135deg, rgba(77, 208, 225, 0.15), rgba(20, 184, 166, 0.15));
-  border-color: rgba(77, 208, 225, 0.3);
-}
-
-.toast-content {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  flex: 1;
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.toast-content span {
-  flex: 1;
-}
-
-.toast-close {
-  background: none;
-  border: none;
-  color: rgba(255, 255, 255, 0.6);
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 6px;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-}
-
-.toast-close:hover {
-  color: rgba(255, 255, 255, 0.9);
-  background: rgba(255, 255, 255, 0.1);
-}
-
-/* Toast animations */
-@keyframes slideInRight {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slideOutRight {
-  from {
-    transform: translateX(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-
-/* ============================================================================
    ERROR DISPLAY COMPONENTS
    ============================================================================ */
 
@@ -356,19 +307,14 @@
   }
 }
 
-/* ============================================================================
-   RESPONSIVE TOASTS
-   ============================================================================ */
-
-@media (max-width: 640px) {
-  .toast-container {
-    left: 16px;
-    right: 16px;
-    top: 16px;
-  }
-
-  .toast {
-    min-width: auto;
-    max-width: none;
-  }
-} 
+/* The one highlight in the app: sentences of a snippet that share words with the query.
+   Amber, so it never reads as a link; the marked text also turns from muted to full ink. */
+.snippet-mark {
+  background: var(--mark);
+  color: var(--mark-ink);
+  border-radius: 2px;
+  padding: 1px 2px;
+  margin: 0 -2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}

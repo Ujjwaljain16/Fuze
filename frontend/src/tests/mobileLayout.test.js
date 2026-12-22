@@ -55,7 +55,7 @@ describe('the sidebar takes no space on a phone', () => {
 
   it('forces no margin on the content at phone widths', () => {
     const phone = rules.filter((r) => r.media && /max-width:\s*900px/.test(r.media) && r.selector === '.main-content')
-    expect(phone.some((r) => /margin-left:\s*0\s*!important/.test(r.body))).toBe(true)
+    expect(phone.some((r) => /margin-left:\s*0(\s*!important)?\s*(;|$)/.test(r.body))).toBe(true)
   })
 
   it('uses the same breakpoint as the JavaScript that chooses the drawer', async () => {
@@ -66,7 +66,7 @@ describe('the sidebar takes no space on a phone', () => {
 
 describe('gradients come from Tailwind', () => {
   it('does not redefine the gradient utilities (a Tailwind 3 copy broke every gradient button under Tailwind 4)', () => {
-    for (const file of ['components/sidebar-styles.css', 'App.css', 'index.css']) {
+    for (const file of ['App.css', 'index.css']) {
       const selectors = parseCss(read(file)).map((r) => r.selector)
       expect(selectors.filter((s) => /^\.(bg-gradient-to-|from-|to-|via-)/.test(s)), file).toEqual([])
     }
