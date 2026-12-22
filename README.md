@@ -37,31 +37,29 @@ platform.
 
 ## Preview
 
-![Fuze dashboard](https://github.com/user-attachments/assets/d35f995f-60a7-48f2-bb42-4d3ce8cedc39)
+![Searching bookmarks by meaning, with the matching sentences marked](docs/screenshots/search.png)
 
-| Bookmark library | Project workspace |
+Search by meaning: the sentences of each result that share words with the query are marked.
+
+| Ask your bookmarks | Dashboard |
 |---|---|
-| ![Bookmarks](https://github.com/user-attachments/assets/6c691cba-efe6-4561-b1c2-82feed461e90) | ![Projects](https://github.com/user-attachments/assets/48d89e18-98fb-4af3-aebd-72973aa0813a) |
-| Search and organize saved resources. | Manage projects, tasks, and subtasks. |
+| ![Ask: an answer written from saved pages, with numbered sources](docs/screenshots/ask.png) | ![Dashboard with library figures, processing status and recent items](docs/screenshots/dashboard.png) |
+| Answers come only from pages you saved, with a source for each claim. | What you saved, what is still being read, and your projects. |
 
 <details>
-<summary><strong>View recommendations and additional screenshots</strong></summary>
+<summary><strong>More screenshots</strong></summary>
 
-### Contextual recommendations
+### Project workspace
 
-![Recommendations](https://github.com/user-attachments/assets/2796a560-bc06-4308-87a6-b51a25a5cb8b)
+![A project with its tasks and subtasks](docs/screenshots/project.png)
 
-![Recommendation details](https://github.com/user-attachments/assets/a72f7e0c-6fda-4933-95bc-d50e7067b9f1)
+### Dark theme
 
-![Additional recommendations](https://github.com/user-attachments/assets/fb66fd51-2780-430a-90e4-dee25b03ab2a)
-
-### Profile and preferences
-
-![Profile](https://github.com/user-attachments/assets/341d5a7e-0458-470e-a488-cc26610f374c)
+![Bookmark search in the dark theme](docs/screenshots/search-dark.png)
 
 ### Landing page
 
-![Landing page](https://github.com/user-attachments/assets/0ff4d2b5-3724-4913-85c0-71e18bd4fbdd)
+![Landing page](docs/screenshots/landing.png)
 
 </details>
 
