@@ -98,10 +98,16 @@ jobs:
 
       # Known-vulnerable pins fail the build. The lock covers every transitive package;
       # requirements.txt adds torch, whose +cpu build in the lock isn't on PyPI to look up.
+      # Ignored, each until its pin moves:
+      #   GHSA-p9cj-vqc4-6qf6  transformers < 5.25.0: only the `transformers serve` command, which Fuze
+      #                        never runs. The fix needs huggingface-hub 2.x, a separate upgrade.
+      #   GHSA-rr9w-vmjp-9cg9  pillow <= 13.0.0: ImageMath divide on a crafted TIFF. No fixed release yet,
+      #                        and Fuze never calls ImageMath.
       - name: Audit Python dependencies
         run: |
-          pip-audit -r requirements.lock --require-hashes --disable-pip --progress-spinner off
-          pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off
+          IGNORE="--ignore-vuln GHSA-p9cj-vqc4-6qf6 --ignore-vuln GHSA-rr9w-vmjp-9cg9"
+          pip-audit -r requirements.lock --require-hashes --disable-pip --progress-spinner off $IGNORE
+          pip-audit -r requirements.txt --no-deps --disable-pip --progress-spinner off $IGNORE
 
       - name: Run Alembic migrations and drift check
         env:
