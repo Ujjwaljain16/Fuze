@@ -58,7 +58,7 @@ export const AuthProvider = ({ children }) => {
       // Attempt to fetch user data on mount (session is in cookies)
       // If user is not in localStorage, we must check the backend
       if (!userRef.current) {
-        await fetchUser()
+        await fetchUser({ quiet: true })
       }
       
       setLoading(false)
@@ -96,7 +96,9 @@ export const AuthProvider = ({ children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const fetchUser = async () => {
+  // quiet: a background check (the app opening signed out) says nothing if it fails: the visitor did not
+  // ask for anything, and an unreachable or sleeping API is not their problem. Their own actions still report.
+  const fetchUser = async ({ quiet = false } = {}) => {
     try {
       // Profile endpoint is now cached and optimized - should be fast
       const response = await api.get('/api/profile')
@@ -116,8 +118,7 @@ export const AuthProvider = ({ children }) => {
         return false
       }
 
-      // Show error toast for non-auth errors
-      if (error.response?.status !== 401) {
+      if (!quiet) {
         showErrorToast(errorInfo.userMessage)
       }
 

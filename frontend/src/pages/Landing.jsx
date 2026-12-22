@@ -88,7 +88,7 @@ export default function FuzeLanding() {
               </blockquote>
             </div>
             <figcaption className="mt-4 text-small text-muted">
-              An example result. The sentence that shares words with the search is marked, so you can see why the page came up.
+              An example result. Sentences that share words with your search are marked.
             </figcaption>
           </figure>
         </section>
