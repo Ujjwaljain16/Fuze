@@ -4,13 +4,37 @@ import { Button, IconButton } from '../ui/Button'
 import { cx, focusRing } from '../ui/classes'
 import { TextAreaField, TextField } from '../ui/Field'
 
+const text = (value) => {
+  if (typeof value === 'string' || typeof value === 'number') return String(value)
+  if (Array.isArray(value)) return list(value).join(', ')
+  return ''
+}
+const list = (value) => {
+  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string' || typeof v === 'number').map(String)
+  return typeof value === 'string' && value ? [value] : []
+}
+
 // Suggested tasks keep their details as JSON in the description; tasks typed in by hand are plain text.
+// Old and imported rows can hold any JSON there, so keep only fields of a shape this page can show.
 const parseDetails = (description) => {
-  try {
-    const parsed = typeof description === 'string' ? JSON.parse(description) : description
-    return parsed && typeof parsed === 'object' ? parsed : { description }
-  } catch {
-    return { description }
+  let parsed = description
+  if (typeof description === 'string') {
+    try {
+      parsed = JSON.parse(description)
+    } catch {
+      parsed = description
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { description: typeof description === 'string' ? description : '' }
+  }
+  return {
+    description: text(parsed.description),
+    estimated_time: text(parsed.estimated_time),
+    difficulty: text(parsed.difficulty),
+    success_criteria: text(parsed.success_criteria),
+    key_technologies: list(parsed.key_technologies),
+    prerequisites: list(parsed.prerequisites),
   }
 }
 
