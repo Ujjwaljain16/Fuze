@@ -1,21 +1,16 @@
 import { ExternalLink } from 'lucide-react'
 import { getSafeHref } from '../../utils/urlSafety'
-import { cleanSnippet, sentencesToMark } from '../../utils/snippetHighlight'
+import { cleanSnippet } from '../../utils/snippetHighlight'
+import MarkedText from '../ui/MarkedText'
 import { cx, focusRing, iconButtonClass } from '../ui/classes'
 import { List, ListRow } from '../ui/List'
 import { hostOf } from './format'
 
 /** A snippet in the reading face, with the sentences that share words with the query marked. */
 export function HighlightedSnippet({ text, query, className }) {
-  const parts = sentencesToMark(text, query)
   return (
     <p className={cx('font-serif text-read text-muted', className)}>
-      {parts.map((part, i) => (
-        <span key={i}>
-          {i > 0 && ' '}
-          {part.marked ? <mark className="snippet-mark">{part.text}</mark> : part.text}
-        </span>
-      ))}
+      <MarkedText text={text} against={query} />
     </p>
   )
 }
