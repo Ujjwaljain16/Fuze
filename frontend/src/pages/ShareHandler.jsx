@@ -3,8 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { useAuth } from '../contexts/AuthContext'
 import api from '../services/api'
 import { getSafeHref } from '../utils/urlSafety'
-import { Share2, ExternalLink, Loader2, CheckCircle2, XCircle, Globe } from 'lucide-react'
-import Button from '../components/Button'
+import { Check, ExternalLink, Loader2 } from 'lucide-react'
+import { Button } from '../components/ui/Button'
+import { cx, focusRing } from '../components/ui/classes'
+import { Skeleton } from '../components/ui/States'
+import Loader from '../components/Loader'
 import { loginPathForShare, usableTitle } from '../utils/shareRedirect'
 
 const ShareHandler = () => {
@@ -22,17 +25,6 @@ const ShareHandler = () => {
   const [previewData, setPreviewData] = useState(null)
   const [extracting, setExtracting] = useState(false)
   const extractedUrlRef = useRef(null) // Track which URL we've already extracted
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768)
-  const [isSmallMobile, setIsSmallMobile] = useState(window.innerWidth <= 480)
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth <= 768)
-      setIsSmallMobile(window.innerWidth <= 480)
-    }
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
-  }, [])
 
   // Extract URL from text if it contains a URL
   const extractUrlFromText = (text) => {
@@ -308,173 +300,90 @@ const ShareHandler = () => {
     navigate('/dashboard')
   }
 
-  // Show loading while checking auth
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0F0F1E]">
-        <Loader2 className={`${isMobile ? 'w-6 h-6' : 'w-8 h-8'} animate-spin text-cyan-400`} />
+      <div className="page flex min-h-screen items-center justify-center">
+        <Loader message="Checking your session..." />
       </div>
     )
   }
 
-  // Show error if no URL provided
   if (!sharedUrl && !authLoading) {
     return (
-      <div className={`min-h-screen flex items-center justify-center bg-[#0F0F1E] ${isMobile ? 'p-4' : 'p-4'}`}>
-        <div className={`max-w-md w-full bg-gradient-to-br from-[#1a1a2e] to-[#252540] rounded-2xl ${isMobile ? 'p-6' : 'p-8'} border border-cyan-500/20`}>
-          <div className="text-center">
-            <XCircle className={`${isMobile ? 'w-12 h-12' : 'w-16 h-16'} mx-auto ${isMobile ? 'mb-3' : 'mb-4'} text-red-400`} />
-            <h1 className={`${isMobile ? 'text-xl' : 'text-2xl'} font-bold text-white ${isMobile ? 'mb-1.5' : 'mb-2'}`}>No Content to Share</h1>
-            <p className={`text-gray-400 ${isMobile ? 'mb-4 text-sm' : 'mb-6'}`}>
-              No URL was provided. Please share a link from another app.
-            </p>
-            <Button onClick={handleCancel} variant="primary">
-              Go to Dashboard
-            </Button>
-          </div>
+      <div className="page flex min-h-screen items-center justify-center px-4">
+        <div className="max-w-[400px]">
+          <h1 className="text-title font-semibold text-ink">Nothing to save</h1>
+          <p className="mt-2 text-body text-muted">No link came with the share. Share a link from another app to save it here.</p>
+          <Button className="mt-5" variant="primary" onClick={handleCancel}>Go to dashboard</Button>
         </div>
       </div>
     )
   }
 
+  const shownUrl = previewData?.url || sharedUrl
+
   return (
-    <div className={`min-h-screen bg-[#0F0F1E] ${isMobile ? 'p-3 pt-16' : 'p-4'}`}>
-      <div className="max-w-2xl mx-auto">
-        <div className={`bg-gradient-to-br from-[#1a1a2e] to-[#252540] rounded-2xl ${isMobile ? 'p-4' : 'p-6 md:p-8'} border border-cyan-500/20 shadow-2xl`}>
-          {/* Header */}
-          <div className={`flex items-center ${isSmallMobile ? 'gap-2' : 'gap-3'} ${isMobile ? 'mb-4' : 'mb-6'}`}>
-            <div className={`${isMobile ? 'p-2' : 'p-3'} bg-cyan-500/20 rounded-lg`}>
-              <Share2 className={`${isMobile ? 'w-5 h-5' : 'w-6 h-6'} text-cyan-400`} />
-            </div>
-            <div>
-              <h1 className={`${isMobile ? 'text-xl' : 'text-2xl'} font-bold text-white`}>Share to Fuze</h1>
-              <p className={`text-gray-400 ${isMobile ? 'text-xs' : 'text-sm'}`}>Save this content to your bookmarks</p>
-            </div>
-          </div>
+    <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
+      <div className="mx-auto max-w-[640px]">
+        <h1 className="text-heading font-semibold text-ink">Save to Fuze</h1>
+        <p className="mt-1 text-body text-muted">Fuze reads the page after you save it, then you can search it and ask about it.</p>
 
-          {/* Success Message */}
-          {success && (
-            <div className={`${isMobile ? 'mb-4 p-3' : 'mb-6 p-4'} bg-green-500/10 border border-green-500/20 rounded-lg flex items-center ${isSmallMobile ? 'gap-2' : 'gap-3'}`}>
-              <CheckCircle2 className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-green-400 flex-shrink-0`} />
-              <div>
-                <p className={`text-green-400 font-medium ${isMobile ? 'text-sm' : ''}`}>Bookmark saved successfully!</p>
-                <p className={`text-green-400/70 ${isMobile ? 'text-xs' : 'text-sm'}`}>Processing content in background. Returning to previous app...</p>
-              </div>
+        <div className="mt-6 border-y border-rule py-5" aria-busy={extracting || undefined}>
+          {extracting ? (
+            <div className="space-y-2" role="status" aria-label="Reading the link">
+              <Skeleton className="h-5 w-3/4" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-1/2" />
             </div>
-          )}
-
-          {/* Error Message */}
-          {error && (
-            <div className={`${isMobile ? 'mb-4 p-3' : 'mb-6 p-4'} bg-red-500/10 border border-red-500/20 rounded-lg flex items-center ${isSmallMobile ? 'gap-2' : 'gap-3'}`}>
-              <XCircle className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-red-400 flex-shrink-0`} />
-              <p className={`text-red-400 ${isMobile ? 'text-sm' : ''}`}>{error}</p>
-            </div>
-          )}
-
-          {/* Preview Card */}
-          {previewData && (
-            <div className={`${isMobile ? 'mb-4 p-3' : 'mb-6 p-5'} bg-[#0F0F1E] rounded-xl border border-gray-700`}>
-              {extracting ? (
-                <div className={`flex items-center justify-center ${isMobile ? 'py-6' : 'py-8'}`}>
-                  <Loader2 className={`${isMobile ? 'w-5 h-5' : 'w-6 h-6'} animate-spin text-cyan-400 ${isMobile ? 'mr-2' : 'mr-3'}`} />
-                  <span className={`text-gray-400 ${isMobile ? 'text-sm' : ''}`}>Extracting content...</span>
-                </div>
-              ) : (
-                <>
-                  <div className={`flex items-start ${isSmallMobile ? 'gap-2' : 'gap-3'} ${isMobile ? 'mb-3' : 'mb-4'}`}>
-                    <Globe className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-cyan-400 mt-1 flex-shrink-0`} />
-                    <div className="flex-1 min-w-0">
-                      <h3 className={`${isMobile ? 'text-base' : 'text-lg'} font-semibold text-white ${isMobile ? 'mb-1.5' : 'mb-2'} line-clamp-2`}>
-                        {previewData.title}
-                      </h3>
-                      {previewData.description && (
-                        <p className={`text-gray-400 ${isMobile ? 'text-xs' : 'text-sm'} line-clamp-3 ${isMobile ? 'mb-2' : 'mb-3'}`}>
-                          {previewData.description}
-                        </p>
-                      )}
-                      <a
-                        href={getSafeHref(previewData.url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`text-cyan-400 hover:text-cyan-300 ${isMobile ? 'text-xs' : 'text-sm'} flex items-center ${isSmallMobile ? 'gap-0.5' : 'gap-1'}`}
-                      >
-                        <ExternalLink className={`${isMobile ? 'w-3 h-3' : 'w-4 h-4'} flex-shrink-0`} />
-                        <span className="truncate">{previewData.url}</span>
-                      </a>
-                    </div>
-                  </div>
-                  
-                  {previewData.quality_score > 0 && (
-                    <div className={`${isMobile ? 'text-xs' : 'text-xs'} text-gray-500`}>
-                      Content quality: {Math.round(previewData.quality_score * 10)}/10
-                    </div>
-                  )}
-                </>
+          ) : (
+            <>
+              {previewData?.title && <h2 className="text-title font-semibold text-ink">{previewData.title}</h2>}
+              {previewData?.description && (
+                <p className="mt-2 line-clamp-3 font-serif text-read text-ink">{previewData.description}</p>
               )}
-            </div>
-          )}
-
-          {/* URL Display (if no preview) */}
-          {!previewData && !extracting && sharedUrl && (
-            <div className={`${isMobile ? 'mb-4 p-3' : 'mb-6 p-5'} bg-[#0F0F1E] rounded-xl border border-gray-700`}>
-              <div className={`flex items-start ${isSmallMobile ? 'gap-2' : 'gap-3'}`}>
-                <Globe className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-cyan-400 mt-1 flex-shrink-0`} />
-                <div className="flex-1 min-w-0">
-                  <p className={`text-gray-400 ${isMobile ? 'text-xs mb-1.5' : 'text-sm mb-2'}`}>URL to save:</p>
-                  <a
-                    href={getSafeHref(sharedUrl)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`text-cyan-400 hover:text-cyan-300 ${isMobile ? 'text-xs' : 'text-sm'} break-all flex items-center ${isSmallMobile ? 'gap-0.5' : 'gap-1'}`}
-                  >
-                    <ExternalLink className={`${isMobile ? 'w-3 h-3' : 'w-4 h-4'} flex-shrink-0`} />
-                    <span className="break-all">{sharedUrl}</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          {!success && (
-            <div className={`flex ${isSmallMobile ? 'flex-col' : 'flex-col sm:flex-row'} ${isMobile ? 'gap-2' : 'gap-3'}`}>
-              <Button
-                onClick={handleSave}
-                disabled={saving || extracting || !sharedUrl}
-                variant="primary"
-                className="flex-1"
+              <a
+                href={getSafeHref(shownUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cx('mt-2 inline-flex max-w-full items-center gap-1 break-all rounded-sm text-small text-accent hover:underline', focusRing)}
               >
-                {saving ? (
-                  <>
-                    <Loader2 className={`${isMobile ? 'w-3 h-3' : 'w-4 h-4'} animate-spin ${isMobile ? 'mr-1.5' : 'mr-2'}`} />
-                    Saving...
-                  </>
-                ) : (
-                  'Save Bookmark'
-                )}
-              </Button>
-              <Button
-                onClick={handleCancel}
-                disabled={saving}
-                variant="secondary"
-                className="flex-1"
-              >
-                Cancel
-              </Button>
-            </div>
+                <span className="min-w-0 break-all">{shownUrl}</span>
+                <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
+              </a>
+              {previewData?.quality_score > 0 && (
+                <p className="mt-2 text-meta text-faint">Content quality {Math.round(previewData.quality_score)} of 10</p>
+              )}
+            </>
           )}
         </div>
 
-        {/* Info Box */}
-        <div className={`${isMobile ? 'mt-4 p-3' : 'mt-6 p-4'} bg-cyan-500/10 border border-cyan-500/20 rounded-lg`}>
-          <p className={`text-cyan-400 ${isMobile ? 'text-xs' : 'text-sm'} text-center`}>
-            <strong>Tip:</strong> You can share links from any app to Fuze. The content will be automatically extracted and saved to your bookmarks.
-          </p>
-        </div>
+        {success && (
+          <div className="mt-5 flex items-start gap-2 text-body text-ink" role="status">
+            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
+            <p>Saved. Fuze is reading the page now. Taking you back…</p>
+          </div>
+        )}
+
+        {error && (
+          <p className="mt-5 text-body text-danger" role="alert">{error}</p>
+        )}
+
+        {!success && (
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+            <Button
+              onClick={handleSave}
+              disabled={saving || extracting || !sharedUrl}
+              variant="primary"
+            >
+              {saving && <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}
+              {saving ? 'Saving…' : 'Save bookmark'}
+            </Button>
+            <Button onClick={handleCancel} disabled={saving}>Cancel</Button>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
 export default ShareHandler
-
