@@ -155,7 +155,7 @@ const Bookmarks = () => {
 
   return (
     <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
-      <div className="max-w-[1040px]">
+      <div className="mx-auto max-w-[1040px]">
         <header className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-heading font-semibold tracking-[-0.01em] text-ink">Bookmarks</h1>
