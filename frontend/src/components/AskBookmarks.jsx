@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { ChevronDown, CircleAlert, ExternalLink, Send } from 'lucide-react'
 import api from '../services/api'
 import { getSafeHref } from '../utils/urlSafety'
-import { citingText, groupSources } from '../utils/askSources'
+import { citingText, groupSources, withDisplayNumbers } from '../utils/askSources'
 import { Button } from './ui/Button'
 import { cx, focusRing } from './ui/classes'
 import { List, ListRow } from './ui/List'
@@ -39,13 +39,13 @@ const CitationChip = ({ citation }) => (
       href={getSafeHref(citation.url)}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Source ${citation.n}: ${citation.title}`}
+      aria-label={`Source ${citation.label}: ${citation.title}`}
       className={cx(
         'inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-accent-wash px-1 text-meta font-semibold text-accent tabular-nums hover:bg-accent hover:text-on-accent',
         focusRing,
       )}
     >
-      {citation.n}
+      {citation.label}
     </a>
     <span
       role="tooltip"
@@ -111,14 +111,14 @@ const AnswerText = ({ answer, citations }) => {
   )
 }
 
-const SourceItem = ({ source, answer }) => {
-  const [open, setOpen] = useState(false)
+const SourceItem = ({ source, answer, defaultOpen = false }) => {
+  const [open, setOpen] = useState(defaultOpen)
   const many = source.passages.length > 1
   const label = many ? `${source.passages.length} passages` : 'passage'
   return (
     <ListRow className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 px-2 py-3">
       <span className="pt-px text-small font-semibold text-accent tabular-nums" data-testid="source-numbers">
-        {source.passages.map((p) => p.n).join(', ')}
+        {source.passages.map((p) => p.label).join(', ')}
       </span>
       <div className="min-w-0">
         <a
@@ -142,7 +142,7 @@ const SourceItem = ({ source, answer }) => {
         </button>
         {open && source.passages.map((p) => (
           <blockquote key={p.n} className="mt-2 max-w-[68ch] border-l-2 border-rule-strong pl-3 font-serif text-read text-muted">
-            {many && <span className="mr-1.5 font-sans text-meta font-semibold text-accent">[{p.n}]</span>}
+            {many && <span className="mr-1.5 font-sans text-meta font-semibold text-accent">[{p.label}]</span>}
             <MarkedText text={cleanSnippet(p.snippet, source.title)} against={citingText(answer, p.n)} />
           </blockquote>
         ))}
@@ -179,7 +179,7 @@ const AskBookmarks = () => {
     }
   }
 
-  const citations = result?.citations || []
+  const citations = withDisplayNumbers(result?.answer, result?.citations || [])
   const nothingFound = result && citations.length === 0
 
   return (
@@ -251,8 +251,8 @@ const AskBookmarks = () => {
                   Sources <span className="font-normal text-muted">({result.used_passages} passages read)</span>
                 </h3>
                 <List className="mt-3" aria-label="Sources">
-                  {groupSources(citations).map((source) => (
-                    <SourceItem key={source.key} source={source} answer={result.answer} />
+                  {groupSources(citations).map((source, i) => (
+                    <SourceItem key={source.key} source={source} answer={result.answer} defaultOpen={i === 0} />
                   ))}
                 </List>
               </div>
