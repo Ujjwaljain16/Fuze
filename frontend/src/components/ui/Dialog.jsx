@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { Button } from './Button'
+import { cx } from './classes'
 
 /**
  * Modal dialog on the native <dialog> element, which traps focus, closes on Escape and
  * returns focus to whatever opened it.
  */
-export function Dialog({ open, onClose, title, children, actions, labelledBy = 'dialog-title' }) {
+export function Dialog({ open, onClose, title, children, actions, labelledBy = 'dialog-title', size = 'sm' }) {
   const ref = useRef(null)
 
   useEffect(() => {
@@ -34,7 +35,10 @@ export function Dialog({ open, onClose, title, children, actions, labelledBy = '
         // A click on the backdrop lands on the dialog element itself.
         if (e.target === ref.current) onClose()
       }}
-      className="m-auto w-[min(440px,calc(100vw-32px))] rounded-lg border border-rule bg-field p-0 text-ink shadow-float backdrop:bg-black/40"
+      className={cx(
+        'm-auto max-h-[calc(100dvh-32px)] overflow-y-auto rounded-lg border border-rule bg-field p-0 text-ink shadow-float backdrop:bg-black/40',
+        size === 'md' ? 'w-[min(560px,calc(100vw-32px))]' : 'w-[min(440px,calc(100vw-32px))]',
+      )}
     >
       <div className="p-6">
         <h2 id={labelledBy} className="text-title font-semibold">{title}</h2>

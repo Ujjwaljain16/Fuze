@@ -34,6 +34,34 @@ export function TextField({ icon, onClear, clearLabel = 'Clear', className, inpu
   )
 }
 
+/** Multi-line text input, styled to match the text field. */
+export function TextAreaField({ className, ...props }) {
+  return (
+    <textarea
+      className={cx(
+        'block w-full resize-y rounded-md border border-rule-strong bg-field px-3 py-2 text-body text-ink placeholder:text-faint focus-visible:border-accent',
+        focusRing,
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
+/** A label above its control, with an optional hint below. */
+export function FormField({ label, htmlFor, hint, optional, children, className }) {
+  return (
+    <div className={className}>
+      <label htmlFor={htmlFor} className="block text-small font-medium text-ink">
+        {label}
+        {optional && <span className="font-normal text-faint"> (optional)</span>}
+      </label>
+      <div className="mt-1.5">{children}</div>
+      {hint && <p className="mt-1 text-meta text-faint">{hint}</p>}
+    </div>
+  )
+}
+
 /** Native select, styled to match the text field. */
 export function SelectField({ className, children, ...props }) {
   return (
