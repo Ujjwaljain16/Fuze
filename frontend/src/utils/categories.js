@@ -13,4 +13,4 @@ export const CATEGORIES = [
   { value: 'research', label: 'Research' },
 ]
 
-export const FILTER_CATEGORIES = [{ value: 'all', label: 'All Categories' }, ...CATEGORIES]
+export const FILTER_CATEGORIES = [{ value: 'all', label: 'All categories' }, ...CATEGORIES]

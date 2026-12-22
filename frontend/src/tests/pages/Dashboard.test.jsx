@@ -184,5 +184,35 @@ describe('Dashboard Page', () => {
       expect(container).toBeTruthy()
     }, { timeout: 2000 })
   })
-})
 
+  const withSummary = (summary) => {
+    const base = api.get.getMockImplementation()
+    api.get.mockImplementation((url, ...rest) => (url.includes('/dashboard/summary') ? summary() : base(url, ...rest)))
+  }
+
+  it('shows one invitation to save a page when the account has nothing yet', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, username: 'testuser', token: 't', access_token: 't' }))
+    withSummary(() => Promise.resolve({ data: {
+      stats: {
+        total_bookmarks: { value: 0, change: '', change_value: 0 },
+        active_projects: { value: 0, change: '', change_value: 0 },
+        weekly_saves: { value: 0, change: '', change_value: 0 },
+        success_rate: { value: 0, change: '', change_value: 0 },
+      },
+      recentBookmarks: [],
+      recentProjects: [],
+    } }))
+    renderDashboard()
+    expect(await screen.findByText('Save your first page', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByText('Saved pages being processed')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add bookmark' })).toHaveLength(1)
+  })
+
+  it('offers a retry when the summary fails to load', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, username: 'testuser', token: 't', access_token: 't' }))
+    withSummary(() => Promise.reject(new Error('offline')))
+    renderDashboard()
+    expect(await screen.findByText("Couldn't load your dashboard", {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+})

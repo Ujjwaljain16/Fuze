@@ -1,7 +1,10 @@
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, useContext, useState, useCallback, useRef } from 'react'
 import { CheckCircle, XCircle, AlertCircle, X } from 'lucide-react'
 
 const ToastContext = createContext()
+
+const ICONS = { success: CheckCircle, error: XCircle, warning: AlertCircle, info: AlertCircle }
+const TONES = { success: 'text-accent', error: 'text-danger', warning: 'text-warn', info: 'text-muted' }
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useToast = () => {
@@ -14,17 +17,21 @@ export const useToast = () => {
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([])
+  const nextId = useRef(0)
 
   const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(toast => toast.id !== id))
   }, [])
 
   const addToast = useCallback(({ type = 'info', message, duration = 5000 }) => {
-    const id = Date.now()
+    nextId.current += 1
+    const id = nextId.current
     const newToast = { id, type, message, duration }
-    
-    setToasts(prev => [...prev, newToast])
-    
+
+    // The same failure is often reported by more than one caller at once (and twice in development,
+    // where effects run twice); one toast per message is enough.
+    setToasts(prev => (prev.some(t => t.type === type && t.message === message) ? prev : [...prev, newToast]))
+
     if (duration > 0) {
       setTimeout(() => {
         removeToast(id)
@@ -49,24 +56,28 @@ export const ToastProvider = ({ children }) => {
   }, [addToast])
 
   const ToastContainer = () => (
-    <div className="toast-container">
-      {toasts.map((toast) => (
-        <div key={toast.id} className={`toast toast-${toast.type}`}>
-          <div className="toast-content">
-            {toast.type === 'success' && <CheckCircle size={16} />}
-            {toast.type === 'error' && <XCircle size={16} />}
-            {toast.type === 'warning' && <AlertCircle size={16} />}
-            {toast.type === 'info' && <AlertCircle size={16} />}
-            <span>{toast.message}</span>
-          </div>
-          <button 
-            className="toast-close"
-            onClick={() => removeToast(toast.id)}
+    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[1100] flex flex-col items-stretch gap-2 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[380px]">
+      {toasts.map((toast) => {
+        const Icon = ICONS[toast.type] || AlertCircle
+        return (
+          <div
+            key={toast.id}
+            role={toast.type === 'error' ? 'alert' : 'status'}
+            className="pointer-events-auto flex items-start gap-3 rounded-lg border border-rule bg-field p-3 pl-4 text-body text-ink shadow-float"
           >
-            <X size={16} />
-          </button>
-        </div>
-      ))}
+            <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${TONES[toast.type] || 'text-muted'}`} />
+            <span className="min-w-0 flex-1">{toast.message}</span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => removeToast(toast.id)}
+              className="-m-1 grid size-7 shrink-0 place-items-center rounded-sm text-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </button>
+          </div>
+        )
+      })}
     </div>
   )
 

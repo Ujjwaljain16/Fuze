@@ -153,4 +153,40 @@ describe('AskBookmarks', () => {
     const chip = await screen.findByRole('link', { name: 'Source 1: Evil' })
     expect(chip).toHaveAttribute('href', '#')
   })
+
+  it('renders a markdown list as a list, with citations still inline', async () => {
+    api.post.mockResolvedValue({ data: {
+      answer: 'Two options:\n- **HNSW** gives better recall [1]\n- IVFFlat builds faster [2]',
+      citations: ANSWER.citations,
+      used_passages: 6,
+    } })
+    const user = userEvent.setup()
+    renderAsk()
+    await askQuestion(user)
+    const answer = await screen.findByTestId('ask-answer')
+    const items = within(answer).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(answer.textContent).not.toContain('- ')
+    expect(answer.textContent).not.toContain('**')
+    expect(within(items[0]).getByText('HNSW').tagName).toBe('STRONG')
+    expect(within(items[1]).getByRole('link', { name: 'Source 2: Vector indexes' })).toBeInTheDocument()
+  })
+
+  it('marks only the passage sentence that shares words with the answer sentence citing it', async () => {
+    api.post.mockResolvedValue({ data: {
+      answer: 'A checkpoint copies the log back into the main database file [1].',
+      citations: [{
+        n: 1, bookmark_id: 7, title: 'Write-ahead logging', url: 'https://sqlite.org/wal.html',
+        snippet: 'Readers keep reading the old pages while a writer appends. A checkpoint later copies the log back into the main database file.',
+      }],
+      used_passages: 3,
+    } })
+    const user = userEvent.setup()
+    renderAsk()
+    await askQuestion(user)
+    await user.click(await screen.findByRole('button', { name: /show passage/i }))
+    const marks = document.querySelectorAll('blockquote mark')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]).toHaveTextContent('A checkpoint later copies the log back into the main database file.')
+  })
 })

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { X, Key, Download, AlertCircle, ExternalLink, ArrowRight } from 'lucide-react'
+import { X, Key, Download } from 'lucide-react'
+import { Button, IconButton } from './ui/Button'
+import { buttonClass } from './ui/classes'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router'
 
@@ -60,72 +62,38 @@ const OnboardingBanner = () => {
     return null
   }
 
-  const missingItems = []
-  if (!hasApiKey) missingItems.push('API Key')
-  if (!hasExtension) missingItems.push('Browser Extension')
+  const showGuide = () => {
+    localStorage.setItem('show_onboarding', 'true')
+    localStorage.removeItem('onboarding_completed')
+    // Dispatch event to trigger onboarding modal
+    window.dispatchEvent(new CustomEvent('showOnboarding'))
+    // Also reload to ensure modal shows
+    window.location.reload()
+  }
 
   return (
-    <div className="bg-gradient-to-r from-cyan-600/20 to-teal-600/20 border-l-4 border-cyan-500 rounded-lg p-4 mb-6 relative">
-      <button
-        onClick={handleDismiss}
-        className="absolute top-2 right-2 text-gray-400 hover:text-white transition-colors"
-      >
-        <X className="w-5 h-5" />
-      </button>
-
-      <div className="flex items-start space-x-4">
-        <div className="p-2 bg-cyan-500/20 rounded-lg">
-          <AlertCircle className="w-6 h-6 text-cyan-400" />
-        </div>
-
-        <div className="flex-1">
-          <h3 className="text-lg font-semibold text-white mb-1">
-            Complete Your Setup
-          </h3>
-          <p className="text-gray-300 text-sm mb-3">
-            To get the most out of Fuze, you're missing: <strong>{missingItems.join(' and ')}</strong>
-          </p>
-
-          <div className="flex flex-wrap gap-3">
-            {!hasApiKey && (
-              <button
-                onClick={() => navigate('/profile')}
-                className="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg transition-colors flex items-center space-x-2 text-sm"
-              >
-                <Key className="w-4 h-4" />
-                <span>Add API Key</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-
-            {!hasExtension && (
-              <a
-                href="/extension/download"
-                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg transition-colors flex items-center space-x-2 text-sm"
-              >
-                <Download className="w-4 h-4" />
-                <span>Install Extension</span>
-                <ArrowRight className="w-4 h-4" />
-              </a>
-            )}
-
-            <button
-              onClick={() => {
-                localStorage.setItem('show_onboarding', 'true')
-                localStorage.removeItem('onboarding_completed')
-                // Dispatch event to trigger onboarding modal
-                window.dispatchEvent(new CustomEvent('showOnboarding'))
-                // Also reload to ensure modal shows
-                window.location.reload()
-              }}
-              className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors text-sm"
-            >
-              Show Setup Guide
-            </button>
-          </div>
-        </div>
+    <section aria-labelledby="setup-heading" className="relative rounded-md border border-rule bg-rail px-4 py-3 pr-12">
+      <h2 id="setup-heading" className="text-body font-semibold text-ink">Finish setting up</h2>
+      <div className="mt-1 max-w-[68ch] space-y-1 text-small text-muted">
+        {!hasExtension && <p>Install the browser extension to save pages while you read them.</p>}
+        {!hasApiKey && (
+          <p>Optional: add your own Gemini key to use your own quota instead of the shared one. Ask and recommendations work without it.</p>
+        )}
       </div>
-    </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {!hasExtension && (
+          <a href="/extension/download" className={buttonClass({ variant: 'primary', size: 'sm' })}>
+            <Download aria-hidden="true" className="size-4" />
+            Install the extension
+          </a>
+        )}
+        {!hasApiKey && (
+          <Button size="sm" icon={Key} onClick={() => navigate('/profile')}>Add a Gemini key</Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={showGuide}>Show setup guide</Button>
+      </div>
+      <IconButton icon={X} label="Dismiss" size="sm" onClick={handleDismiss} className="absolute right-2 top-2" />
+    </section>
   )
 }
 

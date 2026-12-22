@@ -65,14 +65,14 @@ if (existsSync(indexCssPath)) {
   check(
     'src/index.css has @theme block for custom tokens',
     indexCss.includes('@theme'),
-    'Add @theme { --color-primary-500: ...; } to index.css for custom design tokens',
+    'Add @theme { --color-accent: ...; } to index.css for custom design tokens',
   );
 
   // Spot-check key custom tokens
   const requiredTokens = [
-    '--color-primary-500',
-    '--color-secondary-500',
-    '--font-family-sans',
+    '--color-accent',
+    '--color-canvas',
+    '--font-sans',
   ];
   for (const token of requiredTokens) {
     check(

@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import Button from '../../components/Button'
+import { Button } from '../../components/ui/Button'
 
 describe('Button', () => {
   it('renders button with text', () => {
@@ -27,9 +27,9 @@ describe('Button', () => {
   it('applies variant classes', () => {
     const { container } = render(<Button variant="primary">Primary</Button>)
     const button = container.querySelector('button')
-    // Button uses Tailwind classes, check for gradient which indicates primary variant
-    expect(button.className).toContain('bg-gradient-to-r')
-    expect(button.className).toContain('from-cyan-600')
+    // The primary variant is the one filled with the accent colour
+    expect(button.className).toContain('bg-accent')
+    expect(button.className).toContain('text-on-accent')
   })
 })
 
@@ -37,10 +37,10 @@ describe('Button', () => {
 describe('Button variants', () => {
   it('makes secondary look different from primary (Cancel used to look exactly like Save)', async () => {
     const { render: r } = await import('@testing-library/react')
-    const { default: Btn } = await import('../../components/Button')
+    const { Button: Btn } = await import('../../components/ui/Button')
     const primary = r(<Btn variant="primary">Save</Btn>).container.firstChild.className
     const secondary = r(<Btn variant="secondary">Cancel</Btn>).container.firstChild.className
-    expect(primary).toMatch(/bg-gradient-to-r/)
-    expect(secondary).not.toMatch(/bg-gradient-to-r/)
+    expect(primary).toMatch(/(^|\s)bg-accent(\s|$)/)
+    expect(secondary).not.toMatch(/(^|\s)bg-accent(\s|$)/)
   })
 })

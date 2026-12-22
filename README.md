@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/src/assets/logo1.svg" alt="Fuze" width="240" />
+<img src="frontend/public/icons/icon.svg" alt="Fuze" width="96" height="96" />
 
 ### A personal knowledge base for everything you save.
 

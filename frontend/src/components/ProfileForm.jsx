@@ -1,26 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { Save, User, Tag } from 'lucide-react';
-import Input from './Input';
-import { checkUsernameAvailability } from '../services/api';
+import { useEffect, useState } from 'react'
+import { checkUsernameAvailability } from '../services/api'
+import { Button } from './ui/Button'
+import { FormField, TextAreaField, TextField } from './ui/Field'
 
 const ProfileForm = ({ formData, onInputChange, onSubmit, loading, currentUsername }) => {
-  const isMobile = window.innerWidth <= 768
-  const isSmallMobile = window.innerWidth <= 480
   const [usernameStatus, setUsernameStatus] = useState({ checking: false, available: null, suggestions: [], error: null })
 
   useEffect(() => {
     let mounted = true
     const username = (formData.username || '').trim()
-
     // Nothing to check for an empty name, or for the name this account already has (it would report its
     // own name as taken and block saving).
     if (!username || username.toLowerCase() === (currentUsername || '').trim().toLowerCase()) {
       setUsernameStatus({ checking: false, available: null, suggestions: [], error: null })
       return
     }
-
-    setUsernameStatus(prev => ({ ...prev, checking: true, error: null }))
-
+    setUsernameStatus((prev) => ({ ...prev, checking: true, error: null }))
     const timeout = setTimeout(async () => {
       try {
         const res = await checkUsernameAvailability(username)
@@ -31,8 +26,7 @@ const ProfileForm = ({ formData, onInputChange, onSubmit, loading, currentUserna
         if (!mounted) return
         setUsernameStatus({ checking: false, available: null, suggestions: [], error: 'Failed to check username' })
       }
-    }, 450) // debounce
-
+    }, 450)
     return () => {
       mounted = false
       clearTimeout(timeout)
@@ -42,83 +36,44 @@ const ProfileForm = ({ formData, onInputChange, onSubmit, loading, currentUserna
   const isUsernameTaken = usernameStatus.available === false
 
   return (
-    <div className={`bg-gradient-to-br from-gray-900/60 to-black/60 backdrop-blur-xl border border-gray-700/50 rounded-2xl ${isMobile ? 'p-4' : 'p-6 md:p-8'} hover:border-cyan-500/30 transition-all duration-300`}>
-      <div className={`flex items-center ${isSmallMobile ? 'gap-2' : 'space-x-3'} ${isMobile ? 'mb-4' : 'mb-6'}`}>
-        <div className={`${isMobile ? 'p-2' : 'p-3'} bg-gradient-to-r from-cyan-600/20 to-teal-600/20 rounded-xl`}>
-          <User className={`${isMobile ? 'w-5 h-5' : 'w-6 h-6'} text-cyan-400`} />
-        </div>
-        <h2 className={`${isMobile ? 'text-lg' : 'text-xl'} font-semibold text-white`}>Profile Information</h2>
-      </div>
-      
-      <form onSubmit={onSubmit} className={`${isMobile ? 'space-y-4' : 'space-y-6'}`}>
-        <Input
-          label="Username"
-          icon={User}
+    <form onSubmit={onSubmit} className="max-w-[560px] space-y-5">
+      <FormField label="Username" htmlFor="profile-username">
+        <TextField
+          id="profile-username"
           name="username"
           value={formData.username}
           onChange={onInputChange}
-          placeholder="Enter your username"
           required
-          error={isUsernameTaken
-            ? `That username is taken.${usernameStatus.suggestions.length ? ` Try: ${usernameStatus.suggestions.join(', ')}` : ''}`
-            : undefined}
+          aria-invalid={isUsernameTaken ? 'true' : undefined}
+          aria-describedby={isUsernameTaken ? 'profile-username-error' : undefined}
         />
-
-        <div className="group">
-          <label className={`block ${isMobile ? 'text-xs' : 'text-sm'} font-medium text-gray-300 ${isMobile ? 'mb-1.5' : 'mb-2'}`}>
-            Technology Interests
-          </label>
-          <div className="relative">
-            <Tag className={`absolute left-4 top-4 ${isMobile ? 'w-4 h-4' : 'w-5 h-5'} text-gray-400 group-focus-within:text-cyan-400 transition-colors duration-300`} />
-            <textarea
-              name="technology_interests"
-              value={formData.technology_interests}
-              onChange={onInputChange}
-              placeholder="e.g., React, Python, Machine Learning, Web Development"
-              className={`w-full pl-12 pr-4 ${isMobile ? 'py-3 text-sm' : 'py-4'} bg-gray-800/50 border border-gray-700 rounded-xl focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all duration-300 text-white placeholder-gray-400 resize-none`}
-              rows={isMobile ? 3 : 4}
-            />
-          </div>
-          <p className={`mt-2 ${isMobile ? 'text-xs' : 'text-sm'} text-gray-400`}>
-            This helps us provide better recommendations for you
+        {isUsernameTaken && (
+          <p id="profile-username-error" className="mt-1 text-small text-danger">
+            {`That username is taken.${usernameStatus.suggestions.length ? ` Try: ${usernameStatus.suggestions.join(', ')}` : ''}`}
           </p>
-        </div>
+        )}
+      </FormField>
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={loading || isUsernameTaken}
-            className="px-6 py-3 rounded-xl font-semibold transition-all duration-300 transform hover:scale-105 flex items-center justify-center space-x-2 group relative overflow-hidden whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-            style={{
-              background: 'rgba(20, 20, 20, 0.6)',
-              border: '1px solid rgba(77, 208, 225, 0.2)',
-              backdropFilter: 'blur(10px)',
-              color: '#9ca3af'
-            }}
-            onMouseEnter={(e) => {
-              if (!loading) {
-                e.currentTarget.style.borderColor = 'rgba(77, 208, 225, 0.5)'
-                e.currentTarget.style.background = 'rgba(20, 20, 20, 0.8)'
-                e.currentTarget.style.color = '#4DD0E1'
-                e.currentTarget.style.transform = 'translateY(-2px)'
-                e.currentTarget.style.boxShadow = '0 4px 12px rgba(77, 208, 225, 0.3)'
-              }
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(77, 208, 225, 0.2)'
-              e.currentTarget.style.background = 'rgba(20, 20, 20, 0.6)'
-              e.currentTarget.style.color = '#9ca3af'
-              e.currentTarget.style.transform = 'translateY(0)'
-              e.currentTarget.style.boxShadow = 'none'
-            }}
-          >
-            <Save className="w-5 h-5" />
-            <span>{loading ? 'Updating...' : 'Update Profile'}</span>
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-};
+      <FormField
+        label="Technology interests"
+        htmlFor="profile-interests"
+        hint="General recommendations search for these. Separate them with commas."
+      >
+        <TextAreaField
+          id="profile-interests"
+          name="technology_interests"
+          rows={3}
+          value={formData.technology_interests}
+          onChange={onInputChange}
+          placeholder="React, Python, machine learning"
+        />
+      </FormField>
 
-export default ProfileForm;
+      <Button type="submit" variant="primary" disabled={loading || isUsernameTaken}>
+        {loading ? 'Updating…' : 'Update profile'}
+      </Button>
+    </form>
+  )
+}
+
+export default ProfileForm

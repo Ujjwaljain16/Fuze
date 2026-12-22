@@ -1,33 +1,36 @@
-import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ChevronLeft, ListPlus, Plus } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import api, { getApiErrorMessage } from '../services/api'
-import logo1 from '../assets/logo1.svg'
-import { 
-  FolderOpen, 
-  ExternalLink, 
-  Bookmark, 
-  Plus, 
-  Edit, 
-  Trash2,
-  RefreshCw,
-  Calendar,
-  Tag,
-  CheckSquare,
-  Clock,
-  Zap,
-  Target,
-  AlertCircle,
-  LogOut,
-  Loader2
-} from 'lucide-react'
+import { Button } from '../components/ui/Button'
+import { cx, focusRing } from '../components/ui/classes'
+import { ConfirmDialog, Dialog } from '../components/ui/Dialog'
+import { FormField, SelectField, TextAreaField, TextField } from '../components/ui/Field'
+import { EmptyState, Skeleton, SkeletonRows } from '../components/ui/States'
+import TaskItem from '../components/projects/TaskItem'
+
+const EMPTY_SUBTASK = { title: '', description: '' }
+
+// Recommendations are cached per project context, on the page and on the server.
+const clearContextCaches = () => {
+  if (window.clearContextCache) {
+    window.clearContextCache()
+  }
+  try {
+    api.post('/api/recommendations/cache/clear-context')
+  } catch (err) {
+    console.warn('Failed to clear server context cache:', err)
+  }
+}
 
 const ProjectDetail = () => {
   const { id } = useParams()
-  const { isAuthenticated, logout } = useAuth()
+  const { isAuthenticated } = useAuth()
   const { success, error } = useToast()
-  const [mousePos] = useState({ x: 0, y: 0 })
+  const navigate = useNavigate()
+
   const [project, setProject] = useState(null)
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
@@ -36,19 +39,16 @@ const ProjectDetail = () => {
   const [aiGenerating, setAiGenerating] = useState(false)
   const [skillLevel, setSkillLevel] = useState('intermediate')
   const [expandedTasks, setExpandedTasks] = useState(new Set())
-  const [newSubtaskTitle, setNewSubtaskTitle] = useState('')
-  const [newSubtaskDescription, setNewSubtaskDescription] = useState('')
+  const [newSubtask, setNewSubtask] = useState(EMPTY_SUBTASK)
   const [addingSubtaskTo, setAddingSubtaskTo] = useState(null)
   const [showCreateTaskModal, setShowCreateTaskModal] = useState(false)
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDescription, setNewTaskDescription] = useState('')
   const [isCreatingTask, setIsCreatingTask] = useState(false)
   const [isCreatingSubtask, setIsCreatingSubtask] = useState(false)
-  const [isDeletingTask, setIsDeletingTask] = useState(false)
-  const [isDeletingSubtask, setIsDeletingSubtask] = useState(false)
   const [isUpdatingSubtask, setIsUpdatingSubtask] = useState(false)
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768)
-  const [isSmallMobile, setIsSmallMobile] = useState(window.innerWidth <= 480)
+  const [pendingDelete, setPendingDelete] = useState(null) // { kind: 'task' | 'subtask', item }
+  const [isDeleting, setIsDeleting] = useState(false)
 
   useEffect(() => {
     if (isAuthenticated && id) {
@@ -58,20 +58,11 @@ const ProjectDetail = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, id])
 
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth <= 768)
-      setIsSmallMobile(window.innerWidth <= 480)
-    }
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
-  }, [])
-
   const fetchProjectData = async () => {
     try {
       setLoading(true)
       const projectRes = await api.get(`/api/projects/${id}`)
-      
+
       // Backend returns project directly in response.data, not in response.data.project
       if (!projectRes.data || !projectRes.data.id) {
         console.error('Project not found in response:', projectRes.data)
@@ -79,8 +70,6 @@ const ProjectDetail = () => {
         error('Project not found')
         return
       }
-      
-      // The project data is directly in projectRes.data
       setProject(projectRes.data)
     } catch (err) {
       console.error('Error fetching project data:', err)
@@ -90,13 +79,12 @@ const ProjectDetail = () => {
       } else if (err.response?.status === 403) {
         error('You do not have access to this project')
       } else {
-        error('Failed to load project data')
+        error("Couldn't load the project")
       }
     } finally {
       setLoading(false)
     }
   }
-
 
   const fetchTasks = async () => {
     try {
@@ -116,25 +104,33 @@ const ProjectDetail = () => {
       const response = await api.post('/api/tasks/ai-breakdown', {
         project_id: parseInt(id),
         project_description: project.description,
-        skill_level: skillLevel
+        skill_level: skillLevel,
       })
 
       if (response.data.success) {
-        success(`🤖 Generated ${response.data.tasks.length} AI-powered tasks!`)
+        const n = response.data.tasks.length
+        success(`Added ${n} suggested ${n === 1 ? 'task' : 'tasks'}`)
         setShowAITaskModal(false)
         fetchTasks()
       } else {
-        error('Failed to generate tasks')
+        error("Couldn't suggest tasks")
       }
     } catch (err) {
       console.error('Error generating AI tasks:', err)
-      error(getApiErrorMessage(err, 'Failed to generate AI tasks'))
+      error(getApiErrorMessage(err, "Couldn't suggest tasks. Try again."))
     } finally {
       setAiGenerating(false)
     }
   }
 
-  const handleCreateTask = async () => {
+  const closeCreateTask = () => {
+    setShowCreateTaskModal(false)
+    setNewTaskTitle('')
+    setNewTaskDescription('')
+  }
+
+  const handleCreateTask = async (e) => {
+    e?.preventDefault()
     if (!newTaskTitle.trim()) {
       error('Task title is required')
       return
@@ -145,73 +141,52 @@ const ProjectDetail = () => {
       await api.post('/api/tasks', {
         project_id: parseInt(id),
         title: newTaskTitle,
-        description: newTaskDescription
+        description: newTaskDescription,
       })
-      success('Task created successfully!')
-      setNewTaskTitle('')
-      setNewTaskDescription('')
-      setShowCreateTaskModal(false)
-
-      // Clear context cache since we added a new task
-      if (window.clearContextCache) {
-        window.clearContextCache()
-      }
-      // Also clear server-side context caches
-      try {
-        api.post('/api/recommendations/cache/clear-context')
-      } catch (err) {
-        console.warn('Failed to clear server context cache:', err)
-      }
-
+      success('Task added')
+      closeCreateTask()
+      clearContextCaches()
       await fetchTasks()
     } catch (err) {
       console.error('Error creating task:', err)
-      error(getApiErrorMessage(err, 'Failed to create task. Please try again.'))
+      error(getApiErrorMessage(err, "Couldn't add the task. Try again."))
     } finally {
       setIsCreatingTask(false)
     }
   }
 
-  const handleDeleteTask = async (taskId) => {
-    if (!confirm('Delete this task?')) return
-
-    setIsDeletingTask(true)
+  const confirmDelete = async () => {
+    const { kind, item } = pendingDelete
+    setIsDeleting(true)
     try {
-      await api.delete(`/api/tasks/${taskId}`)
-      success('Task deleted successfully!')
-
-      // Clear context cache since we deleted a task
-      if (window.clearContextCache) {
-        window.clearContextCache()
-      }
-      // Also clear server-side context caches
-      try {
-        api.post('/api/recommendations/cache/clear-context')
-      } catch (err) {
-        console.warn('Failed to clear server context cache:', err)
-      }
-
+      await api.delete(kind === 'task' ? `/api/tasks/${item.id}` : `/api/tasks/subtasks/${item.id}`)
+      success(kind === 'task' ? 'Task deleted' : 'Subtask deleted')
+      setPendingDelete(null)
+      clearContextCaches()
       await fetchTasks()
     } catch (err) {
-      console.error('Error deleting task:', err)
-      error(getApiErrorMessage(err, 'Failed to delete task. Please try again.'))
+      console.error(`Error deleting ${kind}:`, err)
+      setPendingDelete(null)
+      error(getApiErrorMessage(err, `Couldn't delete the ${kind}. Try again.`))
     } finally {
-      setIsDeletingTask(false)
+      setIsDeleting(false)
     }
   }
 
   const toggleTaskExpanded = (taskId) => {
-    const newExpanded = new Set(expandedTasks)
-    if (newExpanded.has(taskId)) {
-      newExpanded.delete(taskId)
-    } else {
-      newExpanded.add(taskId)
-    }
-    setExpandedTasks(newExpanded)
+    const next = new Set(expandedTasks)
+    if (next.has(taskId)) next.delete(taskId)
+    else next.add(taskId)
+    setExpandedTasks(next)
+  }
+
+  const toggleAddingSubtask = (taskId) => {
+    setAddingSubtaskTo(addingSubtaskTo === taskId ? null : taskId)
+    setNewSubtask(EMPTY_SUBTASK)
   }
 
   const handleCreateSubtask = async (taskId) => {
-    if (!newSubtaskTitle.trim()) {
+    if (!newSubtask.title.trim()) {
       error('Subtask title is required')
       return
     }
@@ -219,105 +194,61 @@ const ProjectDetail = () => {
     setIsCreatingSubtask(true)
     try {
       await api.post(`/api/tasks/${taskId}/subtasks`, {
-        title: newSubtaskTitle,
-        description: newSubtaskDescription
+        title: newSubtask.title,
+        description: newSubtask.description,
       })
-      success('Subtask created successfully!')
-      setNewSubtaskTitle('')
-      setNewSubtaskDescription('')
+      success('Subtask added')
+      setNewSubtask(EMPTY_SUBTASK)
       setAddingSubtaskTo(null)
-
-      // Clear context cache since we added a new subtask
-      if (window.clearContextCache) {
-        window.clearContextCache()
-      }
-      // Also clear server-side context caches
-      try {
-        api.post('/api/recommendations/cache/clear-context')
-      } catch (err) {
-        console.warn('Failed to clear server context cache:', err)
-      }
-
+      // Show the list the new subtask landed in.
+      setExpandedTasks((prev) => new Set(prev).add(taskId))
+      clearContextCaches()
       await fetchTasks()
     } catch (err) {
       console.error('Error creating subtask:', err)
-      error(getApiErrorMessage(err, 'Failed to create subtask. Please try again.'))
+      error(getApiErrorMessage(err, "Couldn't add the subtask. Try again."))
     } finally {
       setIsCreatingSubtask(false)
     }
   }
 
-  const handleUpdateSubtask = async (subtaskId, taskId, completed) => {
+  const handleUpdateSubtask = async (subtask, completed) => {
     setIsUpdatingSubtask(true)
     try {
-      await api.put(`/api/tasks/subtasks/${subtaskId}`, {
-        completed: completed
-      })
+      await api.put(`/api/tasks/subtasks/${subtask.id}`, { completed })
       await fetchTasks()
-      if (completed) {
-        success('Subtask marked as completed!')
-      } else {
-        success('Subtask marked as incomplete!')
-      }
+      success(completed ? 'Subtask marked as done' : 'Subtask marked as not done')
     } catch (err) {
       console.error('Error updating subtask:', err)
-      error(getApiErrorMessage(err, 'Failed to update subtask. Please try again.'))
+      error(getApiErrorMessage(err, "Couldn't update the subtask. Try again."))
     } finally {
       setIsUpdatingSubtask(false)
     }
   }
 
-  const handleDeleteSubtask = async (subtaskId) => {
-    if (!confirm('Delete this subtask?')) return
-
-    setIsDeletingSubtask(true)
-    try {
-      await api.delete(`/api/tasks/subtasks/${subtaskId}`)
-      success('Subtask deleted successfully!')
-
-      // Clear context cache since we deleted a subtask
-      if (window.clearContextCache) {
-        window.clearContextCache()
-      }
-      // Also clear server-side context caches
-      try {
-        api.post('/api/recommendations/cache/clear-context')
-      } catch (err) {
-        console.warn('Failed to clear server context cache:', err)
-      }
-
-      await fetchTasks()
-    } catch (err) {
-      console.error('Error deleting subtask:', err)
-      error(getApiErrorMessage(err, 'Failed to delete subtask. Please try again.'))
-    } finally {
-      setIsDeletingSubtask(false)
-    }
-  }
-
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen text-white relative overflow-hidden flex items-center justify-center" style={{ backgroundColor: '#0F0F1E' }}>
-        <div className={`text-center relative z-10 max-w-md mx-auto ${isMobile ? 'p-6' : 'p-8'}`}>
-          <h2 className={`${isMobile ? 'text-2xl' : 'text-3xl'} font-bold text-white ${isMobile ? 'mb-3' : 'mb-4'}`}>Authentication Required</h2>
-          <p className={`text-gray-400 ${isMobile ? 'mb-6 text-sm' : 'mb-8'}`}>Please log in to view project details.</p>
-          <Link 
-            to="/login" 
-            className={`inline-flex items-center gap-2 ${isMobile ? 'px-4 py-2 text-sm' : 'px-6 py-3'} bg-gradient-to-r from-cyan-600 to-teal-600 rounded-xl font-semibold hover:shadow-lg hover:shadow-cyan-500/25 transition-all duration-300 transform hover:scale-105`}
-          >
-            Go to Login
-          </Link>
-        </div>
+      <div className="page min-h-screen px-4 py-10 md:px-10">
+        <EmptyState title="Log in to see this project" actions={<Button variant="primary" onClick={() => navigate('/login')}>Log in</Button>} />
       </div>
     )
   }
 
+  const backLink = (
+    <Link to="/projects" className={cx('inline-flex items-center gap-1 rounded-sm text-small text-muted hover:text-ink', focusRing)}>
+      <ChevronLeft aria-hidden="true" className="size-4" />
+      Projects
+    </Link>
+  )
+
   if (loading) {
     return (
-      <div className="min-h-screen text-white relative overflow-hidden flex items-center justify-center" style={{ backgroundColor: '#0F0F1E' }}>
-        <div className="text-center relative z-10">
-          <FolderOpen className={`${isMobile ? 'w-12 h-12' : 'w-16 h-16'} text-cyan-400 mx-auto ${isMobile ? 'mb-3' : 'mb-4'} animate-pulse`} />
-          <p className={`text-gray-300 ${isMobile ? 'text-base' : 'text-xl'}`}>Loading project details...</p>
+      <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
+        <div className="max-w-[880px]" role="status" aria-label="Loading the project">
+          {backLink}
+          <Skeleton className="mt-4 h-7 w-1/2" />
+          <Skeleton className="mt-3 h-4 w-3/4" />
+          <div className="mt-8"><SkeletonRows count={4} label="Loading tasks" /></div>
         </div>
       </div>
     )
@@ -325,833 +256,145 @@ const ProjectDetail = () => {
 
   if (!project) {
     return (
-      <div className="min-h-screen text-white relative overflow-hidden flex items-center justify-center" style={{ backgroundColor: '#0F0F1E' }}>
-        <div className={`text-center relative z-10 max-w-md mx-auto ${isMobile ? 'p-6' : 'p-8'}`}>
-          <div className={`${isMobile ? 'mb-4' : 'mb-6'}`}>
-            <FolderOpen className={`${isMobile ? 'w-12 h-12' : 'w-16 h-16'} text-red-400 mx-auto ${isMobile ? 'mb-3' : 'mb-4'}`} />
-            <h2 className={`${isMobile ? 'text-2xl' : 'text-3xl'} font-bold text-white ${isMobile ? 'mb-3' : 'mb-4'}`}>Project Not Found</h2>
-            <p className={`text-gray-400 ${isMobile ? 'mb-6 text-sm' : 'mb-8'}`}>
-              The project you're looking for doesn't exist or you don't have access to it.
-            </p>
-            <Link 
-              to="/projects" 
-              className={`inline-flex items-center gap-2 ${isMobile ? 'px-4 py-2 text-sm' : 'px-6 py-3'} bg-gradient-to-r from-cyan-600 to-teal-600 rounded-xl font-semibold hover:shadow-lg hover:shadow-cyan-500/25 transition-all duration-300 transform hover:scale-105`}
-            >
-              <FolderOpen className={`${isMobile ? 'w-4 h-4' : 'w-5 h-5'}`} />
-              Back to Projects
-            </Link>
-          </div>
-        </div>
+      <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
+        {backLink}
+        <EmptyState
+          title="Project not found"
+          actions={<Button onClick={() => navigate('/projects')}>Back to projects</Button>}
+        >
+          This project doesn&apos;t exist, or it belongs to another account.
+        </EmptyState>
       </div>
     )
   }
 
+  const technologies = project.technologies
+    ? project.technologies.split(',').map((t) => t.trim()).filter(Boolean).join(', ')
+    : ''
+
+  const taskActions = (
+    <>
+      <Button icon={ListPlus} onClick={() => setShowAITaskModal(true)}>Suggest tasks</Button>
+      <Button variant="primary" icon={Plus} onClick={() => setShowCreateTaskModal(true)}>Add task</Button>
+    </>
+  )
+
   return (
-    <div className="min-h-screen text-white relative overflow-hidden" style={{ backgroundColor: '#0F0F1E' }}>
-      {/* Animated Background */}
-      <div className="fixed inset-0 opacity-10">
-        <div 
-          className="absolute w-96 h-96 rounded-full"
-          style={{
-            background: 'radial-gradient(circle, rgba(77, 208, 225, 0.3) 0%, transparent 70%)',
-            left: mousePos.x - 192,
-            top: mousePos.y - 192,
-            transition: 'all 0.3s ease-out'
-          }}
-        />
-      </div>
-      
-      {/* Lightning Grid Background */}
-      <div className="fixed inset-0 opacity-5">
-        <div className="grid grid-cols-24 grid-rows-24 h-full w-full">
-          {Array.from({ length: 576 }).map((_, i) => (
-            <div
-              key={i}
-              className="border border-cyan-500/10 animate-pulse"
-              style={{
-                animationDelay: `${Math.random() * 5}s`,
-                animationDuration: `${4 + Math.random() * 3}s`
-              }}
-            />
-          ))}
-        </div>
-      </div>
+    <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
+      <div className="max-w-[880px]">
+        {backLink}
+        <header className="mt-3">
+          <h1 className="text-heading font-semibold tracking-[-0.01em] text-ink">{project.title}</h1>
+          {project.description && <p className="mt-2 max-w-[72ch] text-body text-muted">{project.description}</p>}
+          {technologies && <p className="mt-2 text-small text-faint">{technologies}</p>}
+        </header>
 
-      <div className="relative z-10">
-        {/* Main Content */}
-        <div className="w-full">
-          <main className="p-4 md:p-6 lg:p-8 max-w-[1600px] mx-auto">
-            {/* Header with Logo and Logout */}
-            <div className="flex items-center justify-between mb-8 pt-6">
-              {/* Logo - Top Left (Home Link) */}
-              <Link
-                to="/"
-                className="logo-container"
-                style={{ 
-                  cursor: 'pointer'
-                }}
-              >
-                <img 
-                  src={logo1} 
-                  alt="FUZE Logo"
-                  style={{
-                    backgroundColor: 'transparent',
-                    mixBlendMode: 'normal'
-                  }}
-                />
-              </Link>
-
-              {/* Logout Button - Top Right */}
-              <button
-                onClick={() => {
-                  logout()
-                  window.location.href = '/login'
-                }}
-                className="flex items-center gap-2.5 px-5 py-3 rounded-xl transition-all duration-300 group"
-                style={{
-                  background: 'rgba(20, 20, 20, 0.6)',
-                  border: '1px solid rgba(239, 68, 68, 0.2)',
-                  backdropFilter: 'blur(10px)',
-                  color: '#9ca3af'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)'
-                  e.currentTarget.style.background = 'rgba(30, 20, 20, 0.8)'
-                  e.currentTarget.style.color = '#ef4444'
-                  e.currentTarget.style.transform = 'translateY(-2px)'
-                  e.currentTarget.style.boxShadow = '0 4px 16px rgba(239, 68, 68, 0.3)'
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.2)'
-                  e.currentTarget.style.background = 'rgba(20, 20, 20, 0.6)'
-                  e.currentTarget.style.color = '#9ca3af'
-                  e.currentTarget.style.transform = 'translateY(0)'
-                  e.currentTarget.style.boxShadow = 'none'
-                }}
-              >
-                <LogOut className="w-5 h-5 group-hover:translate-x-1 transition-transform duration-300" />
-                <span className="text-base font-medium">Logout</span>
-              </button>
-            </div>
-            {/* Project Header */}
-            <div className="mt-8 mb-8 bg-gradient-to-br from-gray-900/50 to-black/50 backdrop-blur-xl rounded-2xl p-5 sm:p-8 border border-gray-800 shadow-2xl overflow-visible">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 min-w-0">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center space-x-4 mb-4 min-w-0">
-                    <div className="relative flex-shrink-0">
-                      <FolderOpen className="w-8 h-8 text-green-400" />
-                      <div className="absolute inset-0 blur-lg bg-green-400 opacity-50 animate-pulse" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h1 className="text-2xl sm:text-4xl font-bold break-words" style={{ 
-                        wordBreak: 'break-word', 
-                        overflowWrap: 'anywhere',
-                        background: 'linear-gradient(to right, #4ade80, #10b981)',
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                        backgroundClip: 'text',
-                        color: '#4ade80',
-                        width: '100%',
-                        maxWidth: '100%',
-                        display: 'block'
-                      }}>{project.title}</h1>
-                      {project.description && (
-                        <p className="text-gray-300 text-base sm:text-xl mt-2 break-words" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', width: '100%' }}>{project.description}</p>
-                      )}
-                    </div>
-                  </div>
-                  
-                  {project.technologies && (
-                    <div className="flex flex-wrap gap-2">
-                      {project.technologies.split(',').map((tech, index) => (
-                        <span key={index} className="px-2 py-1 bg-green-600/20 text-green-400 text-xs rounded-lg">
-                          {tech.trim()}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <button className="px-4 py-2 border border-gray-700 rounded-xl hover:border-gray-500/50 hover:bg-gray-500/10 transition-all duration-300 flex items-center space-x-2">
-                    <Edit size={16} />
-                    <span>Edit Project</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-8">
-        {/* Tasks Section */}
-        <div className="bg-gradient-to-br from-gray-900/50 to-black/50 backdrop-blur-xl border border-gray-800 rounded-2xl p-4 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 bg-gradient-to-r from-green-600/20 to-emerald-600/20 rounded-lg">
-                <CheckSquare className="w-6 h-6 text-green-400" />
-              </div>
-              <div>
-                <h2 className="text-2xl font-bold text-white">Project Tasks</h2>
-                <p className="text-gray-400 text-sm mt-1">{tasks.length} {tasks.length === 1 ? 'task' : 'tasks'}</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button 
-                onClick={() => setShowCreateTaskModal(true)}
-                style={{ 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '8px',
-                  padding: '10px 20px',
-                  background: 'linear-gradient(135deg, #4DD0E1 0%, #14B8A6 100%)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '12px',
-                  fontSize: '14px',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  transition: 'all 0.3s',
-                  boxShadow: '0 4px 12px rgba(156, 39, 176, 0.3)'
-                }}
-                onMouseEnter={(e) => {
-                  e.target.style.transform = 'translateY(-2px)'
-                  e.target.style.boxShadow = '0 6px 16px rgba(156, 39, 176, 0.4)'
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.transform = 'translateY(0)'
-                  e.target.style.boxShadow = '0 4px 12px rgba(156, 39, 176, 0.3)'
-                }}
-              >
-                <Plus size={16} />
-                Add Task
-              </button>
-              <button 
-                onClick={() => setShowAITaskModal(true)}
-                style={{ 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '8px',
-                  padding: '10px 20px',
-                  background: 'linear-gradient(135deg, #4DD0E1 0%, #14B8A6 50%, #10B981 100%)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '12px',
-                  fontSize: '14px',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  transition: 'all 0.3s',
-                  boxShadow: '0 4px 12px rgba(77, 208, 225, 0.3)'
-                }}
-                onMouseEnter={(e) => {
-                  e.target.style.transform = 'translateY(-2px)'
-                  e.target.style.boxShadow = '0 6px 16px rgba(77, 208, 225, 0.4)'
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.transform = 'translateY(0)'
-                  e.target.style.boxShadow = '0 4px 12px rgba(77, 208, 225, 0.3)'
-                }}
-              >
-                <Zap size={16} />
-                AI Generate Tasks
-              </button>
-            </div>
+        <section className="mt-8" aria-labelledby="tasks-heading" aria-busy={tasksLoading}>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3">
+            <h2 id="tasks-heading" className="text-title font-semibold text-ink">
+              Tasks {tasks.length > 0 && <span className="font-normal text-muted tabular-nums">({tasks.length})</span>}
+            </h2>
+            {tasks.length > 0 && <div className="flex flex-wrap gap-2">{taskActions}</div>}
           </div>
 
-          {tasksLoading ? (
-            <div className="flex items-center justify-center py-16">
-              <div className="text-center">
-                <RefreshCw className="w-8 h-8 text-green-400 mx-auto mb-4 animate-spin" />
-                <p className="text-gray-300">Loading tasks...</p>
-              </div>
-            </div>
+          {tasksLoading && tasks.length === 0 ? (
+            <SkeletonRows count={3} label="Loading tasks" />
           ) : tasks.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {tasks.map((task) => {
-                let taskDetails = {}
-                try {
-                  taskDetails = typeof task.description === 'string' 
-                    ? JSON.parse(task.description) 
-                    : task.description
-                } catch {
-                  taskDetails = { description: task.description }
-                }
-
-                return (
-                  <div key={task.id} className="group bg-gradient-to-br from-gray-800/50 to-black/50 backdrop-blur-xl border border-gray-700 rounded-xl p-6 hover:border-green-500/30 transition-all duration-300">
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex-1 min-w-0">
-                        <h4 className="text-xl font-semibold text-white group-hover:text-green-400 transition-colors duration-300 mb-2">
-                          {task.title}
-                        </h4>
-                      </div>
-                      <button 
-                        onClick={() => handleDeleteTask(task.id)}
-                        disabled={isDeletingTask}
-                        className="p-2 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors duration-300 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Delete task"
-                      >
-                        {isDeletingTask ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-
-                    {taskDetails.description && (
-                      <p className="text-gray-400 mb-4 line-clamp-3">
-                        {taskDetails.description}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap gap-2 mb-4">
-                      {taskDetails.estimated_time && (
-                        <span className="flex items-center gap-1 px-2 py-1 bg-cyan-600/20 text-cyan-400 text-xs rounded-lg">
-                          <Clock className="w-3 h-3" />
-                          {taskDetails.estimated_time}
-                        </span>
-                      )}
-                      
-                      {taskDetails.difficulty && (
-                        <span className={`px-2 py-1 text-xs rounded-lg ${
-                          taskDetails.difficulty === 'beginner' ? 'bg-green-600/20 text-green-400' :
-                          taskDetails.difficulty === 'intermediate' ? 'bg-orange-600/20 text-orange-400' :
-                          'bg-red-600/20 text-red-400'
-                        }`}>
-                          {taskDetails.difficulty}
-                        </span>
-                      )}
-                    </div>
-
-                    {taskDetails.key_technologies && taskDetails.key_technologies.length > 0 && (
-                      <div className="flex flex-wrap gap-2 mb-4">
-                        {taskDetails.key_technologies.map((tech, idx) => (
-                          <span key={idx} className="px-2 py-1 bg-cyan-600/20 text-cyan-400 text-xs rounded-lg">
-                            {tech}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {taskDetails.success_criteria && (
-                      <div className="mt-4 p-3 bg-green-600/10 border-l-3 border-green-500 rounded-lg">
-                        <p className="text-green-400 text-xs flex items-start gap-2">
-                          <Target className="w-3 h-3 mt-0.5 flex-shrink-0" />
-                          <span>{taskDetails.success_criteria}</span>
-                        </p>
-                      </div>
-                    )}
-
-                    {taskDetails.prerequisites && taskDetails.prerequisites.length > 0 && (
-                      <div className="mt-4 p-3 bg-orange-600/10 border-l-3 border-orange-500 rounded-lg">
-                        <p className="text-orange-400 text-xs font-semibold mb-2">
-                          Prerequisites:
-                        </p>
-                        <ul className="text-orange-300 text-xs list-disc list-inside space-y-1">
-                          {taskDetails.prerequisites.map((prereq, idx) => (
-                            <li key={idx}>{prereq}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* Subtasks Section */}
-                    <div className="mt-4 pt-4 border-t border-gray-700">
-                      <div className="flex items-center justify-between mb-3">
-                        <button
-                          onClick={() => toggleTaskExpanded(task.id)}
-                          className="text-gray-400 hover:text-white transition-colors duration-300 text-sm flex items-center gap-2"
-                        >
-                          <CheckSquare className="w-4 h-4" />
-                          <span>Subtasks ({task.subtasks?.length || 0})</span>
-                          <span>
-                            {expandedTasks.has(task.id) ? '▼' : '▶'}
-                          </span>
-                        </button>
-                        <button
-                          onClick={() => setAddingSubtaskTo(addingSubtaskTo === task.id ? null : task.id)}
-                          className="px-3 py-1.5 bg-green-600/20 hover:bg-green-600/30 text-green-400 rounded-lg transition-colors duration-300 text-sm flex items-center gap-2"
-                        >
-                          <Plus className="w-3 h-3" />
-                          Add Subtask
-                        </button>
-                      </div>
-
-                      {expandedTasks.has(task.id) && (
-                        <div className="mt-3">
-                          {addingSubtaskTo === task.id && (
-                            <div className="bg-green-600/10 border border-green-500/30 rounded-lg p-4 mb-4">
-                              <input
-                                type="text"
-                                placeholder="Subtask title"
-                                value={newSubtaskTitle}
-                                onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                                className="w-full px-3 py-2 bg-gray-800/50 border border-gray-700 rounded-lg text-white placeholder-gray-400 focus:border-green-500 focus:ring-2 focus:ring-green-500/20 transition-all duration-300 text-sm mb-3"
-                              />
-                              <textarea
-                                placeholder="Subtask description (optional)"
-                                value={newSubtaskDescription}
-                                onChange={(e) => setNewSubtaskDescription(e.target.value)}
-                                rows="3"
-                                className="w-full px-3 py-2 bg-gray-800/50 border border-gray-700 rounded-lg text-white placeholder-gray-400 focus:border-green-500 focus:ring-2 focus:ring-green-500/20 transition-all duration-300 text-sm resize-none mb-3"
-                              />
-                              <div className="flex gap-2">
-                                <button
-                                  onClick={() => handleCreateSubtask(task.id)}
-                                  disabled={isCreatingSubtask}
-                                  className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors duration-300 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                                >
-                                  {isCreatingSubtask ? (
-                                    <>
-                                      <Loader2 className="w-4 h-4 animate-spin" />
-                                      Creating...
-                                    </>
-                                  ) : (
-                                    'Create'
-                                  )}
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setAddingSubtaskTo(null)
-                                    setNewSubtaskTitle('')
-                                    setNewSubtaskDescription('')
-                                  }}
-                                  disabled={isCreatingSubtask}
-                                  className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-lg transition-colors duration-300 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
-                          {task.subtasks && task.subtasks.length > 0 ? (
-                            <div className="space-y-2">
-                              {task.subtasks.map((subtask) => (
-                                <div
-                                  key={subtask.id}
-                                  className="flex items-start gap-3 p-3 bg-gray-800/30 border border-gray-700 rounded-lg hover:border-gray-600 transition-colors duration-300"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={subtask.completed}
-                                    onChange={(e) => handleUpdateSubtask(subtask.id, task.id, e.target.checked)}
-                                    disabled={isUpdatingSubtask}
-                                    className="mt-1 cursor-pointer w-4 h-4 disabled:opacity-50 disabled:cursor-not-allowed"
-                                  />
-                                  <div className="flex-1 min-w-0">
-                                    <p className={`text-sm ${subtask.completed ? 'text-gray-500 line-through' : 'text-white'}`}>
-                                      {subtask.title}
-                                    </p>
-                                    {subtask.description && (
-                                      <p className={`text-xs mt-1 ${subtask.completed ? 'text-gray-600 line-through' : 'text-gray-400'}`}>
-                                        {subtask.description}
-                                      </p>
-                                    )}
-                                  </div>
-                                  <button
-                                    onClick={() => handleDeleteSubtask(subtask.id)}
-                                    disabled={isDeletingSubtask}
-                                    className="p-1.5 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded-lg transition-colors duration-300 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                                    title="Delete subtask"
-                                  >
-                                    {isDeletingSubtask ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <Trash2 className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic text-center py-4">
-                              No subtasks yet. Click "Add Subtask" to create one.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            <ul>
+              {tasks.map((task) => (
+                <TaskItem
+                  key={task.id}
+                  task={task}
+                  expanded={expandedTasks.has(task.id)}
+                  onToggle={() => toggleTaskExpanded(task.id)}
+                  adding={addingSubtaskTo === task.id}
+                  onToggleAdding={() => toggleAddingSubtask(task.id)}
+                  newSubtask={newSubtask}
+                  onNewSubtaskChange={setNewSubtask}
+                  onCreateSubtask={() => handleCreateSubtask(task.id)}
+                  creatingSubtask={isCreatingSubtask}
+                  onToggleSubtask={handleUpdateSubtask}
+                  updatingSubtask={isUpdatingSubtask}
+                  onDeleteTask={(item) => setPendingDelete({ kind: 'task', item })}
+                  onDeleteSubtask={(item) => setPendingDelete({ kind: 'subtask', item })}
+                  deleting={isDeleting}
+                />
+              ))}
+            </ul>
           ) : (
-            <div className="text-center py-16 bg-gradient-to-br from-gray-900/30 to-black/30 rounded-2xl border border-gray-800">
-              <div className="p-6 bg-gradient-to-r from-green-600/20 to-emerald-600/20 rounded-full w-24 h-24 mx-auto mb-6">
-                <CheckSquare className="w-12 h-12 text-green-400 mx-auto mt-3" />
-              </div>
-              <h3 className="text-2xl font-semibold text-white mb-4">No tasks yet</h3>
-              <p className="text-gray-400 mb-8 max-w-md mx-auto">Create tasks manually or use AI to generate a complete task breakdown for this project.</p>
-              <div className="flex items-center justify-center gap-3">
-                <button 
-                  onClick={() => setShowCreateTaskModal(true)}
-                  className="px-6 py-3 bg-gradient-to-r from-green-600 to-emerald-600 rounded-xl font-semibold hover:shadow-lg hover:shadow-green-500/25 transition-all duration-300 transform hover:scale-105 flex items-center space-x-2"
-                >
-                  <Plus className="w-5 h-5" />
-                  <span>Add Task</span>
-                </button>
-                <button 
-                  onClick={() => setShowAITaskModal(true)}
-                  className={`${isMobile ? 'px-4 py-2 text-sm' : 'px-6 py-3'} bg-gradient-to-r from-cyan-600 to-teal-600 rounded-xl font-semibold hover:shadow-lg hover:shadow-cyan-500/25 transition-all duration-300 transform hover:scale-105 flex items-center ${isSmallMobile ? 'gap-1.5' : 'space-x-2'}`}
-                >
-                  <Zap className="w-5 h-5" />
-                  <span>AI Generate</span>
-                </button>
-              </div>
-            </div>
+            <EmptyState title="No tasks yet" actions={taskActions}>
+              Add the steps of this project yourself, or let Fuze suggest a breakdown from the description. Tasks also
+              sharpen the recommendations for this project.
+            </EmptyState>
           )}
-        </div>
-
-        {/* Manual Task Creation Modal */}
-        {showCreateTaskModal && (
-          <div 
-            style={{
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              background: 'rgba(0,0,0,0.8)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 9999,
-              backdropFilter: 'blur(4px)'
-            }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) {
-                setShowCreateTaskModal(false)
-                setNewTaskTitle('')
-                setNewTaskDescription('')
-              }
-            }}
-          >
-            <div 
-              style={{
-                background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
-                borderRadius: '16px',
-                padding: '32px',
-                maxWidth: '500px',
-                width: '90%',
-                border: '1px solid rgba(255,255,255,0.1)',
-                boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
-                position: 'relative',
-                zIndex: 10000
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-                <div style={{
-                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                  padding: '12px',
-                  borderRadius: '12px'
-                }}>
-                  <Plus size={24} style={{ color: '#fff' }} />
-                </div>
-                <div>
-                  <h2 style={{ color: '#fff', margin: 0, fontSize: '24px' }}>Create New Task</h2>
-                  <p style={{ color: '#9ca3af', margin: '4px 0 0 0', fontSize: '14px' }}>
-                    Add a manual task to your project
-                  </p>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', color: '#d1d5db', marginBottom: '8px', fontSize: '14px', fontWeight: '500' }}>
-                  Task Title *
-                </label>
-                <input
-                  type="text"
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="e.g., Set up development environment"
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '14px'
-                  }}
-                />
-              </div>
-
-              <div style={{ marginBottom: '24px' }}>
-                <label style={{ display: 'block', color: '#d1d5db', marginBottom: '8px', fontSize: '14px', fontWeight: '500' }}>
-                  Task Description (Optional)
-                </label>
-                <textarea
-                  value={newTaskDescription}
-                  onChange={(e) => setNewTaskDescription(e.target.value)}
-                  placeholder="Describe what needs to be done in this task..."
-                  rows="4"
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '14px',
-                    resize: 'vertical'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button
-                  onClick={() => {
-                    setShowCreateTaskModal(false)
-                    setNewTaskTitle('')
-                    setNewTaskDescription('')
-                  }}
-                  disabled={isCreatingTask}
-                  style={{
-                    flex: 1,
-                    padding: '12px',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#d1d5db',
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    cursor: isCreatingTask ? 'not-allowed' : 'pointer',
-                    opacity: isCreatingTask ? 0.5 : 1
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleCreateTask}
-                  disabled={!newTaskTitle.trim() || isCreatingTask}
-                  style={{
-                    flex: 1,
-                    padding: '12px',
-                    background: (!newTaskTitle.trim() || isCreatingTask) ? 'rgba(16,185,129,0.5)' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    cursor: (!newTaskTitle.trim() || isCreatingTask) ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px'
-                  }}
-                >
-                  {isCreatingTask ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    <>
-                      <Plus size={16} />
-                      Create Task
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* AI Task Generation Modal */}
-        {showAITaskModal && (
-          <div style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0,0,0,0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000
-          }}>
-            <div style={{
-              background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
-              borderRadius: '16px',
-              padding: '32px',
-              maxWidth: '500px',
-              width: '90%',
-              border: '1px solid rgba(255,255,255,0.1)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-                <div style={{
-                  background: 'linear-gradient(135deg, #4DD0E1 0%, #14B8A6 100%)',
-                  padding: '12px',
-                  borderRadius: '12px'
-                }}>
-                  <Zap size={24} style={{ color: '#fff' }} />
-                </div>
-                <div>
-                  <h2 style={{ color: '#fff', margin: 0, fontSize: '24px' }}>AI Task Generation</h2>
-                  <p style={{ color: '#9ca3af', margin: '4px 0 0 0', fontSize: '14px' }}>
-                    Generate intelligent task breakdown with Gemini AI
-                  </p>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '24px' }}>
-                <label style={{ display: 'block', color: '#d1d5db', marginBottom: '8px', fontSize: '14px', fontWeight: '500' }}>
-                  Your Skill Level
-                </label>
-                <select
-                  value={skillLevel}
-                  onChange={(e) => setSkillLevel(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '14px'
-                  }}
-                >
-                  <option value="beginner">Beginner - I'm new to this</option>
-                  <option value="intermediate">Intermediate - I have some experience</option>
-                  <option value="advanced">Advanced - I'm experienced</option>
-                </select>
-              </div>
-
-              <div style={{
-                background: 'rgba(59,130,246,0.1)',
-                border: '1px solid rgba(59,130,246,0.3)',
-                borderRadius: '8px',
-                padding: '12px',
-                marginBottom: '24px'
-              }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'start' }}>
-                  <AlertCircle size={16} style={{ color: '#60a5fa', marginTop: '2px', flexShrink: 0 }} />
-                  <p style={{ color: '#93c5fd', fontSize: '13px', margin: 0 }}>
-                    AI will analyze your project and create 5-8 detailed tasks with time estimates, 
-                    technologies, and success criteria based on your skill level.
-                  </p>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button
-                  onClick={() => setShowAITaskModal(false)}
-                  disabled={aiGenerating}
-                  style={{
-                    flex: 1,
-                    padding: '12px',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#d1d5db',
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleAIGenerateTasks}
-                  disabled={aiGenerating}
-                  style={{
-                    flex: 1,
-                    padding: '12px',
-                    background: aiGenerating ? 'rgba(77,208,225,0.5)' : 'linear-gradient(135deg, #4DD0E1 0%, #14B8A6 100%)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    cursor: aiGenerating ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px'
-                  }}
-                >
-                  {aiGenerating ? (
-                    <>
-                      <RefreshCw size={16} className="animate-spin" />
-                      Generating...
-                    </>
-                  ) : (
-                    <>
-                      <Zap size={16} />
-                      Generate Tasks
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-            </div>
-          </main>
-        </div>
+        </section>
       </div>
 
-      <style>{`
-        .logo-container {
-          width: auto;
-          height: auto;
-          max-width: 200px;
-          max-height: 80px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: transparent;
-          border: none;
-          box-shadow: none;
-          transition: transform 0.3s ease;
-          padding: 0;
-          position: relative;
-        }
-        
-        .logo-container:hover {
-          transform: scale(1.05) !important;
-        }
-        
-        .logo-container img {
-          width: auto;
-          height: auto;
-          max-width: 200px;
-          max-height: 80px;
-          object-fit: contain;
-          mix-blend-mode: normal;
-        }
-        
-        @media (max-width: 768px) {
-          .logo-container {
-            max-width: 150px;
-            max-height: 60px;
-            padding: 0;
-          }
-          
-          .logo-container img {
-            max-width: 150px;
-            max-height: 60px;
-          }
-        }
-        
-        @media (max-width: 480px) {
-          .logo-container {
-            max-width: 120px;
-            max-height: 50px;
-            padding: 0;
-          }
-          
-          .logo-container img {
-            max-width: 120px;
-            max-height: 50px;
-          }
-        }
-      `}</style>
+      <Dialog
+        open={showCreateTaskModal}
+        onClose={isCreatingTask ? () => {} : closeCreateTask}
+        size="md"
+        labelledBy="new-task-title"
+        title="Add a task"
+        actions={(
+          <>
+            <Button onClick={closeCreateTask} disabled={isCreatingTask}>Cancel</Button>
+            <Button type="submit" form="new-task-form" variant="primary" icon={Plus} disabled={!newTaskTitle.trim() || isCreatingTask}>
+              {isCreatingTask ? 'Adding…' : 'Add task'}
+            </Button>
+          </>
+        )}
+      >
+        <form id="new-task-form" onSubmit={handleCreateTask} className="mt-2 space-y-4">
+          <FormField label="Title" htmlFor="new-task-title-input">
+            <TextField id="new-task-title-input" value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} placeholder="Set up the development environment" autoFocus />
+          </FormField>
+          <FormField label="Description" htmlFor="new-task-description" optional>
+            <TextAreaField id="new-task-description" rows={4} value={newTaskDescription} onChange={(e) => setNewTaskDescription(e.target.value)} placeholder="What needs to be done" />
+          </FormField>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={showAITaskModal}
+        onClose={aiGenerating ? () => {} : () => setShowAITaskModal(false)}
+        labelledBy="suggest-tasks-title"
+        title="Suggest tasks"
+        actions={(
+          <>
+            <Button onClick={() => setShowAITaskModal(false)} disabled={aiGenerating}>Cancel</Button>
+            <Button variant="primary" onClick={handleAIGenerateTasks} disabled={aiGenerating}>
+              {aiGenerating ? 'Suggesting…' : 'Suggest tasks'}
+            </Button>
+          </>
+        )}
+      >
+        <p>
+          Gemini reads the project description and adds 5 to 8 tasks, with time estimates, technologies and what
+          done looks like, pitched at your level.
+        </p>
+        <FormField label="Your experience with this" htmlFor="skill-level" className="mt-4">
+          <SelectField id="skill-level" value={skillLevel} onChange={(e) => setSkillLevel(e.target.value)}>
+            <option value="beginner">Beginner: new to this</option>
+            <option value="intermediate">Intermediate: some experience</option>
+            <option value="advanced">Advanced: experienced</option>
+          </SelectField>
+        </FormField>
+      </Dialog>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        busy={isDeleting}
+        title={pendingDelete?.kind === 'subtask' ? 'Delete this subtask?' : 'Delete this task?'}
+        confirmLabel="Delete"
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      >
+        <span className="font-medium text-ink">{pendingDelete?.item.title}</span>
+        {pendingDelete?.kind === 'task' ? ' and its subtasks will be removed.' : ' will be removed.'} This can’t be undone.
+      </ConfirmDialog>
     </div>
   )
 }
 
-export default ProjectDetail 
+export default ProjectDetail
