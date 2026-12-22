@@ -86,13 +86,16 @@ html, body {
 /* Pages built on the new design system render inside .page and own their spacing and colours.
    These rules go away once every page has moved over. */
 body:has(.page),
-.main-content:has(.page) {
+body:has(.landing),
+.main-content:has(.page),
+.main-content:has(.landing) {
   background: var(--canvas);
   color: var(--ink);
 }
 
 @media (max-width: 900px) {
   .main-content:has(.page),
+  .main-content:has(.landing),
   .App[data-sidebar] .main-content:has(.page) {
     padding: 0;
     padding-top: 52px;
