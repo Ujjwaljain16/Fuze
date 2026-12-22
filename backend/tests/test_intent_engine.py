@@ -368,7 +368,7 @@ def test_retrieve_each_keeps_the_queries_apart_with_one_statement_each():
     session = MagicMock()
     session.info = {}
     session.get_bind.return_value.dialect.name = "postgresql"
-    rows = [(7, "passage", 0.9, "Title", "https://e.com", None, None)]
+    rows = [(7, "passage", 0.9, "Title", "https://e.com", None, None, "passage")]
     session.execute.side_effect = lambda *a, **k: rows if "<=>" in str(a[0]) and "emb" in (a[1] if len(a) > 1 else {}) else []
     lists = retrieve_each(session, 1, [np.ones(384, dtype=np.float32), np.ones(384, dtype=np.float32)], k=30)
     assert len(lists) == 2                                   # one list per query, not one merged list

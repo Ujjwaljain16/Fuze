@@ -68,10 +68,16 @@ def index_content_chunks(session, content_id: int) -> int:
 # Nearest passages for one query vector. Called once per query vector; results are merged in Python.
 # The inner query keeps the shape HNSW needs (ORDER BY distance LIMIT k on the filtered table); the
 # join then adds each bookmark's title, url, notes and date, so showing results needs no second query.
+# A 'profile' row (Gemini's description of the item: "Useful when: ... Key concepts: ...") helps rank its
+# bookmark, but is never shown as the bookmark's passage: its text is swapped for the page's first passage.
 _ANN_SQL = """
-SELECT x.content_id, x.text, x.similarity, s.title, s.url, s.notes, s.saved_at
+SELECT x.content_id, CASE WHEN x.kind = 'profile' THEN COALESCE((
+           SELECT p.text FROM content_chunks p
+           WHERE p.content_id = x.content_id AND p.kind = 'passage' AND p.embedding_model = :model
+           ORDER BY p.chunk_index LIMIT 1), s.notes, '') ELSE x.text END AS text,
+       x.similarity, s.title, s.url, s.notes, s.saved_at, x.kind
 FROM (
-    SELECT c.content_id, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
+    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
     FROM content_chunks c
     WHERE c.user_id = :uid AND c.embedding_model = :model
     ORDER BY c.embedding <=> CAST(:emb AS vector)
@@ -143,10 +149,13 @@ def _real_session(session):
 # 60-140 KB, which takes several round trips to move over a link this slow. Reranking, which needs whole
 # passages, does not use this statement.
 _COMBINED_SQL = """
-SELECT 'p' AS src, x.content_id AS id, left(x.text, 700) AS passage, x.similarity, s.title, s.url, s.notes,
-       s.saved_at, true AS has_content
+SELECT 'p' AS src, x.content_id AS id, left(CASE WHEN x.kind = 'profile' THEN COALESCE((
+           SELECT p.text FROM content_chunks p
+           WHERE p.content_id = x.content_id AND p.kind = 'passage' AND p.embedding_model = :model
+           ORDER BY p.chunk_index LIMIT 1), s.notes, '') ELSE x.text END, 700) AS passage, x.similarity, s.title, s.url,
+       s.notes, s.saved_at, true AS has_content, x.kind
 FROM (
-    SELECT c.content_id, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
+    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
     FROM content_chunks c
     WHERE c.user_id = :uid AND c.embedding_model = :model
     ORDER BY c.embedding <=> CAST(:emb AS vector)
@@ -154,7 +163,7 @@ FROM (
 ) x
 JOIN saved_content s ON s.id = x.content_id AND s.user_id = :uid
 UNION ALL
-SELECT 'd', d.id, NULL, d.similarity, d.title, d.url, d.notes, d.saved_at, d.has_content
+SELECT 'd', d.id, NULL, d.similarity, d.title, d.url, d.notes, d.saved_at, d.has_content, NULL
 FROM (
     SELECT s.id, s.title, s.url, s.notes, s.saved_at, s.extracted_text IS NOT NULL AS has_content,
            1 - (s.embedding <=> CAST(:emb AS vector)) AS similarity
@@ -165,6 +174,21 @@ FROM (
     LIMIT :doc_limit
 ) d
 """
+
+
+def _keep_best(best: Dict[int, Dict[str, Any]], content_id: int, kind: Optional[str], passage, sim: float,
+               details: Dict[str, Any]) -> None:
+    """One entry per bookmark: its similarity is its best row's, its passage the best-matching page passage."""
+    entry = best.setdefault(content_id, {"content_id": content_id, "id": content_id, "passage": passage,
+                                         "similarity": sim, "_page_similarity": None, **details})
+    entry["similarity"] = max(entry["similarity"], sim)
+    if kind != 'profile' and (entry["_page_similarity"] is None or sim > entry["_page_similarity"]):
+        entry["passage"], entry["_page_similarity"] = passage, sim
+
+
+def _ranked(best: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    entries = [{k: v for k, v in e.items() if k != "_page_similarity"} for e in best.values()]
+    return sorted(entries, key=lambda r: r["similarity"], reverse=True)
 
 
 def retrieve_with_unchunked(session, user_id: int, query_vector, k: int = CANDIDATES_PER_QUERY,
@@ -184,15 +208,13 @@ def retrieve_with_unchunked(session, user_id: int, query_vector, k: int = CANDID
     for row in rows:
         sim = float(row["similarity"])
         if row["src"] == "p":
-            if row["id"] not in best or sim > best[row["id"]]["similarity"]:
-                best[row["id"]] = {"content_id": row["id"], "passage": row["passage"], "similarity": sim,
-                                   "id": row["id"], "title": row["title"], "url": row["url"],
-                                   "notes": row["notes"], "saved_at": row["saved_at"]}
+            _keep_best(best, row["id"], row["kind"], row["passage"], sim,
+                       {"title": row["title"], "url": row["url"], "notes": row["notes"], "saved_at": row["saved_at"]})
         else:
             documents.append({"id": row["id"], "title": row["title"], "url": row["url"], "notes": row["notes"],
                               "saved_at": row["saved_at"], "has_content": row["has_content"], "similarity": sim})
     documents.sort(key=lambda r: r["similarity"], reverse=True)
-    return sorted(best.values(), key=lambda r: r["similarity"], reverse=True), documents
+    return _ranked(best), documents
 
 
 def user_has_chunks(session, user_id: int) -> bool:
@@ -230,15 +252,12 @@ def retrieve(session, user_id: int, query_vectors: Sequence, k: int = CANDIDATES
     model = active_embedding_model_name()
     best: Dict[int, Dict[str, Any]] = {}
     for vec in query_vectors:
-        for content_id, passage, sim, title, url, notes, saved_at in session.execute(
+        for content_id, passage, sim, title, url, notes, saved_at, kind in session.execute(
             text(_ANN_SQL), {"emb": _vec_literal(vec), "uid": user_id, "k": k, "model": model}
         ):
-            sim = float(sim)
-            if content_id not in best or sim > best[content_id]["similarity"]:
-                best[content_id] = {"content_id": content_id, "passage": passage, "similarity": sim,
-                                    "id": content_id, "title": title, "url": url, "notes": notes,
-                                    "saved_at": saved_at}
-    return sorted(best.values(), key=lambda r: r["similarity"], reverse=True)
+            _keep_best(best, content_id, kind, passage, float(sim),
+                       {"title": title, "url": url, "notes": notes, "saved_at": saved_at})
+    return _ranked(best)
 
 
 def retrieve_each(session, user_id: int, query_vectors: Sequence, k: int = CANDIDATES_PER_QUERY) -> List[List[Dict[str, Any]]]:
@@ -253,15 +272,12 @@ def retrieve_each(session, user_id: int, query_vectors: Sequence, k: int = CANDI
     lists: List[List[Dict[str, Any]]] = []
     for vec in query_vectors:
         best: Dict[int, Dict[str, Any]] = {}
-        for content_id, passage, sim, title, url, notes, saved_at in session.execute(
+        for content_id, passage, sim, title, url, notes, saved_at, kind in session.execute(
             text(_ANN_SQL), {"emb": _vec_literal(vec), "uid": user_id, "k": k, "model": model}
         ):
-            sim = float(sim)
-            if content_id not in best or sim > best[content_id]["similarity"]:
-                best[content_id] = {"content_id": content_id, "passage": passage, "similarity": sim,
-                                    "id": content_id, "title": title, "url": url, "notes": notes,
-                                    "saved_at": saved_at}
-        lists.append(sorted(best.values(), key=lambda r: r["similarity"], reverse=True))
+            _keep_best(best, content_id, kind, passage, float(sim),
+                       {"title": title, "url": url, "notes": notes, "saved_at": saved_at})
+        lists.append(_ranked(best))
     return lists
 
 
