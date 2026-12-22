@@ -1,0 +1,212 @@
+/**
+ * Bookmarks page: the list, filters, paging, delete (one and all, each behind a confirm) and search by meaning
+ * use the same API calls as before the redesign; results show no match percentage and mark matching sentences.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { BrowserRouter } from 'react-router'
+import { ToastProvider } from '../../contexts/ToastContext'
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ isAuthenticated: true, user: { username: 'ui_demo' }, logout: vi.fn() }),
+}))
+
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    default: {
+      get: vi.fn(),
+      post: vi.fn(),
+      delete: vi.fn(() => Promise.resolve({ data: {} })),
+      defaults: { headers: { common: {} } },
+      interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
+    },
+  }
+})
+
+import api from '../../services/api'
+import Bookmarks from '../../pages/Bookmarks'
+
+const bookmark = (id, title, extra = {}) => ({
+  id,
+  title,
+  url: `https://example.com/${id}`,
+  category: 'programming',
+  saved_at: '2026-12-20T10:00:00Z',
+  has_content: true,
+  scrape_status: 'COMPLETED',
+  ...extra,
+})
+
+const page = (bookmarks, { total = bookmarks.length, pages = 1 } = {}) => ({ data: { bookmarks, total, pages } })
+
+const renderPage = () =>
+  render(
+    <BrowserRouter>
+      <ToastProvider>
+        <Bookmarks />
+      </ToastProvider>
+    </BrowserRouter>,
+  )
+
+describe('Bookmarks page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.get.mockResolvedValue(page([bookmark(1, 'Write-ahead logging'), bookmark(2, 'Okapi BM25')], { total: 12, pages: 2 }))
+  })
+
+  it('loads the first page of ten and shows the count', async () => {
+    renderPage()
+    expect(await screen.findByText('Write-ahead logging')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10 } })
+    expect(screen.getByText('12 saved')).toBeInTheDocument()
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+  })
+
+  it('has no grid view toggle', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    expect(screen.queryByRole('button', { name: /grid/i })).not.toBeInTheDocument()
+  })
+
+  it('pages forward', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 2, per_page: 10 } }))
+  })
+
+  it('filters by category', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'research' } })
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10, category: 'research' } }),
+    )
+  })
+
+  it('filters by words after the user stops typing', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.change(screen.getByRole('searchbox', { name: /filter bookmarks/i }), { target: { value: 'wal' } })
+    await waitFor(
+      () => expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10, search: 'wal' } }),
+      { timeout: 2000 },
+    )
+  })
+
+  it('keeps Open one tap away and deletes a bookmark only after confirming', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    expect(screen.getByRole('link', { name: 'Open Write-ahead logging' })).toHaveAttribute('href', 'https://example.com/1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'More for Write-ahead logging' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }))
+    expect(api.delete).not.toHaveBeenCalled()
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete this bookmark?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/bookmarks/1'))
+  })
+
+  it('cancelling the confirm deletes nothing', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.click(screen.getByRole('button', { name: 'More for Okapi BM25' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('deletes all bookmarks after confirming', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.click(screen.getByRole('button', { name: 'More bookmark actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all bookmarks…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete all 12 bookmarks?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete all' }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/bookmarks/all'))
+  })
+
+  it('shows an error with a way to retry when the list fails to load', async () => {
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    renderPage()
+    expect(await screen.findByText("Couldn't load your bookmarks")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Write-ahead logging')).toBeInTheDocument()
+  })
+
+  it('invites a new user to save something', async () => {
+    api.get.mockResolvedValue(page([], { total: 0 }))
+    renderPage()
+    expect(await screen.findByText('Nothing saved yet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Install the extension' })).toHaveAttribute('href', '/extension/download')
+  })
+
+  it('shows the reading status of a page that has not been read yet, and the note for one that could not be', async () => {
+    api.get.mockResolvedValue(page([
+      bookmark(3, 'Cold starts', { has_content: false, scrape_status: 'PENDING' }),
+      bookmark(4, 'Members only', { has_content: false, scrape_status: 'FAILED' }),
+    ]))
+    renderPage()
+    expect(await screen.findByText('Still reading this page')).toBeInTheDocument()
+    expect(screen.getByTestId('unreadable-note')).toHaveTextContent("Fuze couldn't read this page")
+  })
+
+  describe('search by meaning', () => {
+    const search = async (query) => {
+      renderPage()
+      await screen.findByText('Write-ahead logging')
+      fireEvent.click(screen.getByRole('radio', { name: 'Meaning' }))
+      fireEvent.change(screen.getByRole('searchbox', { name: /describe/i }), { target: { value: query } })
+      fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    }
+
+    it('sends the same request as before and shows results in the order returned, without a match percentage', async () => {
+      api.post.mockResolvedValue({
+        data: {
+          results: [
+            {
+              id: 1,
+              title: 'Write-ahead logging',
+              url: 'https://sqlite.org/wal.html',
+              similarity_percentage: 77.2,
+              content_snippet: 'Write-ahead logging Readers keep reading the old pages while a writer appends. A checkpoint later copies the log back into the main database file.',
+            },
+            { id: 2, title: 'Okapi BM25', url: 'https://en.wikipedia.org/wiki/Okapi_BM25', similarity_percentage: 51, content_snippet: 'A ranking function.' },
+          ],
+        },
+      })
+      await search('when does a checkpoint copy the log back')
+
+      await screen.findByText(/2 results for/)
+      expect(api.post).toHaveBeenCalledWith('/api/search/supabase-semantic', { query: 'when does a checkpoint copy the log back', limit: 8 })
+      const titles = screen.getAllByRole('link').filter((a) => !a.getAttribute('aria-label')).map((a) => a.textContent)
+      expect(titles.slice(-2)).toEqual(['Write-ahead logging', 'Okapi BM25'])
+      expect(screen.queryByText(/% match|77%|Relevance/)).not.toBeInTheDocument()
+
+      const marks = document.querySelectorAll('mark')
+      expect([...marks].map((m) => m.textContent)).toEqual(['A checkpoint later copies the log back into the main database file.'])
+    })
+
+    it('says when nothing was found', async () => {
+      api.post.mockResolvedValue({ data: { results: [] } })
+      await search('best pizza in naples')
+      expect(await screen.findByText('Nothing found')).toBeInTheDocument()
+    })
+
+    it('shows the server note when it fell back to a word search', async () => {
+      api.post.mockResolvedValue({ data: { results: [], source: 'fallback', message: 'Using fallback search mode' } })
+      await search('anything')
+      expect(await screen.findByText('Using fallback search mode')).toBeInTheDocument()
+    })
+
+    it('shows an error when the search fails', async () => {
+      api.post.mockRejectedValue(new Error('down'))
+      await search('anything')
+      expect(await screen.findByRole('alert')).toHaveTextContent("Search by meaning didn't work. Try again.")
+    })
+  })
+})
