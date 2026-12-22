@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../contexts/AuthContext';
 import { getSafeInternalRedirect } from '../utils/urlSafety';
@@ -7,13 +7,7 @@ import { startGoogleOAuth } from '../services/oauth';
 import { Button, IconButton } from '../components/ui/Button';
 import { cx, focusRing } from '../components/ui/classes';
 import { FormField, TextField } from '../components/ui/Field';
-
-const REQUIREMENTS = [
-  ['length', 'At least 8 characters'],
-  ['letter', 'At least one letter'],
-  ['number', 'At least one number'],
-  ['special', 'At least one special character'],
-];
+import PasswordRequirements from '../components/auth/PasswordRequirements';
 
 export default function FuzeAuth() {
   const [searchParams] = useSearchParams();
@@ -342,24 +336,11 @@ export default function FuzeAuth() {
           </FormField>
 
           {!isLogin && formData.password && (
-            <div id="password-requirements" className="text-small">
-              <p className="text-muted">
-                Strength: <span className="font-medium text-ink">{passwordStrength.label}</span>
-              </p>
-              <ul className="mt-1 space-y-0.5">
-                {REQUIREMENTS.map(([key, label]) => {
-                  const met = !passwordErrors[key];
-                  const Icon = met ? Check : X;
-                  return (
-                    <li key={key} className={cx('flex items-center gap-2', met ? 'text-muted' : 'text-ink')}>
-                      <Icon aria-hidden="true" className={cx('size-4', met ? 'text-accent' : 'text-danger')} />
-                      <span>{label}</span>
-                      <span className="sr-only">{met ? '(done)' : '(missing)'}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            <PasswordRequirements
+              id="password-requirements"
+              strengthLabel={passwordStrength.label}
+              errors={passwordErrors}
+            />
           )}
 
           {!isLogin && (

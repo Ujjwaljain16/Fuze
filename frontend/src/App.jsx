@@ -148,7 +148,7 @@ function AppContent() {
         )}
         <main className="main-content">
           <Sentry.ErrorBoundary fallback={<div className="p-8 text-center bg-white rounded-lg shadow"><h2 className="text-xl font-bold text-red-600">Something went wrong</h2><p className="mt-2 text-gray-600">An unexpected error occurred. Please refresh the page.</p></div>}>
-            <Suspense fallback={<div className="flex items-center justify-center min-h-screen"><Loader fullScreen={false} message="Loading..." size="medium" /></div>}>
+            <Suspense fallback={<div className="page flex min-h-screen items-center justify-center"><Loader message="Loading..." /></div>}>
             <Routes>
               <Route 
                 path="/" 
