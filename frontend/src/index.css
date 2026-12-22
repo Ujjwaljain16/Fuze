@@ -318,3 +318,11 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
+
+/* The logo file is drawn in one colour and used as a mask, so the mark takes the accent of whichever theme is on. */
+.logo-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  background-color: var(--accent);
+  mask: url("./assets/logo-mark.svg") center / contain no-repeat;
+}

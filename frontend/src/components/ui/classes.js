@@ -5,14 +5,15 @@ export const focusRing =
 
 const base =
   'inline-flex items-center justify-center gap-2 rounded-md font-medium whitespace-nowrap select-none ' +
-  'motion-safe:transition-colors motion-safe:duration-150 disabled:cursor-not-allowed disabled:opacity-50 ' +
+  'motion-safe:transition-colors motion-safe:duration-150 disabled:cursor-not-allowed ' +
   focusRing
 
+// A disabled button drops its fill and border, so it reads as unavailable next to an enabled one, not just paler.
 const variants = {
-  primary: 'bg-accent text-on-accent hover:bg-accent-hover',
-  secondary: 'border border-rule-strong bg-field text-ink hover:bg-rail',
-  ghost: 'text-muted hover:bg-rail hover:text-ink',
-  danger: 'bg-danger text-field hover:opacity-90',
+  primary: 'bg-accent text-on-accent not-disabled:hover:bg-accent-hover disabled:bg-rail disabled:text-faint',
+  secondary: 'border border-rule-strong bg-field text-ink not-disabled:hover:bg-rail disabled:border-transparent disabled:bg-transparent disabled:text-faint',
+  ghost: 'text-muted not-disabled:hover:bg-rail not-disabled:hover:text-ink disabled:text-faint disabled:opacity-60',
+  danger: 'bg-danger text-field not-disabled:hover:opacity-90 disabled:bg-rail disabled:text-faint',
 }
 
 const sizes = {

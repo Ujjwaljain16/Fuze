@@ -1,4 +1,5 @@
-import { Clock, ExternalLink, Trash2 } from 'lucide-react'
+import { useId, useState } from 'react'
+import { ChevronDown, Clock, ExternalLink, Trash2 } from 'lucide-react'
 import { getSafeHref } from '../../utils/urlSafety'
 import { unreadableNote } from '../../utils/unreadableBookmark'
 import { CATEGORIES } from '../../utils/categories'
@@ -17,6 +18,8 @@ export default function BookmarkRow({ bookmark, onDelete }) {
   const problem = unreadableNote(bookmark)
   const reading = !problem && !bookmark.has_content && bookmark.scrape_status === 'PENDING'
   const title = bookmark.title || host || 'Untitled'
+  const [showProblem, setShowProblem] = useState(false)
+  const problemId = useId()
 
   return (
     <ListRow className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-2 py-2 md:grid-cols-[minmax(0,1fr)_128px_88px_auto]">
@@ -39,13 +42,25 @@ export default function BookmarkRow({ bookmark, onDelete }) {
             </span>
           )}
           {problem && (
-            <span data-testid="unreadable-note" className="min-w-0 truncate text-warn" title={problem}>{problem}</span>
+            <button
+              type="button"
+              aria-expanded={showProblem}
+              aria-controls={problemId}
+              onClick={() => setShowProblem((open) => !open)}
+              className={cx('inline-flex shrink-0 items-center gap-0.5 self-center whitespace-nowrap rounded-sm text-warn hover:underline', focusRing)}
+            >
+              Couldn&apos;t read this page
+              <ChevronDown aria-hidden="true" className={cx('size-3 motion-safe:transition-transform', showProblem && 'rotate-180')} />
+            </button>
           )}
           {!problem && bookmark.description && (
             <span className="hidden min-w-0 truncate text-muted sm:inline" title={bookmark.description}>{bookmark.description}</span>
           )}
           <span className="shrink-0 md:hidden">{formatSaved(bookmark.saved_at)}</span>
         </div>
+        {problem && showProblem && (
+          <p id={problemId} data-testid="unreadable-note" className="mt-1 max-w-[68ch] text-small text-muted">{problem}</p>
+        )}
       </div>
 
       <span className="hidden truncate text-small text-muted md:block">{bookmark.category ? categoryLabel(bookmark.category) : ''}</span>

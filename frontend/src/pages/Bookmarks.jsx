@@ -161,6 +161,8 @@ const Bookmarks = () => {
             <h1 className="text-heading font-semibold tracking-[-0.01em] text-ink">Bookmarks</h1>
             <p className="mt-1 h-5 text-small text-muted" aria-live="polite">{countLine}</p>
           </div>
+          {/* An empty library's own empty state carries Add bookmark, and there is nothing to delete. */}
+          {!libraryEmpty && (
           <div className="flex shrink-0 items-center gap-2">
             <span className="hidden sm:contents">
               <Button variant="primary" icon={Plus} onClick={() => navigate('/save-content')}>Add bookmark</Button>
@@ -179,6 +181,7 @@ const Bookmarks = () => {
               }]}
             />
           </div>
+          )}
         </header>
 
         {!libraryEmpty && (

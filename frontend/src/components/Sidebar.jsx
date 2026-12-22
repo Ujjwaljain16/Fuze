@@ -15,7 +15,6 @@ import {
   Plus,
   Settings,
   X,
-  Zap,
 } from 'lucide-react'
 import { IconButton } from './ui/Button'
 import { cx, focusRing } from './ui/classes'
@@ -34,7 +33,7 @@ const isActive = (pathname, href) => pathname === href || pathname.startsWith(`$
 function Brand({ compact = false }) {
   return (
     <Link to="/" className={cx('flex h-9 items-center gap-2 rounded-md px-2 text-ink', focusRing)} aria-label="Fuze home">
-      <Zap aria-hidden="true" className="size-[18px] text-accent" strokeWidth={2.25} />
+      <span aria-hidden="true" className="logo-mark size-[18px]" />
       {!compact && <span className="text-[17px] font-semibold tracking-[-0.01em]">Fuze</span>}
     </Link>
   )

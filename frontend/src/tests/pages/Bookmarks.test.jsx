@@ -143,6 +143,19 @@ describe('Bookmarks page', () => {
     renderPage()
     expect(await screen.findByText('Nothing saved yet')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Install the extension' })).toHaveAttribute('href', '/extension/download')
+    // The empty state carries the only Add button, and there is nothing to delete yet.
+    expect(screen.getAllByRole('button', { name: 'Add bookmark' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'More bookmark actions' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the header actions when a filter matches nothing in a library that has bookmarks', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    api.get.mockResolvedValue(page([], { total: 0 }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'research' } })
+    expect(await screen.findByText('No bookmarks match')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More bookmark actions' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add bookmark' }).length).toBeGreaterThan(0)
   })
 
   it('shows the reading status of a page that has not been read yet, and the note for one that could not be', async () => {
@@ -152,7 +165,18 @@ describe('Bookmarks page', () => {
     ]))
     renderPage()
     expect(await screen.findByText('Still reading this page')).toBeInTheDocument()
-    expect(screen.getByTestId('unreadable-note')).toHaveTextContent("Fuze couldn't read this page")
+
+    // A short label on the row; the full guidance opens from it with a click or the keyboard.
+    const toggle = screen.getByRole('button', { name: "Couldn't read this page" })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('unreadable-note')).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const note = screen.getByTestId('unreadable-note')
+    expect(note).toHaveTextContent("Fuze couldn't read this page; it may need a login or may be gone.")
+    expect(toggle).toHaveAttribute('aria-controls', note.id)
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('unreadable-note')).not.toBeInTheDocument()
   })
 
   describe('search by meaning', () => {
