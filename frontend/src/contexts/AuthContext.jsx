@@ -169,8 +169,7 @@ export const AuthProvider = ({ children }) => {
         name 
       })
       
-      // Don't auto-login after registration - user should log in manually
-      // Just return success message
+      // The register endpoint returns no session: the Login page signs in with the same credentials.
       return { 
         success: true, 
         message: response.data.message || 'Registration successful! Please log in to continue.'

@@ -206,6 +206,14 @@ export default function FuzeAuth() {
 
         const result = await register(formData.username, formData.email, formData.password, formData.name);
         if (result.success) {
+          // Registering returns no session, so sign in with what was just typed and go on as a login does.
+          const signedIn = await login(formData.email, formData.password);
+          if (signedIn.success) {
+            const redirectTo = getSafeInternalRedirect(searchParams.get('redirect'));
+            setSuccess('Account created. Opening Fuze…');
+            navigate(redirectTo);
+            return;
+          }
           setSuccess('Account created. Log in to continue.');
           // Clear form
           setFormData({
