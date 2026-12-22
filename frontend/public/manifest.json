@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "Fuze - Smart Content Analysis & Recommendations",
+  "name": "Fuze",
   "short_name": "Fuze",
-  "description": "AI-powered content analysis, LinkedIn post extraction, and personalized recommendations",
+  "description": "Save links, search them by meaning, and ask questions answered from your own pages.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0F0F1E",
-  "theme_color": "#4DD0E1",
+  "background_color": "#F7F8FA",
+  "theme_color": "#F7F8FA",
   "orientation": "portrait-primary",
   "scope": "/",
   "lang": "en",
@@ -35,7 +35,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/logo1.svg",
+      "src": "/icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

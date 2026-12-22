@@ -2,7 +2,7 @@
 
 <div align="center">
 
- <img src="frontend/src/assets/logo1.svg" alt="Fuze Logo" width="280" height="100" /> 
+ <img src="frontend/public/icons/icon.svg" alt="Fuze" width="96" height="96" /> 
 
 **Transform your saved scattered content into an intelligent knowledge base with AI-powered semantic search and personalized recommendations.**
 
@@ -401,7 +401,7 @@ the commit conventions, and [SECURITY.md](SECURITY.md) to report a vulnerability
 
 <div align="center">
 
-<img src="frontend/src/assets/logo1.svg" alt="Fuze Logo" width="280" height="100" />
+<img src="frontend/public/icons/icon.svg" alt="Fuze" width="96" height="96" />
 
 **Made with ❤️ by [Ujjwal Jain](https://github.com/Ujjwaljain16)**
 
