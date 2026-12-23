@@ -144,13 +144,6 @@ class AuthService:
         self.uow.emit(UserRegistered(user_id=user.id, email=user.email))
         return user
 
-    def update_username(self, user: User, new_username: str) -> None:
-        """Updates a user's username with input validation."""
-        if not new_username or not new_username.strip():
-            raise ValueError("New username cannot be empty")
-        user.username = new_username.lower().strip()
-        self.uow.users.add(user)
-
     def update_password(self, user_id: int, password_hash: str) -> None:
         """Pure persistence for password updates."""
         user = self.uow.users.get_by_id(user_id)
@@ -216,28 +209,6 @@ class AuthService:
                 return candidate
 
         return f"{cleaned_base}_{uuid.uuid4().hex[:6]}"
-
-    def bulk_check_usernames(self, usernames: list) -> list:
-        """Bulk check username availability in 1 single DB query."""
-        if not usernames or not isinstance(usernames, list):
-            return []
-
-        usernames = usernames[:50]
-        taken_set = self.uow.users.get_existing_usernames(usernames)
-
-        results = []
-        for raw_name in usernames:
-            if not isinstance(raw_name, str) or not raw_name.strip():
-                results.append({'username': raw_name, 'available': False, 'reason': 'Invalid format'})
-                continue
-            name = raw_name.strip()
-            is_avail = name.lower() not in taken_set
-            results.append({
-                'username': name,
-                'available': is_avail,
-                'reason': 'Available' if is_avail else 'Username is taken'
-            })
-        return results
 
     def record_failed_login(self, user: User, lock_after: int = 5) -> Dict[str, Any]:
         """Increment failed login count and lock the account after `lock_after` failures."""

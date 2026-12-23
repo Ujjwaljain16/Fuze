@@ -66,12 +66,6 @@ class TestProfile:
                 db.session.delete(db.session.get(User, other_id))
                 db.session.commit()
 
-    def test_old_username_endpoint_accepts_your_own_name(self, client, auth_headers, test_user):
-        """It used to answer 'an account already exists' for the caller's own current username."""
-        response = client.post('/api/auth/update-username', json={'new_username': test_user['username']},
-                               headers=auth_headers)
-        assert response.status_code == 200, response.json
-
     def test_update_user_compat_endpoint(self, client, auth_headers, test_user):
         """Test updating user via compatibility endpoint PUT /api/users/<id>"""
         user_id = test_user['id']

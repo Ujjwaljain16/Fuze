@@ -18,8 +18,8 @@ def test_verify_returns_only_public_profile_fields(client, app, test_user):
     assert 'ciphertext' not in str(body)
 
 
-@pytest.mark.parametrize('path', ['/api/bookmarks/import/progress/stream', '/api/bookmarks/analysis/progress/stream'])
-def test_progress_streams_reject_refresh_tokens_and_query_tokens(client, app, test_user, path):
+def test_the_live_stream_rejects_refresh_tokens_expired_tokens_and_query_tokens(client, app, test_user):
+    path = '/api/realtime/stream'
     with app.app_context():
         refresh = create_refresh_token(identity=str(test_user['id']))
         access = create_access_token(identity=str(test_user['id']))
@@ -43,14 +43,13 @@ def test_operational_endpoints_are_closed_without_a_token(client, monkeypatch, p
     assert client.get(path).status_code == 404
 
 
-def test_sse_auth_accepts_access_token_header_and_single_use_ticket(app, test_user):
+def test_the_live_stream_accepts_an_access_token_or_a_single_use_ticket(client, app, test_user):
     from unittest.mock import patch
-    from blueprints.bookmarks import _sse_user_id
     with app.app_context():
         access = create_access_token(identity=str(test_user['id']))
-    with app.test_request_context(headers={'Authorization': f'Bearer {access}'}):
-        assert _sse_user_id() == test_user['id']
-    with patch('utils.stream_tickets.consume_stream_ticket', return_value=str(test_user['id'])) as consume:
-        with app.test_request_context('/?ticket=t-123'):
-            assert _sse_user_id() == test_user['id']
+    with client.get('/api/realtime/stream', headers={'Authorization': f'Bearer {access}'}) as response:
+        assert response.status_code == 200
+    with patch('blueprints.events.consume_stream_ticket', return_value=str(test_user['id'])) as consume:
+        with client.get('/api/realtime/stream?ticket=t-123') as response:
+            assert response.status_code == 200
     consume.assert_called_once_with('t-123')

@@ -76,7 +76,6 @@ why the check uses the cross-encoder. Turn it off with `RECOMMENDATION_CONFIDENC
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/recommendations/unified-orchestrator` | Recommendations for a `project_id`, `task_id`, `subtask_id` or free text. The name is historical; the frontend uses it. |
-| `POST /api/recommendations/task/<id>`, `.../subtask/<id>` | The same engine for one task or subtask. |
 | `POST /api/recommendations/generate-context` | On-demand Gemini explanation of how one item helps with the current intent. Uses the caller's own Gemini key (`ml/intent_engine/explain.py`). |
 | `POST /api/recommendations/feedback` | Records a judgment (below). |
 

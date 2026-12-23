@@ -42,13 +42,8 @@ CASES = [
     ('bookmarks-quick-save-no-url', 'POST', '/api/bookmarks/quick-save', {'url': ''}, True, 400, 'url_required'),
     ('bookmarks-import-not-list', 'POST', '/api/bookmarks/import', {'url': 'x'}, True, 400, 'invalid_import_payload'),
     ('bookmarks-delete-missing', 'DELETE', '/api/bookmarks/987654321', None, True, 404, 'bookmark_not_found'),
-    ('bookmarks-stream-no-auth', 'GET', '/api/bookmarks/import/progress/stream', None, False, 401,
-     'authorization_required'),
     # events
     ('events-stream-no-ticket', 'GET', '/api/realtime/stream', None, False, 401, 'authorization_required'),
-    # linkedin
-    ('linkedin-extract-no-url', 'POST', '/api/linkedin/extract', {}, True, 400, 'linkedin_url_required'),
-    ('linkedin-delete-missing', 'DELETE', '/api/linkedin/extract/987654321', None, True, 404, 'extraction_not_found'),
     # profile
     ('profile-other-user', 'PUT', '/api/users/987654321', {'username': 'x'}, True, 403, 'forbidden'),
     ('profile-bad-username', 'PUT', '/api/profile', {'username': '!'}, True, 400, 'invalid_username'),
@@ -57,7 +52,6 @@ CASES = [
     ('projects-create-empty', 'POST', '/api/projects', {}, True, 400, 'title_required'),
     # recommendations
     ('recommendations-feedback-no-body', 'POST', '/api/recommendations/feedback', None, True, 400, 'missing_body'),
-    ('recommendations-task-missing', 'POST', '/api/recommendations/task/987654321', {}, True, 404, 'task_not_found'),
     # search
     ('search-semantic-empty', 'POST', '/api/search/semantic', {}, True, 400, 'query_required'),
     # tasks
@@ -143,13 +137,15 @@ def test_unhandled_exception_is_500_envelope(client, auth_headers, monkeypatch):
 
 
 def test_uncaught_exception_reaches_global_handler(client, auth_headers, monkeypatch):
-    import blueprints.auth as auth
+    import uow.unit_of_work as unit_of_work
 
     def boom():
         raise RuntimeError('secret detail')
 
-    monkeypatch.setattr(auth, 'UnitOfWork', boom)
-    body = assert_envelope(client.post('/api/auth/verify-token', headers=auth_headers), 500, 'internal_error')
+    # The bookmark lookup has no try/except of its own, so the error reaches the global handler.
+    monkeypatch.setattr(unit_of_work, 'UnitOfWork', boom)
+    body = assert_envelope(client.get('/api/bookmarks/lookup?url=https://e.com/x', headers=auth_headers),
+                           500, 'internal_error')
     assert 'secret' not in body['message']
 
 
