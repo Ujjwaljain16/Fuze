@@ -14,8 +14,6 @@ on:
       - 'supervisord.conf'
       - 'gunicorn.conf.py'
       - 'alembic.ini'
-      - 'app.py'
-      - 'wsgi.py'
       - '.github/workflows/backend-ci.yml'
   pull_request:
     branches: [ main, develop ]
@@ -30,8 +28,6 @@ on:
       - 'supervisord.conf'
       - 'gunicorn.conf.py'
       - 'alembic.ini'
-      - 'app.py'
-      - 'wsgi.py'
       - '.github/workflows/backend-ci.yml'
   workflow_dispatch:
 

@@ -43,9 +43,11 @@ jobs:
             --exclude 'tests/' --exclude 'scratch/' --exclude 'brain/' --exclude 'eval/' \
             --exclude '*.log' --exclude '.env*' \
             backend/ hf-space/backend/
-          for f in requirements.txt requirements.lock Dockerfile .dockerignore app.py wsgi.py start.sh supervisord.conf gunicorn.conf.py alembic.ini; do
+          for f in requirements.txt requirements.lock Dockerfile .dockerignore start.sh supervisord.conf gunicorn.conf.py alembic.ini; do
             cp "$f" hf-space/
           done
+          # Gunicorn loads backend.wsgi:app; these root shims are no longer part of the app.
+          rm -f hf-space/app.py hf-space/wsgi.py
 
       - name: Commit and push to HF Space
         id: push
