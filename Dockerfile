@@ -67,8 +67,6 @@ RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncod
 
 # Copy application code
 COPY --chown=appuser:appuser backend/ ./backend/
-COPY --chown=appuser:appuser wsgi.py .
-COPY --chown=appuser:appuser app.py .
 COPY --chown=appuser:appuser start.sh .
 COPY --chown=appuser:appuser supervisord.conf .
 COPY --chown=appuser:appuser gunicorn.conf.py .
@@ -79,7 +77,7 @@ COPY --chown=appuser:appuser alembic.ini .
 # Environment
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV FLASK_APP=wsgi:app
+ENV FLASK_APP=backend.wsgi:app
 ENV PORT=7860
 # Never reach out to the Hub at run time: the model baked in above is all production loads.
 # Changing EMBEDDING_MODEL_NAME or SEARCH_RERANK_MODEL needs another model: bake

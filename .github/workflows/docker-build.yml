@@ -19,8 +19,6 @@ on:
       - 'requirements.txt'
       - 'requirements.lock'
       - 'backend/**'
-      - 'app.py'
-      - 'wsgi.py'
       - 'start.sh'
       - 'supervisord.conf'
       - 'alembic.ini'
@@ -32,8 +30,6 @@ on:
       - 'requirements.txt'
       - 'requirements.lock'
       - 'backend/**'
-      - 'app.py'
-      - 'wsgi.py'
       - 'start.sh'
       - 'supervisord.conf'
       - 'alembic.ini'
@@ -78,4 +74,4 @@ jobs:
             -e DISABLE_EMBEDDINGS=true \
             --entrypoint python \
             fuze-backend:ci-check \
-            -c "from wsgi import app; print('APP_IMPORT_OK', len(list(app.url_map.iter_rules())), 'routes')"
+            -c "from backend.wsgi import app; print('APP_IMPORT_OK', len(list(app.url_map.iter_rules())), 'routes')"

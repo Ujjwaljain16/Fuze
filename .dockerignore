@@ -1,5 +1,5 @@
 # Never needed inside the image -- the Dockerfile COPYs only specific
-# paths (backend/, wsgi.py, app.py, start.sh, supervisord.conf, alembic.ini,
+# paths (backend/, start.sh, supervisord.conf, gunicorn.conf.py, alembic.ini,
 # requirements.txt), but without this file the full repo (including the
 # directories below) is still eligible to be scanned/hashed as build context.
 .git/
