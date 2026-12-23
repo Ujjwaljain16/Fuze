@@ -15,7 +15,7 @@ Documentation for Fuze, an intelligent bookmark manager.
 
 ### Running and deploying
 
-- **[Deployment](DEPLOYMENT.md)**: platform comparison and deployment steps, environment variables, workers and the frontend connection
+- **[Deployment](DEPLOYMENT.md)**: what runs where, how a change reaches production, environment variables, a new backend host, Hugging Face specifics
 - **[Operations](OPERATIONS.md)**: repository secrets, backups and the restore drill, migrations, pipeline health, and Redis command budget
 - **[Region move](REGION_MOVE.md)**: moving the database next to the backend to cut per-query latency (not carried out)
 - **[Re-enabling features on a new host](RE_ENABLE_ON_NEW_HOST.md)**: what was removed only because of Hugging Face and how to restore it
