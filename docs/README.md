@@ -12,7 +12,6 @@ Documentation for Fuze, an intelligent bookmark manager.
 - **[Architecture decision records](adr/README.md)**: index of the decision records in [`adr/`](adr/)
 - **[Content Acquisition](CONTENT_ACQUISITION.md)**: how pages are fetched without a browser (adapters, HTTP, remote reader, Wayback Machine)
 - **[API Key Revocation](API_KEY_REVOCATION.md)**: how a deleted user API key stops working immediately despite caching
-- **[User Flows](USERFLOW.md)**: user journeys and system flows
 
 ### Running and deploying
 
@@ -54,7 +53,6 @@ docs/
 ├── RE_ENABLE_ON_NEW_HOST.md     # Features removed for Hugging Face
 ├── SUPABASE_GOOGLE_OAUTH.md     # Google sign-in setup
 ├── TESTING.md                   # Testing guide
-├── USERFLOW.md                  # User flows
 ├── adr/                         # Architecture decision records
 └── perf/                        # Benchmark results
 ```
