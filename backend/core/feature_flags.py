@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Env-var defaults — these are the fallback values when Redis is unavailable
-# and the seed values when seed_feature_flags.py runs for the first time.
+# or has no record of a flag.
 # Note: Several of these flags are classified as [RESERVED] as they are read
 # primarily from UnifiedConfig rather than this dynamic Redis feature flag.
 # ---------------------------------------------------------------------------
