@@ -89,11 +89,8 @@ blocklist checks. Changing the password ends every other session.
 | `POST` | `/api/auth/fork-session` | Refresh token (header) | Start a separate session for another client (the browser extension) |
 | `POST` | `/api/auth/logout` | ✅ | Logout user (revokes the session) |
 | `GET` | `/api/auth/verify` | ✅ | Verify token; returns a whitelisted profile |
-| `POST` | `/api/auth/verify-token` | ✅ | Verify token status |
 | `POST` | `/api/auth/check-username` | ❌ | Check username availability |
-| `POST` | `/api/auth/bulk-check-usernames` | ❌ | Check several usernames |
 | `POST` | `/api/auth/set-password` | ✅ | Set a password (Google-created accounts: needs a sign-in in the last 15 minutes) |
-| `POST` | `/api/auth/update-username` | ✅ | Change username |
 | `POST` | `/api/auth/supabase-oauth` | ❌ | Exchange a Supabase (Google) access token for a session. Signs in only the account linked to that Google identity; `409 account_link_required` if an unlinked account has the same email |
 | `POST` | `/api/auth/link-oauth` | ✅ | Connect Google to the signed-in account (email must match) |
 
@@ -219,10 +216,6 @@ bookmark statistics alone.
 | `POST` | `/api/bookmarks/import` | ✅ | Bulk import bookmarks |
 | `POST` | `/api/bookmarks/check-duplicate` | ✅ | Check if URL is duplicate |
 | `GET` | `/api/bookmarks/import/progress` | ✅ | Get import progress |
-| `GET` | `/api/bookmarks/import/progress/stream` | ✅ | Stream import progress (SSE) |
-| `GET` | `/api/bookmarks/analysis/progress` | ✅ | Get analysis progress |
-| `GET` | `/api/bookmarks/analysis/progress/stream` | ✅ | Stream analysis progress (SSE) |
-| `GET` | `/api/bookmarks/progress/check` | ✅ | One-shot pipeline progress |
 | `POST` | `/api/bookmarks/extract-url` | ✅ | Extract content from URL (fetched through the SSRF-safe client) |
 
 Saving never fails because the queue is down: the bookmark is committed as `PENDING`
@@ -233,7 +226,7 @@ and the pipeline reconciler enqueues it later. URLs over 2048 bytes are rejected
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | `POST` | `/api/realtime/stream-ticket` | ✅ | Mint a short-lived, single-use ticket for opening the SSE stream |
-| `GET` | `/api/realtime/stream` | ✅ or `?ticket=` | Pipeline and domain events for the user (SSE). Also served at `/api/bookmarks/progress/stream` |
+| `GET` | `/api/realtime/stream` | ✅ or `?ticket=` | Pipeline and domain events for the user (SSE). |
 
 `EventSource` can't send an `Authorization` header, so the browser first mints a
 ticket and opens the stream with `?ticket=...`; access tokens never go in URLs. The
@@ -293,7 +286,6 @@ proxies may collapse the `//` of the scheme in a path. Returns
 | `PUT` | `/api/projects/<id>` | ✅ | Update project |
 | `DELETE` | `/api/projects/<id>` | ✅ | Delete project |
 | `GET` | `/api/projects/<id>/tasks` | ✅ | Get project tasks |
-| `GET` | `/api/projects/user/<user_id>` | ✅ | Paginated projects of a user; `<user_id>` must be the caller (`403 forbidden` otherwise) |
 
 **Create Project Request**:
 ```json
@@ -309,10 +301,6 @@ proxies may collapse the `//` of the scheme in a path. Returns
 - `per_page` (default: 10)
 - `include_tasks` (default: true)
 
-`GET /api/projects/user/<user_id>` takes `page` (default 1) and `per_page` (default 10,
-max 100) and returns `{"projects": [{id, title, description, technologies, created_at}],
-"total", "page", "per_page", "pages"}` without tasks.
-
 ---
 
 ### Recommendations (`/api/recommendations`)
@@ -321,21 +309,13 @@ max 100) and returns `{"projects": [{id, title, description, technologies, creat
 |--------|----------|------|-------------|
 | `POST` | `/api/recommendations/unified-orchestrator` | ✅ | **Primary** - Intent × content engine (query or `project_id`/`task_id`/`subtask_id`) |
 | `POST` | `/api/recommendations/generate-context` | ✅ | Gemini explanation of how one item helps with the current context |
-| `POST` | `/api/recommendations/task/<id>` | ✅ | Task-based recommendations |
-| `POST` | `/api/recommendations/subtask/<id>` | ✅ | Subtask-based recommendations |
 | `GET` | `/api/recommendations/status` | ❌ | Get engine status |
 | `POST` | `/api/recommendations/cache/clear` | ✅ | Clear recommendation cache |
 | `POST` | `/api/recommendations/cache/clear-context` | ✅ | Clear context cache |
 | `POST` | `/api/recommendations/cache/clear-all-recommendations` | ✅ | Clear all recommendation cache |
-| `GET` | `/api/recommendations/analysis/stats` | ✅ | Get analysis statistics |
-| `POST` | `/api/recommendations/analysis/analyze-content/<id>` | ✅ | Analyze specific content |
 | `POST` | `/api/recommendations/feedback` | ✅ | Submit recommendation feedback (`feedback_data` keys are whitelisted; references to other users' projects/tasks are dropped) |
 | `GET` | `/api/recommendations/suggested-contexts` | ✅ | Suggested contexts (only the caller's own projects) |
 | `GET` | `/api/recommendations/recent-contexts` | ✅ | Recently used contexts |
-| `GET` | `/api/recommendations/gemini-status` | ✅ | Whether a server-side `GEMINI_API_KEY` is configured |
-| `GET` | `/api/recommendations/user-preferences` | ✅ | Feedback counts by type, bookmark statistics and top tags for the caller |
-| `GET` | `/api/recommendations/learning-insights` | ✅ | Technologies from the caller's 20 most recent bookmarks |
-| `GET` | `/api/recommendations/performance-metrics` | ✅ | Redis cache statistics and database totals (`total_content`, `analyzed_content`, `analysis_coverage`; counted across all users) |
 
 **Unified Orchestrator Request** (15 per minute per user). Send either free text or a
 stored context (`project_id`, `task_id`, `subtask_id`). With a project or task the stored
@@ -359,8 +339,6 @@ caller's content once per interest and interleaves the lists, so each interest g
 `metadata.matched_interest` names the one it answered, and the weak-match check judges it against that interest
 only. The response `intent` then has `intent_source: "interests"`. A project or task ignores `interests`, and a
 value that is not a list is ignored.
-`POST /api/recommendations/task/<id>` and `/subtask/<id>` accept `max_recommendations`
-and return the same `recommendations` list plus the task (and subtask) id and title.
 
 **Response**:
 ```json
@@ -419,13 +397,6 @@ belong to the caller. Only the `feedback_data` keys `source`, `timestamp`, `proj
 bookmark can be right for one project and wrong for another; the column is set to NULL
 if the project is later deleted, so the judgment of the bookmark itself survives.
 Response: `{"message": "Feedback recorded successfully", "feedback_id": 1}`.
-
-**Preferences and insights**: `GET /api/recommendations/user-preferences` returns
-`{user_id, feedback_patterns: {<feedback_type>: count}, content_statistics:
-{total_bookmarks, avg_quality_score}, top_technologies: [{technology, count}] (up to 10),
-learning_style}`. `GET /api/recommendations/learning-insights` returns `{user_id,
-learning_trends: {recent_technologies, learning_velocity}, recommendations: [...],
-engine_used: "basic_insights"}`, derived from the tags of the 20 most recent bookmarks.
 
 ---
 
@@ -535,18 +506,6 @@ response lets citations be validated before anything is shown.
 | `GET` | `/api/tasks/<id>/subtasks` | ✅ | Get task subtasks |
 | `PUT` | `/api/tasks/subtasks/<id>` | ✅ | Update subtask |
 | `DELETE` | `/api/tasks/subtasks/<id>` | ✅ | Delete subtask |
-
-### LinkedIn (`/api/linkedin`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| `POST` | `/api/linkedin/extract` | ✅ | Extract LinkedIn post content |
-| `POST` | `/api/linkedin/analyze` | ✅ | Analyze LinkedIn content (same content profile as other bookmarks; 502 when the model returns nothing usable) |
-| `POST` | `/api/linkedin/batch-extract` | ✅ | Batch extract LinkedIn posts |
-| `GET` | `/api/linkedin/history` | ✅ | Get extraction history |
-| `POST` | `/api/linkedin/save-to-bookmarks` | ✅ | Save LinkedIn content to bookmarks |
-| `DELETE` | `/api/linkedin/extract/<id>` | ✅ | Delete extraction |
-| `GET` | `/api/linkedin/status` | ✅ | Get LinkedIn service status |
 
 ### Feedback
 
@@ -720,9 +679,8 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 | Endpoint Pattern | Limit | Window | Scope |
 |------------------|-------|--------|-------|
 | `/api/auth/login`, `/api/auth/set-password`, `PUT /api/users/<id>/password` | 5 requests | 15 minutes | Per user, else per IP |
-| `/api/auth/register`, `/api/auth/update-username` | 10 requests | 1 hour | Per user, else per IP |
+| `/api/auth/register` | 10 requests | 1 hour | Per user, else per IP |
 | `/api/auth/check-username` | 30 requests | 1 minute | Per IP |
-| `/api/auth/bulk-check-usernames` | 20 requests | 1 minute | Per IP |
 | `/api/auth/fork-session` | 20 requests | 1 hour | Per IP |
 | `DELETE /api/account` | 5 requests | 15 minutes | Per user |
 | `GET /api/account/export` | 5 requests | 1 hour | Per user |
@@ -730,7 +688,6 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 | `/api/recommendations/generate-context` | 10 requests | 1 minute | Per User |
 | `/api/search/semantic` | 30 requests | 1 minute | Per User |
 | `/api/ask` | 10/min, 100/day | moving window | Per User |
-| `/api/linkedin/batch-extract` | 5 requests | 1 minute | Per User |
 | All other endpoints | 50/min, 200/hour, 1000/day | moving window | Per user, else per IP |
 
 **Note**: Limits use Redis storage (moving window). In production a missing
@@ -784,7 +741,6 @@ graph TB
         AskBP["/api/ask"]
         ProfBP["/api/profile, /api/users"]
         UserBP["/api/user"]
-        LinkedBP["/api/linkedin"]
     end
 
     Web --> API

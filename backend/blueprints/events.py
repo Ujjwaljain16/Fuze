@@ -39,7 +39,6 @@ def mint_realtime_stream_ticket():
 
 
 @events_bp.route('/realtime/stream', methods=['GET'])
-@events_bp.route('/bookmarks/progress/stream', methods=['GET'])
 @jwt_required(optional=True)
 def stream_realtime_events():
     """

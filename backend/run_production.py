@@ -73,7 +73,6 @@ except ImportError as e:
 
 # Import blueprints with error handling
 recommendations_available = False
-linkedin_available = False
 dashboard_available = False
 api_manager_available = False
 user_api_key_available = False
@@ -117,13 +116,6 @@ try:
     except Exception as e:
         logger.warning(f"Recommendations blueprint not available: {e}")
         recommendations_available = False
-
-    try:
-        from blueprints.linkedin import linkedin_bp
-        linkedin_available = True
-    except Exception as e:
-        logger.warning(f"LinkedIn blueprint not available: {e}")
-        linkedin_available = False
 
 except ImportError as e:
     logger.warning(f"Some blueprints not available: {e}")
@@ -385,8 +377,6 @@ def create_app(config_name: str = None) -> Flask:
         app.register_blueprint(dashboard_bp)
     if recommendations_available:
         app.register_blueprint(recommendations_bp)
-    if linkedin_available:
-        app.register_blueprint(linkedin_bp)
     if user_api_key_available and init_user_api_key:
         try:
             init_user_api_key(app)
@@ -590,7 +580,6 @@ def create_app(config_name: str = None) -> Flask:
             'redis': stats,
             'recommendations_available': bool(recommendations_available),
             'intent_analysis_available': bool(intent_analysis_available),
-            'linkedin_available': bool(linkedin_available),
         }), 200
 
     # Standard Error Handlers: every error body is {"error": <code>, "message": <sentence>}.

@@ -201,91 +201,6 @@ def generate_personalized_context():
         logger.exception("generate_personalized_context_failed")
         return error_response('internal_error', 'Internal server error', 500)
 
-def _context_recommendations(user_id: int, task_id: int, subtask_id=None, limit=10):
-    from ml.intent_engine.engine import recommend
-    from models import Project, Subtask, Task
-    with UnitOfWork() as uow:
-        task = (uow.session.query(Task).join(Project, Task.project_id == Project.id)
-                .filter(Task.id == task_id, Project.user_id == user_id).first())
-        if not task:
-            return None, None, None
-        subtask = None
-        if subtask_id is not None:
-            subtask = uow.session.query(Subtask).filter_by(id=subtask_id, task_id=task.id).first()
-            if not subtask:
-                return task, None, None
-        outcome = recommend(uow.session, user_id, project_id=task.project_id, task_id=task.id,
-                            subtask_id=subtask.id if subtask else None, limit=limit)
-        return {"id": task.id, "title": task.title}, ({"id": subtask.id, "title": subtask.title} if subtask else None), outcome
-
-
-def _limit_from_request():
-    try:
-        return int((request.get_json(silent=True) or {}).get('max_recommendations', 10))
-    except (TypeError, ValueError):
-        return 10
-
-
-@recommendations_bp.route('/task/<int:task_id>', methods=['POST'])
-@jwt_required()
-def get_task_recommendations(task_id):
-    """Recommendations for a task the user owns (task + its project as the intent)."""
-    try:
-        user_id = int(get_jwt_identity())
-        task, _, outcome = _context_recommendations(user_id, task_id, limit=_limit_from_request())
-        if task is None:
-            return error_response('task_not_found', 'Task not found', 404)
-        return jsonify({
-            'recommendations': outcome['results'],
-            'total_recommendations': len(outcome['results']),
-            'task_id': task['id'],
-            'task_title': task['title'],
-            'intent': outcome['intent'],
-            'engine_used': 'intent_engine',
-        })
-    except Exception:
-        logger.exception("task_recommendations_failed")
-        return error_response('internal_error', 'Internal server error', 500)
-
-
-@recommendations_bp.route('/subtask/<int:subtask_id>', methods=['POST'])
-@jwt_required()
-def get_subtask_recommendations(subtask_id):
-    """Recommendations for a subtask the user owns (subtask + task + project as the intent)."""
-    try:
-        user_id = int(get_jwt_identity())
-        from models import Project, Subtask, Task
-        with UnitOfWork() as uow:
-            row = (uow.session.query(Subtask.task_id).join(Task, Subtask.task_id == Task.id)
-                   .join(Project, Task.project_id == Project.id)
-                   .filter(Subtask.id == subtask_id, Project.user_id == user_id).first())
-        if not row:
-            return error_response('subtask_not_found', 'Subtask not found', 404)
-        task, subtask, outcome = _context_recommendations(user_id, row[0], subtask_id, limit=_limit_from_request())
-        if subtask is None:
-            return error_response('subtask_not_found', 'Subtask not found', 404)
-        return jsonify({
-            'recommendations': outcome['results'],
-            'total_recommendations': len(outcome['results']),
-            'subtask_id': subtask['id'],
-            'subtask_title': subtask['title'],
-            'task_id': task['id'],
-            'task_title': task['title'],
-            'intent': outcome['intent'],
-            'engine_used': 'intent_engine',
-        })
-    except Exception:
-        logger.exception("subtask_recommendations_failed")
-        return error_response('internal_error', 'Internal server error', 500)
-
-
-# ============================================================================
-# UTILITY ENDPOINTS
-# ============================================================================
-
-# Note: OPTIONS requests are automatically handled by flask-cors
-# No manual OPTIONS handlers needed - they can cause conflicts
-
 @recommendations_bp.route('/status', methods=['GET', 'OPTIONS'])
 def get_engine_status():
     """Get status of all recommendation engines"""
@@ -305,44 +220,6 @@ def get_engine_status():
         
     except Exception as e:
         logger.error(f"Error getting engine status: {e}")
-        return error_response('internal_error', 'Internal server error', 500)
-
-@recommendations_bp.route('/performance-metrics', methods=['GET'])
-@jwt_required()
-def get_performance_metrics():
-    """Get detailed performance metrics for all engines"""
-    try:
-        metrics = {}
-        
-        # Get Redis cache stats
-        try:
-            from utils.redis_utils import redis_cache
-            metrics['redis_cache'] = redis_cache.get_cache_stats()
-        except Exception as e:
-            logger.error(f"Error getting Redis metrics: {e}")
-            metrics['redis_cache'] = {'error': 'Internal server error'}
-        
-        # The caller's own counts: these used to be counted across every user's bookmarks.
-        try:
-            from models import SavedContent, ContentAnalysis, db
-            user_id = int(get_jwt_identity())
-            total = SavedContent.query.filter_by(user_id=user_id).count()
-            analyzed = (db.session.query(ContentAnalysis)
-                        .join(SavedContent, SavedContent.id == ContentAnalysis.content_id)
-                        .filter(SavedContent.user_id == user_id).count())
-            metrics['database'] = {
-                'total_content': total,
-                'analyzed_content': analyzed,
-                'analysis_coverage': round((analyzed / max(total, 1)) * 100, 2)
-            }
-        except Exception as e:
-            logger.error(f"Error getting database metrics: {e}")
-            metrics['database'] = {'error': 'Internal server error'}
-        
-        return jsonify(metrics)
-        
-    except Exception as e:
-        logger.error(f"Error getting performance metrics: {e}")
         return error_response('internal_error', 'Internal server error', 500)
 
 @recommendations_bp.route('/cache/clear', methods=['POST'])
@@ -453,60 +330,6 @@ def clear_all_recommendation_caches():
         logger.error(f"Error clearing all recommendation caches: {e}")
         return error_response('internal_error', 'Internal server error. Some caches may not have been cleared.', 500)
 
-@recommendations_bp.route('/analysis/stats', methods=['GET'])
-@jwt_required()
-def get_analysis_stats():
-    """Get content analysis statistics"""
-    user_id = int(get_jwt_identity())
-    try:
-        from uow.unit_of_work import UnitOfWork
-        from services.recommendation_service import RecommendationService
-
-        with UnitOfWork() as uow:
-            service = RecommendationService(uow)
-            stats = service.get_analysis_stats(user_id)
-
-        return jsonify(stats)
-
-    except Exception:
-        logger.exception("get_analysis_stats_failed", extra={"user_id": user_id})
-        return error_response('internal_error', 'Internal server error', 500)
-
-# ============================================================================
-# ANALYSIS ENDPOINTS
-# ============================================================================
-
-@recommendations_bp.route('/analysis/analyze-content/<int:content_id>', methods=['POST'])
-@jwt_required()
-def analyze_content_immediately(content_id):
-    """Analyze content immediately"""
-    try:
-        user_id = get_jwt_identity()
-        
-        # Import models here to avoid circular imports
-        from models import SavedContent
-        
-        # Check if content belongs to user
-        content = SavedContent.query.filter_by(id=content_id, user_id=user_id).first()
-        if not content:
-            return error_response('content_not_found', 'Content not found', 404)
-        
-        # Import background analysis service
-        try:
-            from services.background_analysis_service import analyze_content
-            result = analyze_content(content_id, user_id=int(user_id))
-            return jsonify({'message': 'Content analysis started', 'result': result})
-        except ImportError:
-            return error_response('analysis_unavailable', 'Background analysis service not available', 500)
-                        
-    except Exception as e:
-        logger.error(f"Error analyzing content: {e}")
-        return error_response('internal_error', 'Internal server error', 500)
-
-# ============================================================================
-# FEEDBACK AND LEARNING ENDPOINTS
-# ============================================================================
-
 @recommendations_bp.route('/feedback', methods=['POST'])
 @jwt_required()
 def record_recommendation_feedback():
@@ -575,75 +398,6 @@ def record_recommendation_feedback():
     except Exception:
         logger.exception("record_recommendation_feedback_failed", extra={"user_id": user_id})
         return error_response('internal_error', 'Internal server error', 500)
-
-@recommendations_bp.route('/user-preferences', methods=['GET'])
-@jwt_required()
-def get_user_preferences():
-    """Get user preferences and learning patterns"""
-    user_id = int(get_jwt_identity())
-    try:
-        from uow.unit_of_work import UnitOfWork
-        from services.recommendation_service import RecommendationService
-
-        with UnitOfWork() as uow:
-            service = RecommendationService(uow)
-            preferences = service.get_user_preferences(user_id)
-
-        return jsonify(preferences)
-
-    except Exception:
-        logger.exception("get_user_preferences_failed", extra={"user_id": user_id})
-        return error_response('internal_error', 'Internal server error', 500)
-
-@recommendations_bp.route('/learning-insights', methods=['GET'])
-@jwt_required()
-def get_learning_insights():
-    """Get learning insights for user"""
-    user_id = int(get_jwt_identity())
-    try:
-        from uow.unit_of_work import UnitOfWork
-        from services.recommendation_service import RecommendationService
-
-        with UnitOfWork() as uow:
-            service = RecommendationService(uow)
-            insights = service.get_learning_insights(user_id)
-
-        return jsonify(insights)
-
-    except Exception:
-        logger.exception("get_learning_insights_failed", extra={"user_id": user_id})
-        return error_response('internal_error', 'Internal server error', 500)
-
-# ============================================================================
-# GEMINI-ENHANCED ENDPOINTS
-# ============================================================================
-
-@recommendations_bp.route('/gemini-status', methods=['GET'])
-@jwt_required()
-def get_gemini_status():
-    """Check if Gemini is available and working"""
-    try:
-        api_key_set = bool(os.environ.get('GEMINI_API_KEY'))
-        status_info = {
-            'gemini_available': api_key_set,
-            'status': 'available' if api_key_set else 'unavailable',
-            'details': {
-                'api_key_set': api_key_set,
-                'test_result': None,
-                'error_message': None
-            }
-        }
-        
-        
-        return jsonify(status_info)
-        
-    except Exception as e:
-        logger.error(f"Error checking Gemini status: {e}")
-        return error_response('internal_error', 'Could not check Gemini status', 500, gemini_available=False)
-
-# ============================================================================
-# CONTEXT SELECTOR ENDPOINTS
-# ============================================================================
 
 @recommendations_bp.route('/suggested-contexts', methods=['GET', 'OPTIONS'])
 def get_suggested_contexts():

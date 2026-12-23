@@ -112,26 +112,6 @@ def check_username():
         return error_response('internal_error', 'Service temporarily unavailable', 500, available=False)
 
 
-@auth_bp.route('/bulk-check-usernames', methods=['POST'])
-@limiter.limit("20 per minute")
-def bulk_check_usernames_endpoint():
-    """Bulk username availability check endpoint using 1 DB batch query"""
-    try:
-        data = request.get_json() or {}
-        usernames = data.get('usernames', [])
-        if not usernames or not isinstance(usernames, list):
-            return error_response('usernames_required', 'A list of usernames is required', 400)
-
-        with UnitOfWork() as uow:
-            auth_service = AuthService(uow)
-            results = auth_service.bulk_check_usernames(usernames)
-
-        return jsonify({'results': results}), 200
-    except Exception as e:
-        logger.error(f"Bulk username check error: {e}")
-        return error_response('internal_error', 'Failed to process bulk username check', 500)
-
-
 @auth_bp.route('/register', methods=['POST'])
 @limiter.limit("10 per hour")
 @retry_on_connection_error(max_retries=1, delay=1.0)
@@ -389,53 +369,6 @@ def set_password():
         return error_response('internal_error', 'Failed to update password', 500)
 
 
-@auth_bp.route('/update-username', methods=['POST'])
-@jwt_required()
-@limiter.limit("10 per hour")
-def update_username():
-    """Allow logged-in users to change their username with uniqueness checks."""
-    try:
-        user_id = int(get_jwt_identity())
-        data = request.get_json() or {}
-        new_username = data.get('new_username', '').strip()
-
-        if not new_username:
-            return error_response('username_required', 'New username is required', 400)
-
-        if not re.match(r'^[a-zA-Z0-9_-]{3,50}$', new_username):
-            return error_response('invalid_username', 'Username must be 3-50 characters and contain only letters, numbers, underscores, and hyphens', 400)
-
-        with UnitOfWork() as uow:
-            auth_service = AuthService(uow)
-            user = uow.users.get_by_id(user_id)
-            if not user:
-                return error_response('user_not_found', 'User not found', 404)
-
-            if new_username.lower() == (user.username or '').lower():
-                # Already this user's own name: nothing to change, and not a conflict.
-                return jsonify({'message': 'Username updated successfully', 'username': user.username}), 200
-
-            is_available, exact_match, case_match = auth_service.check_username_availability(new_username)
-            if not is_available:
-                suggestions = auth_service.generate_username_suggestions(new_username, 3)
-                extra = {'suggestions': suggestions}
-                if case_match and case_match != new_username:
-                    extra['case_insensitive_conflict'] = case_match
-                return error_response('account_exists', 'An account already exists with those credentials.', 409, **extra)
-
-            try:
-                auth_service.update_username(user, new_username)
-            except IntegrityError:
-                suggestions = auth_service.generate_username_suggestions(new_username, 3)
-                return error_response('account_exists', 'An account already exists with those credentials.', 409, suggestions=suggestions)
-
-        return jsonify({'message': 'Username updated successfully', 'username': new_username}), 200
-
-    except Exception as e:
-        logger.error(f"Update username error: {e}", exc_info=True)
-        return error_response('internal_error', 'Failed to update username', 500)
-
-
 def _verify_refresh_token() -> bool:
     """Accept the refresh token from the Authorization header, else from the refresh cookie.
 
@@ -645,20 +578,6 @@ def logout():
         response = jsonify({'message': 'Logout successful'})
         unset_jwt_cookies(response)
         return response, 200
-
-
-@auth_bp.route('/verify-token', methods=['POST'])
-@jwt_required()
-@retry_on_connection_error(max_retries=1, delay=1.0)
-def verify_token_status():
-    """Verify if the current token is valid"""
-    current_user_id = int(get_jwt_identity())
-    with UnitOfWork() as uow:
-        user = uow.users.get_by_id(current_user_id)
-        if not user:
-            return error_response('user_not_found', 'User not found', 404)
-        user_data = {'id': user.id, 'username': user.username, 'email': user.email}
-    return jsonify({'valid': True, 'user': user_data}), 200
 
 
 def _supabase_unavailable():

@@ -68,11 +68,6 @@ describe('Dashboard Page', () => {
           data: { status: 'no_import' }
         })
       }
-      if (url.includes('/analysis/progress')) {
-        return Promise.resolve({
-          data: { status: 'idle' }
-        })
-      }
       if (url.includes('/api-key/status')) {
         return Promise.resolve({
           data: { has_api_key: true }

@@ -93,7 +93,6 @@ def test_feedback_keeps_own_project_reference(client, app, test_user):
 PARAM_TO_OBJECT = {
     'bookmark_id': 'bookmark',
     'content_id': 'bookmark',
-    'extraction_id': 'linkedin_extraction',
     'project_id': 'project',
     'task_id': 'task',
     'subtask_id': 'subtask',
@@ -187,10 +186,7 @@ def _make_owner(tag):
                       technologies=f'{tag} stack')
     bookmark = SavedContent(user_id=user.id, url=f'https://example.com/{tag}/doc', title=f'{tag} bookmark',
                             extracted_text=f'{tag} private text', notes=f'{tag} notes', scrape_status='SUCCESS')
-    extraction = SavedContent(user_id=user.id, url=f'https://www.linkedin.com/posts/{tag}', title=f'{tag} post',
-                              source='linkedin', category='linkedin', extracted_text=f'{tag} post text',
-                              scrape_status='SUCCESS', strategy_used='LINKEDIN')
-    db.session.add_all([project, bookmark, extraction])
+    db.session.add_all([project, bookmark])
     db.session.flush()
     task = Task(project_id=project.id, title=f'{tag} task', description=f'{tag} task details')
     db.session.add(task)
@@ -200,7 +196,7 @@ def _make_owner(tag):
     db.session.add_all([subtask, feedback])
     db.session.commit()
     return {'user': user.id, 'project': project.id, 'task': task.id, 'subtask': subtask.id,
-            'bookmark': bookmark.id, 'linkedin_extraction': extraction.id, 'feedback': feedback.id}
+            'bookmark': bookmark.id, 'feedback': feedback.id}
 
 
 def _snapshot(ids):
@@ -218,7 +214,6 @@ def _snapshot(ids):
         'task': row(Task, 'task', 'title', 'description'),
         'subtask': row(Subtask, 'subtask', 'title', 'description', 'completed'),
         'bookmark': row(SavedContent, 'bookmark', 'title', 'notes', 'extracted_text'),
-        'linkedin_extraction': row(SavedContent, 'linkedin_extraction', 'title', 'extracted_text'),
         'feedback': row(UserFeedback, 'feedback', 'feedback_type'),
     }
 
@@ -252,7 +247,7 @@ def test_intruder_gets_404_on_every_id_route(app, client, test_user, sweep_stubs
     """Release gate 4: another user's ids behave exactly like ids that do not exist."""
     cases = _swept_cases(app)
     # Guards against a sweep that silently covers nothing (e.g. a broken route parser).
-    assert len(cases) >= 15, cases
+    assert len(cases) >= 14, cases
 
     failures = []
     for rule, method, params in cases:
