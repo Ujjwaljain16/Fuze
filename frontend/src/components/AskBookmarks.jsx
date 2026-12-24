@@ -52,16 +52,16 @@ const CitationChip = ({ citation }) => (
       className="pointer-events-none invisible absolute bottom-full left-1/2 z-20 mb-2 w-72 max-w-[80vw] -translate-x-1/2 rounded-lg border border-rule bg-field p-3 text-left opacity-0 shadow-md group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 motion-safe:transition-opacity"
     >
       <span className="mb-1 block truncate text-small font-semibold text-ink">{citation.title}</span>
-      <span className="block text-small text-muted">{citation.snippet}</span>
+      <span className="block text-small text-muted">{cleanSnippet(citation.snippet, citation.title)}</span>
     </span>
   </span>
 )
 
 const LIST_ITEM = /^\s*(?:[-*•]|(\d+)[.)])\s+/
 
-/** Inline text: [n] markers become citations, **bold** becomes bold; markers with no citation are dropped. */
+/** Inline text: [n] markers become citations, **bold** becomes bold, `code` becomes code; markers with no citation are dropped. */
 const inline = (text, byNumber, keyPrefix) =>
-  text.split(/(\[\d+\]|\*\*[^*\n]+\*\*)/g).map((part, i) => {
+  text.split(/(\[\d+\]|\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, i) => {
     const key = `${keyPrefix}-${i}`
     const marker = /^\[(\d+)\]$/.exec(part)
     if (marker) {
@@ -70,6 +70,9 @@ const inline = (text, byNumber, keyPrefix) =>
       return citation ? <CitationChip key={key} citation={citation} /> : null
     }
     if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={key} className="font-semibold text-ink">{part.slice(2, -2)}</strong>
+    if (/^`[^`]+`$/.test(part)) {
+      return <code key={key} className="rounded-sm bg-accent-wash px-1 py-0.5 font-mono text-[0.85em] text-ink">{part.slice(1, -1)}</code>
+    }
     return part
   })
 

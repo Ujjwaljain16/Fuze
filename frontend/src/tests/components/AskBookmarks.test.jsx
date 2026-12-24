@@ -256,3 +256,33 @@ describe('AskBookmarks citation numbers', () => {
     expect(toggles.map((t) => t.getAttribute('aria-expanded'))).toEqual(['true', 'false'])   // only the first is open
   })
 })
+
+describe('AskBookmarks markdown in answers and passages', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('shows code in the answer as code and cleans markdown out of the cited passage', async () => {
+    // Seen on the live app: the answer showed `fsync` with its backticks, the passage showed ``` and ###.
+    api.post.mockResolvedValueOnce({ data: {
+      answer: 'It replays the log, and calls `fsync` before a write counts as done [1].',
+      citations: [{
+        n: 1, bookmark_id: 3, title: 'Build Your Own Database', url: 'https://build-your-own.org/database',
+        snippet: 'a=1 | set b=2 | set a=3 | del b | ``` The final state is `a=3`. ### Atomic log updates with checksums Let\'s ignore it.',
+      }],
+      used_passages: 4,
+    } })
+    const user = userEvent.setup()
+    renderAsk()
+    await askQuestion(user, 'How does a database recover after a crash?')
+
+    const answer = await screen.findByTestId('ask-answer')
+    expect(within(answer).getByText('fsync', { selector: 'code' })).toBeInTheDocument()
+    expect(answer.textContent).not.toContain('`')
+
+    const passage = document.querySelector('blockquote')
+    expect(passage.textContent).toContain('The final state is a=3.')
+    expect(passage.textContent).not.toMatch(/```|###|`/)
+    expect(screen.getByRole('tooltip').textContent).not.toMatch(/```|###|`/)
+  })
+})

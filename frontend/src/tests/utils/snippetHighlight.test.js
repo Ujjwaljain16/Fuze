@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cleanSnippet, sentencesToMark, splitSentences, terms } from '../../utils/snippetHighlight'
+import { cleanSnippet, sentencesToMark, splitSentences, stripMarkdown, terms } from '../../utils/snippetHighlight'
 
 // Real snippets returned by the search endpoint for the seeded account.
 const WAL =
@@ -115,5 +115,62 @@ describe('cleanSnippet', () => {
   it('handles missing values', () => {
     expect(cleanSnippet(null, 'Title')).toBe('')
     expect(cleanSnippet('Plain snippet.', undefined)).toBe('Plain snippet.')
+  })
+})
+
+// Seen on the live app (24 Dec 2026): passages are stored as markdown, and the syntax showed in snippets.
+const BUILD_YOUR_OWN = 'a=1 | set b=2 | set a=3 | del b | ``` The final state is `a=3`. ### Atomic log updates with checksums Let\'s ignore the first case for now.'
+const BYTEBYTEGO = 'Semantics](https://bytebytego.com/guides/delivery-semantics) * [Change Data Capture](https://bytebytego.com/guides/cdc) * [Event Sourcing'
+const POSTGRES = '# Postgres Internals 101 - Append-only logs. - Incremental updates. Every write calls `fsync` before it is acknowledged.'
+
+describe('stripMarkdown', () => {
+  it('drops code fences, headings and backticks from a real snippet, keeping the words and the code', () => {
+    const out = stripMarkdown(BUILD_YOUR_OWN)
+    expect(out).not.toMatch(/```|###|`/)
+    expect(out).toContain('The final state is a=3.')
+    expect(out).toContain('Atomic log updates with checksums')
+    expect(out).toContain('a=1 | set b=2')   // pipes inside a code block are content, not a table
+  })
+
+  it('keeps link text and drops link syntax, including links cut in half at either edge', () => {
+    const out = stripMarkdown(BYTEBYTEGO)
+    expect(out).not.toMatch(/\]\(|https?:|[[\]]/)
+    expect(out).toBe('Semantics, Change Data Capture, Event Sourcing')
+  })
+
+  it('removes heading marks and list markers', () => {
+    expect(stripMarkdown(POSTGRES)).toBe(
+      'Postgres Internals 101, Append-only logs. Incremental updates. Every write calls fsync before it is acknowledged.')
+  })
+
+  it('turns a markdown table into readable cells', () => {
+    expect(stripMarkdown('| Mode | Writes | |---|---| | WAL | append | | Rollback | in place |'))
+      .toBe('Mode · Writes · WAL · append · Rollback · in place')
+  })
+
+  it('leaves real content alone', () => {
+    for (const plain of ['C# and F# compile to IL.', 'Ticket #1 is fixed.', 'Use snake_case names.', 'It is 2 * 3 = 6.',
+      'The fast - but risky - path.', 'Okapi BM25 ']) {
+      expect(stripMarkdown(plain)).toBe(plain)
+    }
+    expect(stripMarkdown('Run `a | b` to pipe it.')).toBe('Run a | b to pipe it.')
+    expect(stripMarkdown('**Bold** words stay as words.')).toBe('Bold words stay as words.')
+  })
+})
+
+describe('cleanSnippet on markdown passages', () => {
+  it('cleans the markdown after removing the repeated title', () => {
+    expect(cleanSnippet('Postgres Internals # Postgres Internals 101 - Append-only logs.', 'Postgres Internals'))
+      .toBe('Postgres Internals 101, Append-only logs.')
+  })
+
+  it('cleans snippets whose title does not match too', () => {
+    expect(cleanSnippet(BYTEBYTEGO, 'Something else')).toBe('Semantics, Change Data Capture, Event Sourcing')
+  })
+
+  it('still lets sentences be marked on the cleaned text', () => {
+    const marked = sentencesToMark(stripMarkdown(BUILD_YOUR_OWN), 'final state checksums')
+    expect(marked.some((s) => s.marked)).toBe(true)
+    expect(marked.map((s) => s.text).join(' ')).not.toMatch(/```|###|`/)
   })
 })
