@@ -87,3 +87,23 @@ describe('Recommendation card rating', () => {
     expect(onFeedback).toHaveBeenLastCalledWith(7, 'negative')
   })
 })
+
+describe('Recommendation card reason', () => {
+  it('quotes the passage as plain text, without markdown', () => {
+    // Seen on the live app for the project "Build a database from scratch".
+    render(
+      <BrowserRouter>
+        <ToastProvider>
+          <RecommendationCard
+            recommendation={{ ...recommendation, title: 'Postgres Internals', reason: '# Postgres Internals 101 - Append-only logs. - Incremental updates. Each write calls `fsync` first.' }}
+            onFeedback={vi.fn()}
+            selectedContext={null}
+          />
+        </ToastProvider>
+      </BrowserRouter>
+    )
+    const quote = screen.getByText(/Why it/).parentElement
+    expect(quote.textContent).toContain('Postgres Internals 101, Append-only logs. Incremental updates. Each write calls fsync first.')
+    expect(quote.textContent).not.toMatch(/#|`| - /)
+  })
+})

@@ -45,6 +45,44 @@ export function sentencesToMark(text, against) {
   return sentences.map((s, i) => ({ text: s, marked: marked[i] }))
 }
 
+const CODE = '\u0000'
+const SENTENCE_END = /[.!?:;,]$/
+
+/**
+ * Markdown syntax taken out of a stored passage so it reads as plain text: code fences and backticks (the code
+ * itself stays), headings, list markers, bold, link and image syntax (the text stays, also for a link cut in
+ * half at either edge of the passage), horizontal rules, and tables when a separator row shows there is one.
+ * Each rule needs the syntax in its usual place, so "C#", "#1", "snake_case", "2 * 3" and a pipe inside code
+ * are left alone. Text with no markdown is returned unchanged.
+ */
+export function stripMarkdown(text) {
+  const raw = String(text ?? '')
+  let s = raw.replace(/```[\w+-]*|~~~[\w+-]*/g, ' ')
+  const code = []
+  s = s.replace(/`([^`\n]+)`/g, (_, inner) => `${CODE}${code.push(inner) - 1}${CODE}`)
+  s = s.replace(/!\[([^\]]*)\]\([^)\s]*\)/g, '$1')              // images: keep the alt text
+    .replace(/\[([^\]]+)\]\([^)\s]*\)/g, '$1')                    // links: keep the text
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')                     // reference links
+    .replace(/\]\([^)\s]*\)?/g, '')                               // the tail of a link cut off at the start
+    .replace(/\[(?=[^\]]*$)/g, '')                                // the head of a link cut off at the end
+  if (/\|\s*:?-{3,}:?\s*\|/.test(s)) {                            // a table: separator row, then the cell pipes
+    s = s.replace(/\|?(\s*:?-{3,}:?\s*\|)+/g, ' ').replace(/\s*\|(\s*\|)*\s*/g, ' · ')
+      .replace(/^\s*·\s*|\s*·\s*$/g, '')
+  }
+  s = s.replace(/(^|\s)#{1,6}(?=\s)/g, '$1')                      // headings
+    .replace(/(^|\n)\s*>\s+/g, '$1')                              // block quotes at a line start
+    .replace(/(^|\s)([-*_])\2{2,}(?=\s|$)/g, '$1')                // horizontal rules
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')                          // bold
+  s = s.replace(/(^|\s+)[-*+•]\s+(?=[A-Z[`"'(])/g, (match, lead, offset, whole) => {
+    const before = whole.slice(0, offset).trimEnd()
+    if (!before) return ''
+    return SENTENCE_END.test(before) ? ' ' : ', '
+  })
+  s = s.replace(new RegExp(`${CODE}(\\d+)${CODE}`, 'g'), (_, i) => code[Number(i)])
+  if (s === raw) return raw
+  return s.replace(/\s+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim()
+}
+
 const INDEX_MARKER = ' Useful when: '
 const hasWords = (text) => /[A-Za-z0-9]{3,}/.test(text)
 
@@ -52,16 +90,23 @@ const hasWords = (text) => /[A-Za-z0-9]{3,}/.test(text)
  * Cleans a search snippet for display. Returns the original text unless a rule applies exactly:
  * - a snippet that starts with the bookmark's exact title (then a space) loses that repeated title;
  * - after the title, text that contains " Useful when: " exactly once is the stored page summary
- *   followed by internal index notes, so only the summary is kept.
+ *   followed by internal index notes, so only the summary is kept;
+ * - markdown syntax is taken out (stripMarkdown).
  * If nothing readable would be left, the original snippet is returned.
  */
 export function cleanSnippet(snippet, title) {
   const raw = String(snippet ?? '')
   const name = String(title ?? '')
-  if (!name || !raw.startsWith(name) || !/^\s/.test(raw.slice(name.length))) return raw
+  if (!name || !raw.startsWith(name) || !/^\s/.test(raw.slice(name.length))) return readable(raw)
 
   const body = raw.slice(name.length).trimStart()
   const at = body.indexOf(INDEX_MARKER)
   const kept = at > 0 && body.indexOf(INDEX_MARKER, at + 1) === -1 ? body.slice(0, at).trim() : body
-  return hasWords(kept) ? kept : raw
+  return hasWords(kept) ? readable(kept) : raw
+}
+
+// Markdown taken out, unless that would leave nothing readable.
+const readable = (text) => {
+  const plain = stripMarkdown(text)
+  return hasWords(plain) ? plain : text
 }
