@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import delete
 
 from scrapers.models import (ContentDocument, FetchMetadata, NormalizedMetadata, QualityMetrics,
                              RawFetchResult, compute_content_hash)
@@ -16,6 +17,15 @@ def _failed_doc(status, retryable, outcome='failed'):
                                        hydration_detected=False, challenge_detected=True),
         fetch_metadata=FetchMetadata(strategy='HTTP', attempts=1, http_status=status, redirected=False),
         outcome=outcome, retryable=retryable)
+
+
+@pytest.fixture(autouse=True)
+def no_bookmarks_from_other_tests(app):
+    """A reconciler pass covers every user, so a bookmark another test file left behind is real work to it."""
+    from models import db, SavedContent
+    with app.app_context():
+        db.session.execute(delete(SavedContent))
+        db.session.commit()
 
 
 @pytest.fixture

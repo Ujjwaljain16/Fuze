@@ -18,7 +18,8 @@ def test_requests_are_counted_per_user_when_they_carry_a_valid_token(app):
         cookie = f"{app.config['JWT_ACCESS_COOKIE_NAME']}={access}"
 
     def key(headers):
-        with app.test_request_context(headers=headers, environ_base={'REMOTE_ADDR': '203.0.113.7'}):
+        # A context of its own, as in production: the suite's shared one can hold an earlier test's login.
+        with app.app_context(), app.test_request_context(headers=headers, environ_base={'REMOTE_ADDR': '203.0.113.7'}):
             return get_user_rate_limit_key()
     for token in (access, refresh):
         assert key({'Authorization': f'Bearer {token}'}) == 'user:42'
