@@ -87,10 +87,6 @@ export default defineConfig({
       },
     },
     chunkSizeWarningLimit: 1000,
-    // Enable tree shaking
-    treeshake: {
-      moduleSideEffects: false,
-    },
   },
   define: {
     // Define environment variables for the frontend
