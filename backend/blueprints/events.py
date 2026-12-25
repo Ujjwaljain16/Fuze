@@ -65,10 +65,9 @@ def stream_realtime_events():
 
     @stream_with_context
     def generate_sse_stream() -> Generator[str, None, None]:
-        # 1. Initial Connection Handshake
-        yield f"event: system.connected\ndata: {json.dumps({'status': 'connected', 'user_id': user_id_int, 'time': time.time()})}\n\n"
+        connected = json.dumps({'status': 'connected', 'user_id': user_id_int, 'time': time.time()})
 
-        # 2. Live events straight from the user's Redis Stream, which is where producers write
+        # Live events straight from the user's Redis Stream, which is where producers write
         # (utils.event_bus.publish_pipeline_event). The old loop subscribed to a pub/sub channel
         # nothing published to, so no live event ever arrived. Each SSE id is the stream entry id:
         # on reconnect the browser sends it back as Last-Event-ID and reading resumes right after
@@ -77,13 +76,17 @@ def stream_realtime_events():
         # Uses the dedicated long-lived connection pool (utils.redis_utils.get_pubsub_client):
         # sharing the request-path pool would let SSE viewers starve every other Redis request.
         from utils.redis_utils import get_pubsub_client
-        from utils.event_bus import read_user_stream, valid_stream_id
+        from utils.event_bus import latest_stream_id, read_user_stream, valid_stream_id
         client = get_pubsub_client()
         if not client:
+            yield f"event: system.connected\ndata: {connected}\n\n"
             yield f"event: system.warning\ndata: {json.dumps({'message': 'Redis unavailable for live stream'})}\n\n"
             return
 
-        cursor = last_event_id if valid_stream_id(last_event_id) else '$'
+        # Start from a real entry id, not '$': '$' means "from now" again on every read, so an event arriving
+        # between two reads was lost. The browser gets it too, and can resume before any event has come.
+        cursor = last_event_id if valid_stream_id(last_event_id) else latest_stream_id(client, user_id_int)
+        yield f"id: {cursor}\nevent: system.connected\ndata: {connected}\n\n"
         last_ping = time.time()
         consecutive_errors = 0
         stream_started = time.time()

@@ -154,6 +154,18 @@ def valid_stream_id(value: Optional[str]) -> bool:
     return value is not None and bool(_STREAM_ID.match(value))
 
 
+def latest_stream_id(client, user_id: int) -> str:
+    """The id of the user's newest entry, to read what comes after it."""
+    try:
+        newest = client.xrevrange(f"fuze:events:stream:{user_id}", count=1)
+    except Exception as e:
+        logger.warning(f"redis_stream_latest_failed: {e}", extra={"user_id": user_id})
+        newest = None
+    if not newest:
+        return '0-0'
+    return newest[0][0].decode('utf-8')
+
+
 def read_user_stream(client, user_id: int, cursor: str, block_ms: int = 25000,
                      count: int = 50) -> List[Tuple[str, Dict[str, Any]]]:
     """Entries after `cursor` ('$' = only new ones) as (stream_id, public event), waiting up to
