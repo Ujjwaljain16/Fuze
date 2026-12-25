@@ -89,6 +89,7 @@ def text_search():
 
 @search_bp.route('/supabase-semantic', methods=['POST'])
 @jwt_required()
+@limiter.limit("30 per minute")
 def supabase_semantic_search():
     """Semantic search (passages, with document-level fallback). Name kept for the frontend."""
     user_id = int(get_jwt_identity())

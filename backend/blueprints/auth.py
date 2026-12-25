@@ -622,11 +622,10 @@ def _fetch_supabase_user(access_token):
     return supa_user, None
 
 
-@auth_bp.route('/supabase-oauth', methods=['POST', 'OPTIONS'])
+@auth_bp.route('/supabase-oauth', methods=['POST'])
+@limiter.limit("20 per minute")
 def supabase_oauth():
     """Exchange a Supabase OAuth access token for a local application session."""
-    if request.method == 'OPTIONS':
-        return '', 204
     try:
         supa_user, error = _fetch_supabase_user(json_object().get('access_token'))
         if error:

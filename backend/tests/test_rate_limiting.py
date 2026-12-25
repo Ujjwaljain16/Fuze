@@ -7,25 +7,33 @@ from middleware.rate_limiting import (
 )
 
 
-def test_rate_limit_key_contains_user_identity(app):
-    """Verify the rate limit key function uses JWT identity when present and falls back to remote address"""
-    with app.test_request_context():
-        with patch('flask_jwt_extended.get_jwt_identity', return_value='test-user'):
-            key = get_user_rate_limit_key()
-            assert key == 'user:test-user'
+def test_requests_are_counted_per_user_when_they_carry_a_valid_token(app):
+    """The default limits run before the route verifies its token, and counted everyone behind one address together."""
+    from flask_jwt_extended import create_access_token, create_refresh_token
+    from datetime import timedelta
+    with app.app_context():
+        access = create_access_token(identity='42')
+        refresh = create_refresh_token(identity='42')
+        expired = create_access_token(identity='42', expires_delta=timedelta(seconds=-10))
+        cookie = f"{app.config['JWT_ACCESS_COOKIE_NAME']}={access}"
 
-        with patch('flask_jwt_extended.get_jwt_identity', return_value=None):
-            key = get_user_rate_limit_key()
-            assert 'user:' not in key
+    def key(headers):
+        with app.test_request_context(headers=headers, environ_base={'REMOTE_ADDR': '203.0.113.7'}):
+            return get_user_rate_limit_key()
+    for token in (access, refresh):
+        assert key({'Authorization': f'Bearer {token}'}) == 'user:42'
+    assert key({'Cookie': cookie}) == 'user:42'
+    for token in (expired, access + 'x', 'junk', ''):
+        assert key({'Authorization': f'Bearer {token}'}) == '203.0.113.7'
+    assert key({}) == '203.0.113.7'
 
 
-def test_jwt_exception_handled_safely(app):
-    """Verify JWTExtendedException is caught cleanly without swallowing other errors"""
-    from flask_jwt_extended.exceptions import JWTExtendedException
-    with app.test_request_context():
-        with patch('flask_jwt_extended.get_jwt_identity', side_effect=JWTExtendedException("No token")):
-            key = get_user_rate_limit_key()
-            assert 'user:' not in key
+@pytest.mark.parametrize('view', ['bookmarks.extract_url_content', 'bookmarks.bulk_import_bookmarks',
+                                  'search.supabase_semantic_search', 'auth.supabase_oauth'])
+def test_costly_routes_have_their_own_limit(app, view):
+    from middleware.rate_limiting import limiter
+    name = view.split('.')[1]
+    assert any(name in decorated for decorated in limiter.limit_manager._decorated_limits)
 
 
 def test_production_fails_fast_without_redis(app):

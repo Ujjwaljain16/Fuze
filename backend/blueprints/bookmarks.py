@@ -8,6 +8,7 @@ from services.bookmark_processing_service import scrape_url_summary
 from urllib.parse import urlparse, urlunparse
 from core import cache_keys
 from utils.redis_utils import redis_cache
+from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
 import re
@@ -440,6 +441,7 @@ def _insert_import_rows(rows, skip_reasons):
 
 @bookmarks_bp.route('/import', methods=['POST'])
 @jwt_required()
+@limiter.limit("30 per minute")
 def bulk_import_bookmarks():
     """Bulk import bookmarks from Chrome extension (optimized with Redis and progress tracking)"""
     user_id = int(get_jwt_identity())
@@ -923,6 +925,7 @@ def get_dashboard_stats():
 
 @bookmarks_bp.route('/extract-url', methods=['POST'])
 @jwt_required()
+@limiter.limit("20 per minute")
 def extract_url_content():
     """Extract content from a URL for preview purposes"""
     data = json_object()
