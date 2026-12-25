@@ -12,7 +12,7 @@ from core.logging_config import get_logger
 logger = get_logger(__name__)
 
 ROBOTS_CACHE_TTL = 86400  # 24 Hours
-DEFAULT_USER_AGENT = "FUZEBot/2.0 (+https://fuze.app/bot)"
+DEFAULT_USER_AGENT = "FuzeBot/1.0 (+https://itsfuze.vercel.app; bookmark content extraction on user request)"
 
 
 class RobotsManager:
@@ -63,6 +63,8 @@ class RobotsManager:
             resp = safe_get(robots_url, timeout=5, headers={"User-Agent": self.user_agent}, max_bytes=512 * 1024)
             if resp.status_code == 200:
                 return resp.text
+            if 400 <= resp.status_code < 500:
+                return ""  # the site has no rules; remembered, so it isn't asked again for every page
         except Exception as e:
             logger.debug("robots_txt_fetch_failed", extra={"robots_url": robots_url, "error": str(e)})
         return None
