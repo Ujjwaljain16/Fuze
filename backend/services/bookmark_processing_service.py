@@ -447,6 +447,11 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                     logger.info("bg_chunks_indexed", extra={"bookmark_id": bookmark_id, "chunks": n_chunks})
         except Exception as chunk_err:
             logger.warning("bg_chunk_indexing_failed", extra={"bookmark_id": bookmark_id, "error": str(chunk_err)})
+            # Search reads the passages: FAILED makes the reconciler embed the bookmark again.
+            with UnitOfWork() as uow:
+                bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+                if bookmark:
+                    bookmark.embedding_status = 'FAILED'
 
     # Selective cache invalidation
     try:
