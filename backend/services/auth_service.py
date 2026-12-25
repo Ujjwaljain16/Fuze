@@ -12,6 +12,8 @@ from utils.cooperative import run_cpu_bound
 
 logger = get_logger(__name__)
 
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after this
+
 
 class AuthError(Exception):
     """Base exception for authentication errors"""
@@ -157,6 +159,8 @@ class AuthService:
         """Domain-level password complexity rules"""
         if not password or len(password) < 8:
             return False, 'Password must be at least 8 characters long'
+        if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
+            return False, f'Password cannot be longer than {MAX_PASSWORD_BYTES} bytes'
         if not re.search(r'[A-Za-z]', password):
             return False, 'Password must contain at least one letter'
         if not re.search(r'[0-9]', password):
