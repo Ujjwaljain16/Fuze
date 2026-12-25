@@ -107,6 +107,33 @@ def get_projects():
         return error_response('internal_error', "Failed to fetch projects", 500)
 
 
+_PROJECT_FIELDS = {
+    'title': ('Project title', MAX_TITLE_LENGTH),
+    'description': ('Project description', MAX_DESC_LENGTH),
+    'technologies': ('Technologies', MAX_TECH_LENGTH),
+}
+
+
+def _project_fields(data, required):
+    """The project fields in `data`, trimmed, and the 400 for the first bad one (or None).
+
+    `required` fields must be present and not blank. Any other field may be left out or null.
+    """
+    fields = {}
+    for name, (label, max_length) in _PROJECT_FIELDS.items():
+        value = data.get(name)
+        if name in required and not (isinstance(value, str) and value.strip()):
+            return fields, error_response(f'{name}_required', f'{label} is required and must be a non-empty string', 400)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return fields, error_response(f'invalid_{name}', f'{label} must be a string', 400)
+        fields[name] = value.strip()
+        if len(fields[name]) > max_length:
+            return fields, error_response(f'{name}_too_long', f'{label} cannot exceed {max_length} characters', 400)
+    return fields, None
+
+
 @projects_bp.route('', methods=['POST'])
 @jwt_required()
 def create_project():
@@ -115,30 +142,9 @@ def create_project():
         user_id = int(get_jwt_identity())
         data = json_object()
 
-        title = data.get('title')
-        description = data.get('description')
-        technologies = data.get('technologies', '')
-
-        if not isinstance(title, str) or not title.strip():
-            return error_response('title_required', "Project title is required and must be a non-empty string", 400)
-        title = title.strip()
-        if len(title) > MAX_TITLE_LENGTH:
-            return error_response('title_too_long', f"Project title cannot exceed {MAX_TITLE_LENGTH} characters", 400)
-
-        if not isinstance(description, str) or not description.strip():
-            return error_response('description_required', "Project description is required and must be a non-empty string", 400)
-        description = description.strip()
-        if len(description) > MAX_DESC_LENGTH:
-            return error_response('description_too_long', f"Project description cannot exceed {MAX_DESC_LENGTH} characters", 400)
-
-        if technologies is not None:
-            if not isinstance(technologies, str):
-                return error_response('invalid_technologies', "Technologies must be a string", 400)
-            technologies = technologies.strip()
-            if len(technologies) > MAX_TECH_LENGTH:
-                return error_response('technologies_too_long', f"Technologies cannot exceed {MAX_TECH_LENGTH} characters", 400)
-        else:
-            technologies = ''
+        fields, invalid = _project_fields(data, required=('title', 'description'))
+        if invalid:
+            return invalid
 
         with UnitOfWork() as uow:
             user = uow.users.get_by_id(user_id)
@@ -148,9 +154,9 @@ def create_project():
             service = ProjectService(uow)
             new_project = service.create_project(
                 user_id=user_id,
-                title=title,
-                description=description,
-                technologies=technologies
+                title=fields['title'],
+                description=fields['description'],
+                technologies=fields.get('technologies', '')
             )
 
             p_id = new_project.id
@@ -244,9 +250,13 @@ def update_project(project_id: int):
         user_id = int(get_jwt_identity())
         data = json_object()
 
+        fields, invalid = _project_fields(data, required=('title',) if data.get('title') is not None else ())
+        if invalid:
+            return invalid
+
         with UnitOfWork() as uow:
             service = ProjectService(uow)
-            project = service.update_project(project_id, user_id, data)
+            project = service.update_project(project_id, user_id, fields)
 
             if not project:
                 return error_response('project_not_found', "Project not found", 404)
