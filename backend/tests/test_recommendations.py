@@ -60,13 +60,13 @@ class TestRecommendations:
         # Should still return 200, but with empty or limited recommendations
         assert response.status_code in [200, 404]
     
-    def test_get_engine_status(self, client):
-        """Test getting engine status"""
-        response = client.get('/api/recommendations/status')
-        assert response.status_code == 200
-        data = response.json
-        assert 'unified_orchestrator_available' in data
-        assert 'total_engines_available' in data
+    def test_get_engine_status(self, client, auth_headers):
+        """Open to anyone, it loaded the embedding model and said whether the server had a Gemini key."""
+        assert client.get('/api/recommendations/status').status_code == 401
+        with patch('utils.embedding_utils.get_embedding_model') as load_model:
+            response = client.get('/api/recommendations/status', headers=auth_headers)
+        assert response.json == {'unified_orchestrator_available': True}
+        load_model.assert_not_called()
 
 
 

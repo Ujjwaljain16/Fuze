@@ -40,6 +40,14 @@ def projects_pattern(user_id: int) -> str:
     return f"projects:{user_id}:*"
 
 
+def suggested_contexts(user_id: int) -> str:
+    return f"suggested_contexts:{user_id}"
+
+
+def recent_contexts(user_id: int) -> str:
+    return f"recent_contexts:{user_id}"
+
+
 def content_analysis(content_id: int) -> str:
     return f"content_analysis:{content_id}"
 

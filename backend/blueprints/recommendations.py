@@ -1,67 +1,26 @@
-#!/usr/bin/env python3
 """
-Complete Recommendations Blueprint
-Combines all features from both versions with proper circular import handling
+Recommendations Blueprint
+Recommendations from the intent engine, the contexts to pick from, explanations and feedback.
 """
 
-import os
 import json
+import time
 from datetime import datetime
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, jsonify
+from core import cache_keys
 from core.http_errors import error_response
 from core.request_body import json_object, not_text_error
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from middleware.rate_limiting import limiter
+from models import Project, UserFeedback
 from core.logging_config import get_logger
 from uow.unit_of_work import UnitOfWork
+from utils.redis_utils import redis_cache
 
 logger = get_logger(__name__)
 
-# Create blueprint FIRST to avoid circular imports
 recommendations_bp = Blueprint('recommendations', __name__, url_prefix='/api/recommendations')
-
-# Import models for new endpoints
-try:
-    from models import Project, UserFeedback
-    MODELS_AVAILABLE = True
-except ImportError:
-    MODELS_AVAILABLE = False
-    logger.warning("Models not available for context endpoints")
-
-# Initialize global flags for engine availability
-UNIFIED_ORCHESTRATOR_AVAILABLE = False
-
-def get_embedding_model():
-    """Check if embedding model is available without loading it"""
-    try:
-        from utils.embedding_utils import is_embedding_available
-        return is_embedding_available()
-    except Exception as e:
-        logger.error(f"Error checking embedding model: {e}")
-        return False
-
-def init_models():
-    """Initialize models with error handling - LAZY: only loads when needed"""
-    # Model is now lazy-loaded via embedding_utils
-    # This function is kept for compatibility but does nothing at startup
-    logger.info("Embedding model will be loaded lazily when needed")
-    return True
-
-def init_engines():
-    """Initialize recommendation engines with lazy loading"""
-    global UNIFIED_ORCHESTRATOR_AVAILABLE
-    
-    # Flag name kept: the frontend reads `unified_orchestrator_available` from /status.
-    try:
-        from ml.intent_engine.engine import recommend  # noqa: F401
-        UNIFIED_ORCHESTRATOR_AVAILABLE = True
-        logger.info("intent_engine_available")
-    except ImportError as e:
-        logger.error(f"Intent engine not available: {e}")
-        UNIFIED_ORCHESTRATOR_AVAILABLE = False
-
-
 
 
 def invalidate_user_recommendations(user_id):
@@ -73,19 +32,12 @@ def invalidate_user_recommendations(user_id):
         logger.error(f"Error invalidating user recommendations: {e}")
         return False
 
-# ============================================================================
-# API ROUTES - Using Unified Orchestrator
-# ============================================================================
-
-
 
 @recommendations_bp.route('/unified-orchestrator', methods=['POST'])
 @jwt_required()
 @limiter.limit("15 per minute")
 def get_unified_orchestrator_recommendations():
-    """Get recommendations using PRODUCTION-OPTIMIZED Unified Orchestrator (Primary endpoint)"""
-    # NOTE: Rate limiting is configured at the app level via Flask-Limiter.
-    # Inline decorator application inside route handlers is unsupported and ineffective.
+    """Recommend the user's own bookmarks for a project, a task, their interests or a search text."""
     try:
         user_id = get_jwt_identity()
         data = json_object()
@@ -129,9 +81,8 @@ def get_unified_orchestrator_recommendations():
             query = ". ".join(str(p).strip() for p in (title, description, technologies, data.get('user_interests', ''))
                               if p and str(p).strip())
 
-        import time as _time
         from ml.intent_engine.engine import clean_interests, recommend, recommend_interests
-        started = _time.perf_counter()
+        started = time.perf_counter()
         # A list of interests (the "General" choice) is searched one interest at a time and the lists merged;
         # a project or task has its own stored context and ignores it.
         interests = clean_interests(data.get('interests')) if not (project_id or task_id) else []
@@ -148,7 +99,7 @@ def get_unified_orchestrator_recommendations():
             'engine_used': 'intent_engine',
             'intent': outcome['intent'],
             'cached': outcome['cached'],
-            'performance_metrics': {'response_time_ms': round((_time.perf_counter() - started) * 1000, 1)},
+            'performance_metrics': {'response_time_ms': round((time.perf_counter() - started) * 1000, 1)},
             'request_processed': {'project_id': project_id, 'task_id': task_id, 'subtask_id': subtask_id},
         })
 
@@ -204,134 +155,36 @@ def generate_personalized_context():
         logger.exception("generate_personalized_context_failed")
         return error_response('internal_error', 'Internal server error', 500)
 
-@recommendations_bp.route('/status', methods=['GET', 'OPTIONS'])
-def get_engine_status():
-    """Get status of all recommendation engines"""
-    # Handle OPTIONS preflight requests
-    if request.method == 'OPTIONS':
-        return '', 200
-    try:
-        status = {
-            'unified_orchestrator_available': UNIFIED_ORCHESTRATOR_AVAILABLE,
-            'embedding_model_available': bool(get_embedding_model()),
-            'gemini_api_key_configured': bool(os.environ.get('GEMINI_API_KEY')),
-            'total_engines_available': int(UNIFIED_ORCHESTRATOR_AVAILABLE),
-            'recommended_engine': 'unified_orchestrator',
-        }
-        
-        return jsonify(status)
-        
-    except Exception as e:
-        logger.error(f"Error getting engine status: {e}")
-        return error_response('internal_error', 'Internal server error', 500)
-
-@recommendations_bp.route('/cache/clear', methods=['POST'])
+@recommendations_bp.route('/status', methods=['GET'])
 @jwt_required()
-def clear_recommendation_cache():
-    """Clear recommendation cache"""
-    try:
-        user_id = get_jwt_identity()
-        success = invalidate_user_recommendations(user_id)
+def get_engine_status():
+    """Whether recommendations can be asked for. The field name is the one the frontend reads."""
+    return jsonify({'unified_orchestrator_available': True})
 
-        if success:
-            return jsonify({'message': 'Cache cleared successfully'})
-        else:
-            return error_response('internal_error', 'Failed to clear cache', 500)
 
-    except Exception as e:
-        logger.error(f"Error clearing cache: {e}")
-        return error_response('internal_error', 'Internal server error', 500)
+def _clear_context_cache(user_id) -> None:
+    for key in (cache_keys.suggested_contexts(user_id), cache_keys.recent_contexts(user_id)):
+        redis_cache.delete_cache(key)
+
 
 @recommendations_bp.route('/cache/clear-context', methods=['POST'])
 @jwt_required()
 def clear_context_cache():
-    """Clear context-related caches (suggested-contexts, recent-contexts)"""
-    try:
-        user_id = get_jwt_identity()
+    """Forget the cached project suggestions, after a project or task changed."""
+    user_id = int(get_jwt_identity())
+    _clear_context_cache(user_id)
+    return jsonify({'message': 'Context cache cleared successfully', 'user_id': user_id})
 
-        # Clear Redis caches for context data
-        try:
-            from utils.redis_utils import redis_cache
-            cache_keys = [
-                f"suggested_contexts:{user_id}",
-                f"recent_contexts:{user_id}"
-            ]
-            cleared_count = 0
-            for key in cache_keys:
-                try:
-                    redis_cache.delete_cache(key)
-                    cleared_count += 1
-                except Exception:
-                    pass  # Continue if individual key fails
-
-            logger.info(f"Cleared {cleared_count}/{len(cache_keys)} context cache keys for user {user_id}")
-        except Exception as cache_error:
-            logger.warning(f"Failed to clear Redis context caches: {cache_error}")
-
-        return jsonify({
-            'message': 'Context cache cleared successfully',
-            'user_id': user_id
-        })
-
-    except Exception as e:
-        logger.error(f"Error clearing context cache: {e}")
-        return error_response('internal_error', 'Internal server error', 500)
 
 @recommendations_bp.route('/cache/clear-all-recommendations', methods=['POST'])
 @jwt_required()
 def clear_all_recommendation_caches():
-    """Clear ALL recommendation-related caches (both Redis and context data)"""
-    try:
-        user_id = get_jwt_identity()
+    """Forget the cached recommendations and project suggestions, for the page's Refresh button."""
+    user_id = int(get_jwt_identity())
+    invalidate_user_recommendations(user_id)
+    _clear_context_cache(user_id)
+    return jsonify({'message': 'All recommendation caches cleared', 'user_id': user_id})
 
-        cleared_items = {
-            'redis_recommendations': False,
-            'redis_context': False,
-            'success': True
-        }
-
-        # 1. Clear Redis recommendation caches
-        try:
-            success = invalidate_user_recommendations(user_id)
-            cleared_items['redis_recommendations'] = success
-            if success:
-                logger.info(f"Cleared Redis recommendation caches for user {user_id}")
-        except Exception as e:
-            logger.warning(f"Failed to clear Redis recommendation caches: {e}")
-
-        # 2. Clear Redis context caches
-        try:
-            from utils.redis_utils import redis_cache
-            context_keys = [
-                f"suggested_contexts:{user_id}",
-                f"recent_contexts:{user_id}"
-            ]
-            context_cleared = 0
-            for key in context_keys:
-                try:
-                    redis_cache.delete_cache(key)
-                    context_cleared += 1
-                except Exception:
-                    pass
-
-            cleared_items['redis_context'] = context_cleared >= len(context_keys)
-            if context_cleared > 0:
-                logger.info(f"Cleared {context_cleared}/{len(context_keys)} Redis context cache keys for user {user_id}")
-        except Exception as e:
-            logger.warning(f"Failed to clear Redis context caches: {e}")
-
-        # Note: Client-side cache is cleared via the global window.clearContextCache() function
-
-        return jsonify({
-            'message': 'All recommendation caches cleared',
-            'user_id': user_id,
-            'cleared': cleared_items,
-            'note': 'Client-side cache should be cleared via window.clearContextCache()'
-        })
-
-    except Exception as e:
-        logger.error(f"Error clearing all recommendation caches: {e}")
-        return error_response('internal_error', 'Internal server error. Some caches may not have been cleared.', 500)
 
 @recommendations_bp.route('/feedback', methods=['POST'])
 @jwt_required()
@@ -405,13 +258,9 @@ def get_suggested_contexts():
     try:
         user_id = int(get_jwt_identity())
 
-        if not MODELS_AVAILABLE:
-            return error_response('models_unavailable', 'Models not available', 500)
-
         # Check Redis cache first (5 minute TTL for context data)
-        cache_key = f"suggested_contexts:{user_id}"
+        cache_key = cache_keys.suggested_contexts(user_id)
         try:
-            from utils.redis_utils import redis_cache
             cached_result = redis_cache.get_cache(cache_key)
             if cached_result:
                 return jsonify(cached_result)
@@ -483,7 +332,6 @@ def get_suggested_contexts():
 
         # Cache the result for 5 minutes
         try:
-            from utils.redis_utils import redis_cache
             redis_cache.set_cache(cache_key, result, ttl=300)  # 5 minutes
         except Exception:
             pass  # Continue without caching if Redis fails
@@ -501,13 +349,9 @@ def get_recent_contexts():
     try:
         user_id = int(get_jwt_identity())
 
-        if not MODELS_AVAILABLE:
-            return error_response('models_unavailable', 'Models not available', 500)
-
         # Check Redis cache first (5 minute TTL for context data)
-        cache_key = f"recent_contexts:{user_id}"
+        cache_key = cache_keys.recent_contexts(user_id)
         try:
-            from utils.redis_utils import redis_cache
             cached_result = redis_cache.get_cache(cache_key)
             if cached_result:
                 return jsonify(cached_result)
@@ -541,7 +385,6 @@ def get_recent_contexts():
 
         # Cache the result for 5 minutes
         try:
-            from utils.redis_utils import redis_cache
             redis_cache.set_cache(cache_key, result, ttl=300)  # 5 minutes
         except Exception:
             pass  # Continue without caching if Redis fails
@@ -571,29 +414,3 @@ def _get_time_ago(timestamp):
         return f'{int(seconds / 86400)}d ago'
     else:
         return f'{int(seconds / 2592000)}mo ago'
-
-# ============================================================================
-# INITIALIZATION
-# ============================================================================
-
-def init_recommendations_blueprint():
-    """Initialize the recommendations blueprint"""
-    logger.info("Initializing complete recommendations blueprint...")
-    
-    # Models are now lazy-loaded - no initialization at startup
-    # init_models() is kept for compatibility but does nothing
-    init_models()
-    
-    # Initialize engines with error handling
-    # Only Unified Orchestrator is initialized - other engines are deprecated
-    try:
-        init_engines()
-    except Exception as e:
-        logger.error(f"Error initializing engines: {e}")
-        # Engine initialization failed, but blueprint can still function with fallbacks
-    
-    return recommendations_bp
-
-# Initialize the blueprint when this module is imported
-init_recommendations_blueprint()
-
