@@ -206,7 +206,7 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
     assert stub_analysis.call_count == 3  # Gemini analysis was triggered, and stubbed
 
     # 4. Semantic search over the user's bookmarks ranks the pgvector article first.
-    resp = client.post('/api/search/semantic', json={'query': 'how do I speed up pgvector queries'},
+    resp = client.post('/api/search/supabase-semantic', json={'query': 'how do I speed up pgvector queries'},
                        headers=auth_headers)
     assert resp.status_code == 200, resp.get_json()
     results = resp.get_json()['results']

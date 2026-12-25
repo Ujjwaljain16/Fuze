@@ -35,7 +35,7 @@ def test_a_keyword_search_reports_total_and_database_time(client, auth_headers):
 
 def test_a_semantic_search_also_reports_the_embedding_time(client, auth_headers):
     with patch('services.search_service.embed_query', return_value=np.ones(384, dtype=np.float32)):
-        response = client.post('/api/search/semantic', json={'query': 'docker containers'},
+        response = client.post('/api/search/supabase-semantic', json={'query': 'docker containers'},
                                headers={**auth_headers, 'X-Server-Timing': '1'})
     assert response.status_code == 200, response.get_json()
     timing = _durations(response.headers['Server-Timing'])

@@ -208,40 +208,6 @@ def get_project(project_id: int):
         return error_response('internal_error', "Failed to fetch project", 500)
 
 
-@projects_bp.route('/<int:project_id>/tasks', methods=['GET'])
-@jwt_required()
-def get_project_tasks(project_id: int):
-    """Get tasks for a specific project."""
-    try:
-        user_id = int(get_jwt_identity())
-        with UnitOfWork() as uow:
-            project = uow.projects.get_by_id(project_id, user_id)
-            if not project:
-                return error_response('project_not_found', "Project not found", 404)
-
-            tasks = uow.projects.get_tasks(project_id)
-            tasks_data = [{
-                'id': t.id,
-                'title': t.title,
-                'description': t.description,
-                'created_at': iso_utc(t.created_at),
-                'subtasks': [{
-                    'id': st.id,
-                    'title': st.title,
-                    'description': st.description,
-                    'completed': bool(st.completed),
-                    'created_at': iso_utc(st.created_at),
-                    'updated_at': iso_utc(st.updated_at)
-                } for st in getattr(t, 'subtasks', [])]
-            } for t in tasks]
-
-        return jsonify({'tasks': tasks_data}), 200
-
-    except Exception:
-        logger.exception("get_project_tasks_failed", project_id=project_id)
-        return error_response('internal_error', "Failed to fetch project tasks", 500)
-
-
 @projects_bp.route('/<int:project_id>', methods=['PUT'])
 @jwt_required()
 def update_project(project_id: int):

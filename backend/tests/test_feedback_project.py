@@ -8,11 +8,11 @@ from sqlalchemy import select, text
 @pytest.fixture
 def other_user(app):
     from models import db, User
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     with app.app_context():
         tag = uuid.uuid4().hex[:8]
         user = User(username=f'fb_other_{tag}', email=f'fb_other_{tag}@example.com',
-                    password_hash=hash_password('pw123456'))
+                    password_hash=AuthService(None).hash_password('pw123456'))
         db.session.add(user)
         db.session.commit()
         yield {'id': user.id}

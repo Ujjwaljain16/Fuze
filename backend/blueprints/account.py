@@ -12,8 +12,7 @@ from core.http_errors import error_response
 from core.request_body import json_object, not_text_error
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required, unset_jwt_cookies
 
-from blueprints.auth import RECENT_SIGN_IN_SECONDS
-from core.sessions import session_started_at
+from core.sessions import RECENT_SIGN_IN_SECONDS, session_started_at
 from core.logging_config import get_logger
 from middleware.rate_limiting import limiter
 from services.account_service import AccountService, has_usable_password, purge_user_redis

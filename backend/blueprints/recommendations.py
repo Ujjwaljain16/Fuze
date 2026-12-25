@@ -23,16 +23,6 @@ logger = get_logger(__name__)
 recommendations_bp = Blueprint('recommendations', __name__, url_prefix='/api/recommendations')
 
 
-def invalidate_user_recommendations(user_id):
-    """Invalidate all cached recommendations for a user"""
-    try:
-        from services.cache_invalidation_service import cache_invalidator
-        return cache_invalidator.invalidate_recommendation_cache(user_id)
-    except Exception as e:
-        logger.error(f"Error invalidating user recommendations: {e}")
-        return False
-
-
 @recommendations_bp.route('/unified-orchestrator', methods=['POST'])
 @jwt_required()
 @limiter.limit("15 per minute")
@@ -174,16 +164,6 @@ def clear_context_cache():
     user_id = int(get_jwt_identity())
     _clear_context_cache(user_id)
     return jsonify({'message': 'Context cache cleared successfully', 'user_id': user_id})
-
-
-@recommendations_bp.route('/cache/clear-all-recommendations', methods=['POST'])
-@jwt_required()
-def clear_all_recommendation_caches():
-    """Forget the cached recommendations and project suggestions, for the page's Refresh button."""
-    user_id = int(get_jwt_identity())
-    invalidate_user_recommendations(user_id)
-    _clear_context_cache(user_id)
-    return jsonify({'message': 'All recommendation caches cleared', 'user_id': user_id})
 
 
 @recommendations_bp.route('/feedback', methods=['POST'])

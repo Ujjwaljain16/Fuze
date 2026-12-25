@@ -17,7 +17,7 @@ AUTHED = [
     ('/api/recommendations/feedback', {'recommendation_id': 1, 'feedback_type': ['positive']}),
     ('/api/tasks', ['x']),
     ('/api/projects', ['x']),
-    ('/api/search/semantic', ['x']),
+    ('/api/search/supabase-semantic', ['x']),
     ('/api/auth/set-password', ['x']),
     ('/api/auth/set-password', {'new_password': 12345678, 'current_password': 1}),
     ('/api/ask', ['x']),

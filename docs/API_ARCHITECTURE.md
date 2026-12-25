@@ -285,7 +285,6 @@ proxies may collapse the `//` of the scheme in a path. Returns
 | `GET` | `/api/projects/<id>` | ✅ | Get project by ID |
 | `PUT` | `/api/projects/<id>` | ✅ | Update project |
 | `DELETE` | `/api/projects/<id>` | ✅ | Delete project |
-| `GET` | `/api/projects/<id>/tasks` | ✅ | Get project tasks |
 
 **Create Project Request**:
 ```json
@@ -312,7 +311,6 @@ proxies may collapse the `//` of the scheme in a path. Returns
 | `GET` | `/api/recommendations/status` | ❌ | Get engine status |
 | `POST` | `/api/recommendations/cache/clear` | ✅ | Clear recommendation cache |
 | `POST` | `/api/recommendations/cache/clear-context` | ✅ | Clear context cache |
-| `POST` | `/api/recommendations/cache/clear-all-recommendations` | ✅ | Clear all recommendation cache |
 | `POST` | `/api/recommendations/feedback` | ✅ | Submit recommendation feedback (`feedback_data` keys are whitelisted; references to other users' projects/tasks are dropped) |
 | `GET` | `/api/recommendations/suggested-contexts` | ✅ | Suggested contexts (only the caller's own projects) |
 | `GET` | `/api/recommendations/recent-contexts` | ✅ | Recently used contexts |
@@ -404,7 +402,6 @@ Response: `{"message": "Feedback recorded successfully", "feedback_id": 1}`.
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| `POST` | `/api/search/semantic` | ✅ | Semantic search (vector similarity) |
 | `GET` | `/api/search/text` | ✅ | Text search (keyword-based) |
 | `POST` | `/api/search/supabase-semantic` | ✅ | Same search as `/semantic`; the name is kept for the web app |
 
@@ -479,8 +476,6 @@ response lets citations be validated before anything is shown.
 |--------|----------|------|-------------|
 | `GET` | `/api/profile` | ✅ | Get user profile (includes `has_password` and `google_connected`) |
 | `PUT` | `/api/profile` | ✅ | Update profile |
-| `PUT` | `/api/users/<id>` | ✅ | Update user (compatibility) |
-| `PUT` | `/api/users/<id>/password` | ✅ | Change password |
 
 ### User API Key (`/api/user`)
 
@@ -678,7 +673,7 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 
 | Endpoint Pattern | Limit | Window | Scope |
 |------------------|-------|--------|-------|
-| `/api/auth/login`, `/api/auth/set-password`, `PUT /api/users/<id>/password` | 5 requests | 15 minutes | Per user, else per IP |
+| `/api/auth/login`, `/api/auth/set-password` | 5 requests | 15 minutes | Per user, else per IP |
 | `/api/auth/register` | 10 requests | 1 hour | Per user, else per IP |
 | `/api/auth/check-username` | 30 requests | 1 minute | Per IP |
 | `/api/auth/fork-session` | 20 requests | 1 hour | Per IP |
@@ -686,7 +681,7 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 | `GET /api/account/export` | 5 requests | 1 hour | Per user |
 | `/api/recommendations/unified-orchestrator` | 15 requests | 1 minute | Per User |
 | `/api/recommendations/generate-context` | 10 requests | 1 minute | Per User |
-| `/api/search/semantic` | 30 requests | 1 minute | Per User |
+| `/api/search/supabase-semantic` | 30 requests | 1 minute | Per User |
 | `/api/ask` | 10/min, 100/day | moving window | Per User |
 | All other endpoints | 50/min, 200/hour, 1000/day | moving window | Per user, else per IP |
 

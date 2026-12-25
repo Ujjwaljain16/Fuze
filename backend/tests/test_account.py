@@ -7,18 +7,18 @@ from unittest.mock import patch
 import pytest
 from flask_jwt_extended import create_access_token
 
-from blueprints.auth import RECENT_SIGN_IN_SECONDS
+from core.sessions import RECENT_SIGN_IN_SECONDS
 
 SECRET_API_KEY = 'gAAAA-encrypted-gemini-key-must-not-leak'
 
 
 def _make_user(app, **overrides):
     from models import db, User
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     with app.app_context():
         tag = uuid.uuid4().hex[:8]
         fields = dict(username=f'acct_{tag}', email=f'acct_{tag}@example.com',
-                      password_hash=hash_password('pw-for-other-123'))
+                      password_hash=AuthService(None).hash_password('pw-for-other-123'))
         fields.update(overrides)
         user = User(**fields)
         db.session.add(user)
@@ -184,8 +184,8 @@ def test_refreshing_the_token_does_not_count_as_signing_in(client, app):
 
 
 def test_oauth_account_that_set_a_password_must_give_it(client, app):
-    from blueprints.auth import hash_password
-    user_id = _make_user(app, password_hash=hash_password('chosen-pass-123'),
+    from services.auth_service import AuthService
+    user_id = _make_user(app, password_hash=AuthService(None).hash_password('chosen-pass-123'),
                          user_metadata={'supabase_user_id': 'supa-pw', 'password_set': True})
     headers = _bearer(app, user_id)
     assert client.delete('/api/account', headers=headers).status_code == 400

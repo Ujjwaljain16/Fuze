@@ -20,6 +20,7 @@ import bcrypt
 
 from models import TokenFamily, User
 from uow.unit_of_work import UnitOfWork
+from core.sessions import RECENT_SIGN_IN_SECONDS
 from services.auth_service import AuthService, AuthenticationFailed, RegistrationFailed, AccountLinkRequired
 from middleware.rate_limiting import limiter
 from utils.cooperative import run_cpu_bound
@@ -41,14 +42,6 @@ def _constant_time_fail(password: str) -> None:
     """Always fails. Runs bcrypt so user-not-found timing == wrong-password timing."""
     pw = password.encode('utf-8') if isinstance(password, str) else password
     run_cpu_bound(bcrypt.checkpw, pw, _TIMING_DUMMY_HASH.encode('utf-8'))
-
-def hash_password(password: str) -> str:
-    """Helper for password hashing - delegates to AuthService (no database session needed)."""
-    return AuthService(None).hash_password(password)
-
-def verify_password(password_hash: str, password: str) -> bool:
-    """Helper for password verification - delegates to AuthService (no database session needed)."""
-    return AuthService(None).verify_password(password_hash, password)
 
 def sanitize_input(text: str, max_length: int = 255):
     """Sanitize and validate input to prevent injection attacks"""
@@ -308,9 +301,6 @@ def login():
         if any(kw in error_str for kw in ['connection', 'timeout', 'network', 'unreachable', 'operational']):
             return error_response('database_unavailable', 'Database connection failed. Please try again.', 503)
         return error_response('login_failed', 'Login failed. Please try again.', 500)
-
-
-RECENT_SIGN_IN_SECONDS = 15 * 60
 
 
 @auth_bp.route('/set-password', methods=['POST'])

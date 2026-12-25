@@ -15,6 +15,9 @@ from core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+# How fresh a sign-in must be to confirm something a password would otherwise confirm.
+RECENT_SIGN_IN_SECONDS = 15 * 60
+
 _FAMILY_KEY = "revoked_family:{}"
 
 

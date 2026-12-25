@@ -11,10 +11,10 @@ from flask_jwt_extended import create_access_token
 @pytest.fixture
 def other_user(app):
     from models import db, User
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     with app.app_context():
         tag = uuid.uuid4().hex[:8]
-        user = User(username=f'victim_{tag}', email=f'victim_{tag}@example.com', password_hash=hash_password('pw123456'))
+        user = User(username=f'victim_{tag}', email=f'victim_{tag}@example.com', password_hash=AuthService(None).hash_password('pw123456'))
         db.session.add(user)
         db.session.commit()
         yield {'id': user.id}
@@ -177,9 +177,9 @@ def test_every_id_route_is_covered_by_the_sweep(app):
 def _make_owner(tag):
     """A user with one of every object an id route can name. Every title carries `tag`."""
     from models import db, User, Project, Task, Subtask, SavedContent, UserFeedback
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     user = User(username=f'owner_{tag}', email=f'owner_{tag}@example.com',
-                password_hash=hash_password(OWNER_PASSWORD), technology_interests=f'{tag} interests')
+                password_hash=AuthService(None).hash_password(OWNER_PASSWORD), technology_interests=f'{tag} interests')
     db.session.add(user)
     db.session.flush()
     project = Project(user_id=user.id, title=f'{tag} project', description=f'{tag} plans',
@@ -247,7 +247,7 @@ def test_intruder_gets_404_on_every_id_route(app, client, test_user, sweep_stubs
     """Release gate 4: another user's ids behave exactly like ids that do not exist."""
     cases = _swept_cases(app)
     # Guards against a sweep that silently covers nothing (e.g. a broken route parser).
-    assert len(cases) >= 14, cases
+    assert len(cases) >= 11, cases
 
     failures = []
     for rule, method, params in cases:

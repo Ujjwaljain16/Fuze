@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Optional
 from sqlalchemy.orm import Session, selectinload
 from models import Project, Task
 
@@ -36,17 +36,6 @@ class ProjectRepository:
     def delete(self, project: Project):
         """Remove a project"""
         self.session.delete(project)
-
-    def get_tasks(self, project_id: int) -> List[Task]:
-        """Fetch tasks for a project with subtasks eagerly loaded to eliminate N+1 queries"""
-        return (
-            self.session.query(Task)
-            .options(selectinload(Task.subtasks))
-            .filter_by(project_id=project_id)
-            .order_by(Task.created_at.asc())
-            .limit(500)
-            .all()
-        )
 
     def get_task_by_id(self, task_id: int, user_id: Optional[int] = None) -> Optional[Task]:
         """Fetch task by ID using modern session.get() and optional user ownership check"""

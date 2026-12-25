@@ -45,7 +45,6 @@ CASES = [
     # events
     ('events-stream-no-ticket', 'GET', '/api/realtime/stream', None, False, 401, 'authorization_required'),
     # profile
-    ('profile-other-user', 'PUT', '/api/users/987654321', {'username': 'x'}, True, 403, 'forbidden'),
     ('profile-bad-username', 'PUT', '/api/profile', {'username': '!'}, True, 400, 'invalid_username'),
     # projects
     ('projects-missing', 'GET', '/api/projects/987654321', None, True, 404, 'project_not_found'),
@@ -53,7 +52,7 @@ CASES = [
     # recommendations
     ('recommendations-feedback-no-body', 'POST', '/api/recommendations/feedback', None, True, 400, 'missing_body'),
     # search
-    ('search-semantic-empty', 'POST', '/api/search/semantic', {}, True, 400, 'query_required'),
+    ('search-semantic-empty', 'POST', '/api/search/supabase-semantic', {}, True, 400, 'query_required'),
     # tasks
     ('tasks-create-empty', 'POST', '/api/tasks', {}, True, 400, 'missing_fields'),
     ('tasks-update-missing', 'PUT', '/api/tasks/987654321', {'title': 'x'}, True, 404, 'task_not_found'),

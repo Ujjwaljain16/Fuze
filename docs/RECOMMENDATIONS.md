@@ -79,7 +79,7 @@ why the check uses the cross-encoder. Turn it off with `RECOMMENDATION_CONFIDENC
 | `POST /api/recommendations/generate-context` | On-demand Gemini explanation of how one item helps with the current intent. Uses the caller's own Gemini key (`ml/intent_engine/explain.py`). |
 | `POST /api/recommendations/feedback` | Records a judgment (below). |
 
-Search (`/api/search/semantic`, `/api/search/supabase-semantic`) uses the same passage retrieval with the
+Search (`/api/search/supabase-semantic`) uses the same passage retrieval with the
 query as the intent; see [OPTIMIZATIONS.md](OPTIMIZATIONS.md) for how its database round trips were reduced.
 
 ## Feedback

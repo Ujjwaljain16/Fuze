@@ -15,9 +15,9 @@ def test_password_change_ends_other_sessions(client, test_user):
     other = _login(client, test_user)
 
     with patch('core.sessions.mark_family_revoked') as mark:
-        response = client.put(f"/api/users/{test_user['id']}/password",
-                              json={'current_password': test_user['password'], 'new_password': 'NewPassw0rd!'},
-                              headers={'Authorization': f"Bearer {mine['access_token']}"})
+        response = client.post('/api/auth/set-password',
+                               json={'current_password': test_user['password'], 'new_password': 'NewPassw0rd!'},
+                               headers={'Authorization': f"Bearer {mine['access_token']}"})
     assert response.status_code == 200
     assert mark.call_count == 1  # the other session's access tokens are blocked at once
 

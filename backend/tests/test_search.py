@@ -28,7 +28,7 @@ class TestSearch:
         with patch('services.search_service.embed_query') as mock_embedding:
             mock_embedding.return_value = [0.1] * 384
             
-            response = client.post('/api/search/semantic', json={
+            response = client.post('/api/search/supabase-semantic', json={
                 'query': 'Python programming',
                 'limit': 10
             }, headers=auth_headers)
@@ -41,7 +41,7 @@ class TestSearch:
     
     def test_semantic_search_empty_query(self, client, auth_headers):
         """Test semantic search with empty query"""
-        response = client.post('/api/search/semantic', json={
+        response = client.post('/api/search/supabase-semantic', json={
             'query': '',
             'limit': 10
         }, headers=auth_headers)
