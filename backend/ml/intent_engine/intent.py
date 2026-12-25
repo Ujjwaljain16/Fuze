@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from core.logging_config import get_logger
+from utils.prompt_data import DATA_RULE, data_block
 
 logger = get_logger(__name__)
 
@@ -141,9 +142,9 @@ _PROMPT = """Someone is using their personal knowledge base. From their own word
 they are trying to do and what information would help them right now. Stay grounded in what they
 wrote; do not invent requirements.
 
-<<<
+{data_rule}
+
 {text}
->>>
 
 Return a JSON object with exactly these keys:
 - "statement": 1-2 sentences, in the third person, on what they are working on and what they need next.
@@ -180,7 +181,7 @@ def compute_intent_job(intent_hash: str, intent_text: str, user_id: Optional[int
             except Exception:
                 api_key = None
         parsed = parse_intent(GeminiAnalyzer(api_key=api_key).generate_json(
-            _PROMPT.format(text=intent_text, max_needs=MAX_NEEDS)))
+            _PROMPT.format(data_rule=DATA_RULE, text=data_block(intent_text), max_needs=MAX_NEEDS)))
         if parsed is None:
             logger.warning("intent_statement_unavailable", extra={"intent_hash": intent_hash})
             return False

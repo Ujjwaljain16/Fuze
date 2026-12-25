@@ -4,25 +4,19 @@ from typing import Optional
 
 from core.logging_config import get_logger
 from ml.intent_engine.intent import load_context, resolve_intent
+from utils.prompt_data import DATA_RULE, data_block
 
 logger = get_logger(__name__)
 
 _PROMPT = """You are helping someone use their own saved knowledge.
 
+{data_rule}
+
 What they are doing:
-<<<
 {intent}
->>>
 
 An item they saved:
-Title: {title}
-Summary: {summary}
-Useful when: {use_when}
-Key concepts: {concepts}
-Excerpt:
-<<<
-{excerpt}
->>>
+{item}
 
 In 2-3 sentences, tell them specifically how this item helps with what they are doing now and what
 to take from it. If it only partly applies, say which part. Do not restate the title. Plain text only."""
@@ -46,15 +40,12 @@ def build_explain_prompt(session, user_id: int, content_id: int, query: str = ""
     if not intent.text:
         return None
 
-    prompt = _PROMPT.format(
-        intent=intent.statement or intent.text,
-        title=item.title or item.url,
-        summary=profile.get("summary") or "(not analyzed yet)",
-        use_when=profile.get("use_when") or "(unknown)",
-        concepts=", ".join(profile.get("key_concepts") or []) or "(unknown)",
-        excerpt=(item.extracted_text or item.notes or "")[:1500],
-    )
-    return prompt
+    saved = (f"Title: {item.title or item.url}\n"
+             f"Summary: {profile.get('summary') or '(not analyzed yet)'}\n"
+             f"Useful when: {profile.get('use_when') or '(unknown)'}\n"
+             f"Key concepts: {', '.join(profile.get('key_concepts') or []) or '(unknown)'}\n"
+             f"Excerpt:\n{(item.extracted_text or item.notes or '')[:1500]}")
+    return _PROMPT.format(data_rule=DATA_RULE, intent=data_block(intent.statement or intent.text), item=data_block(saved))
 
 
 def generate_explanation(prompt: str, content_id: int, api_key: Optional[str] = None) -> Optional[str]:

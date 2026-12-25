@@ -12,6 +12,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from core.logging_config import get_logger
+from utils.prompt_data import DATA_RULE, data_block
 
 logger = get_logger(__name__)
 
@@ -27,13 +28,9 @@ LEVELS = ["beginner", "intermediate", "advanced", "mixed"]
 _PROMPT = """You are building a personal knowledge base. Describe this saved item so it can be matched
 to what its owner is trying to do later. Be specific to THIS item; do not pad.
 
-Title: {title}
-URL: {url}
-Owner's note: {notes}
-Content (may be truncated):
-<<<
-{text}
->>>
+{data_rule}
+
+{item}
 
 Return a JSON object with exactly these keys:
 - "summary": 2-3 sentences on what this item is and what it covers.
@@ -47,11 +44,13 @@ If the content is empty or unreadable, base the profile on the title, URL and no
 
 
 def build_prompt(title: str, url: str, notes: str, text: str) -> str:
+    item = (f"Title: {(title or '').strip() or '(none)'}\n"
+            f"URL: {(url or '').strip() or '(none)'}\n"
+            f"Owner's note: {(notes or '').strip() or '(none)'}\n"
+            f"Content (may be truncated):\n{(text or '')[:MAX_INPUT_CHARS]}")
     return _PROMPT.format(
-        title=(title or "").strip() or "(none)",
-        url=(url or "").strip() or "(none)",
-        notes=(notes or "").strip() or "(none)",
-        text=(text or "")[:MAX_INPUT_CHARS],
+        data_rule=DATA_RULE,
+        item=data_block(item),
         levels=", ".join(LEVELS),
         types=", ".join(CONTENT_TYPES),
     )
