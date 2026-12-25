@@ -10,6 +10,7 @@ from sqlalchemy.orm import joinedload
 from models import db, Task, Project, SavedContent, Subtask
 from middleware.rate_limiting import limiter
 from services import multi_user_api_manager as api_keys
+from services.cache_invalidation_service import cache_invalidator
 from utils.gemini_utils import get_gemini_response
 from core.logging_config import get_logger
 from utils.timefmt import iso_utc
@@ -92,6 +93,7 @@ def create_task():
     try:
         db.session.add(new_task)
         db.session.commit()
+        cache_invalidator.after_task_save(new_task.id, user_id)
         return jsonify({'message': 'Task created', 'task_id': new_task.id}), 201
     except Exception:
         db.session.rollback()
@@ -230,6 +232,7 @@ def ai_task_breakdown():
             details = {k: v for k, v in task.items() if k != 'title'}
             db.session.add(Task(project_id=project_id, title=task['title'], description=json.dumps(details)))
         db.session.commit()
+        cache_invalidator.after_project_save(project_id, user_id)
     except Exception:
         db.session.rollback()
         logger.exception("ai_breakdown_save_failed", extra={"project_id": project_id})
@@ -266,6 +269,7 @@ def update_task(task_id):
             task.description = desc
 
         db.session.commit()
+        cache_invalidator.after_task_save(task_id, user_id)
 
         return jsonify({
             'success': True,
@@ -295,6 +299,7 @@ def delete_task(task_id):
     try:
         db.session.delete(task)
         db.session.commit()
+        cache_invalidator.after_task_save(task_id, user_id)
 
         return jsonify({
             'success': True,
@@ -343,6 +348,7 @@ def create_subtask(task_id):
     try:
         db.session.add(new_subtask)
         db.session.commit()
+        cache_invalidator.after_task_save(task_id, user_id)
 
         return jsonify({
             'success': True,
@@ -423,6 +429,7 @@ def update_subtask(subtask_id):
             subtask.completed = 1 if data['completed'] else 0
 
         db.session.commit()
+        cache_invalidator.after_task_save(subtask.task_id, user_id)
 
         return jsonify({
             'success': True,
@@ -453,8 +460,10 @@ def delete_subtask(subtask_id):
         return error_response('subtask_not_found', 'Subtask not found', 404)
 
     try:
+        task_id = subtask.task_id
         db.session.delete(subtask)
         db.session.commit()
+        cache_invalidator.after_task_save(task_id, user_id)
 
         return jsonify({
             'success': True,

@@ -229,3 +229,19 @@ class TestAiBreakdown:
     def test_the_route_has_its_own_rate_limit(self, app):
         from middleware.rate_limiting import limiter
         assert any('ai_task_breakdown' in name for name in limiter.limit_manager._decorated_limits)
+
+    def test_every_task_change_refreshes_the_cached_project_list(self, client, auth_headers, project_id):
+        """The project list is cached for a minute with its tasks inside, so a change must drop it."""
+        with patch('blueprints.tasks.cache_invalidator') as invalidator, \
+             patch('blueprints.tasks.get_gemini_response', return_value='[{"title": "From AI"}]'):
+            task_id = client.post('/api/tasks', json={'project_id': project_id, 'title': 't'},
+                                  headers=auth_headers).get_json()['task_id']
+            subtasks = f'/api/tasks/{task_id}/subtasks'
+            subtask_id = client.post(subtasks, json={'title': 's'}, headers=auth_headers).get_json()['subtask']['id']
+            client.put(f'/api/tasks/subtasks/{subtask_id}', json={'completed': True}, headers=auth_headers)
+            client.delete(f'/api/tasks/subtasks/{subtask_id}', headers=auth_headers)
+            client.put(f'/api/tasks/{task_id}', json={'title': 'new'}, headers=auth_headers)
+            client.delete(f'/api/tasks/{task_id}', headers=auth_headers)
+            assert [c.args[0] for c in invalidator.after_task_save.call_args_list] == [task_id] * 6
+            self._ask(client, auth_headers, project_id)
+            invalidator.after_project_save.assert_called_once()
