@@ -72,3 +72,19 @@ def test_only_one_request_probes_a_service_that_may_be_back():
         cb.record_success()
         deleted = mock_redis.redis_client.pipeline().delete.call_args.args
         assert set(deleted) >= {cb.state_key, cb.probe_key}
+
+
+def test_a_released_probe_lets_the_next_request_find_out():
+    store = {"fuze:circuit:r:state": b"HALF_OPEN"}
+
+    def set_(key, value, nx=False, ex=None):
+        return None if nx and key in store else store.setdefault(key, value) or True
+    with patch('core.circuit_breaker.redis_cache') as mock_redis:
+        mock_redis.connected = True
+        mock_redis.redis_client.get.side_effect = store.get
+        mock_redis.redis_client.set.side_effect = set_
+        mock_redis.redis_client.delete.side_effect = lambda *keys: [store.pop(k, None) for k in keys]
+        cb = RedisCircuitBreaker(name="r")
+        assert cb.allow_request() and not cb.allow_request()
+        cb.release_probe()
+        assert cb.allow_request()

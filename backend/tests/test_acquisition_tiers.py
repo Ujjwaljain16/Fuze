@@ -434,6 +434,18 @@ def test_only_trouble_with_the_site_itself_trips_its_breaker(status, counts_as_d
         assert failure.called is counts_as_down
 
 
+def test_a_reader_call_that_never_happened_does_not_keep_the_reader_blocked():
+    """Its breaker allows one trial request after an outage; being over our own limit is not an outcome."""
+    from scrapers.acquisition_engine import ContentAcquisitionEngine
+    with patch("scrapers.acquisition_engine.RedisCircuitBreaker") as breaker, \
+         patch("scrapers.acquisition_engine.DomainRateLimiter") as limiter:
+        breaker.return_value.allow_request.return_value = True
+        limiter.return_value.acquire.return_value = (False, 10.0)
+        attempt = ContentAcquisitionEngine()._attempt_reader("https://example.com/post", None)
+    assert attempt.retryable
+    breaker.return_value.release_probe.assert_called_once()
+
+
 # --- page encodings -------------------------------------------------------------------------
 
 def _title_of(body: bytes, content_type: str = "text/html") -> str:

@@ -182,6 +182,7 @@ class ContentAcquisitionEngine:
             else:
                 self.fetch_policy.record_failure(url, strategy)
         except JobTimeoutException:
+            circuit_breaker.release_probe()
             raise
         except Exception as fetch_err:
             circuit_breaker.record_failure()
@@ -256,6 +257,7 @@ class ContentAcquisitionEngine:
         allowed, _ = DomainRateLimiter(max_requests=reader_requests_per_minute(),
                                        window_seconds=60).acquire("https://reader-quota.invalid/")
         if not allowed:
+            breaker.release_probe()
             logger.info("reader_rate_limited", extra={"url": url})
             return _Attempt(strategy, retryable=True)
 
@@ -266,6 +268,8 @@ class ContentAcquisitionEngine:
             breaker.record_failure()
         elif result.ok or result.http_status is not None:
             breaker.record_success()
+        else:
+            breaker.release_probe()
         if bookmark_id:
             self.event_publisher.publish(FetchCompleted(bookmark_id=bookmark_id, strategy=strategy,
                                                         http_status=result.http_status or 0,

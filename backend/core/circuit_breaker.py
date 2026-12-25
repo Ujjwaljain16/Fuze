@@ -121,5 +121,14 @@ class RedisCircuitBreaker:
             logger.error("circuit_breaker_probe_failed", extra={"name": self.name, "error": str(e)})
             return True
 
+    def release_probe(self):
+        """For a request that ended without showing whether the service is up, so the next one may find out."""
+        if not redis_cache or not redis_cache.connected:
+            return
+        try:
+            redis_cache.redis_client.delete(self.probe_key)
+        except Exception as e:
+            logger.error("circuit_breaker_release_probe_failed", extra={"name": self.name, "error": str(e)})
+
 
 gemini_circuit_breaker = RedisCircuitBreaker(name="gemini")

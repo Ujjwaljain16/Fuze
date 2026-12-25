@@ -208,6 +208,7 @@ class GeminiAnalyzer:
                 try:
                     text = self._generate(model_name, prompt, json_mode)
                 except JobTimeoutException:
+                    gemini_circuit_breaker.release_probe()
                     raise
                 except (genai_errors.ClientError, llm_provider.ProviderClientError) as e:
                     # 4xx (bad key, quota, balance, unknown model) will not succeed on retry. An
@@ -215,11 +216,13 @@ class GeminiAnalyzer:
                     logger.warning("gemini_client_error", extra={"model": model_name, "code": e.code, "error": str(e)})
                     if e.code == 404:
                         break
+                    # One user's bad or exhausted key says nothing about the service for everyone else.
+                    gemini_circuit_breaker.release_probe()
                     if e.code in (402, 429):
                         gemini_quota.mark_exhausted(getattr(self, '_key', None), str(e))
                         count("quota_exhausted")
                         self.last_failure = 'quota'
-                        return None  # not a service failure: leaves the circuit breaker alone
+                        return None
                     count("client_error")
                     return None
                 except Exception as e:
