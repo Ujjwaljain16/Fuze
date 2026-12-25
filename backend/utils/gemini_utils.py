@@ -28,6 +28,13 @@ def get_gemini_response(prompt: str, temperature: float = 0.3, user_id: Optional
                 logger.warning("user_api_key_lookup_failed", extra={"user_id": user_id, "error": str(e)})
 
         analyzer = GeminiAnalyzer(api_key=api_key)
+        # The call takes seconds: give the connection back to the pool first. Callers must not have
+        # unsaved changes, and nothing here needs the session again.
+        from models import db
+        if db.session.new or db.session.dirty or db.session.deleted:
+            logger.warning("llm_call_with_pending_changes")
+        else:
+            db.session.rollback()
         return analyzer._make_gemini_request(prompt)
     except Exception as e:
         logger.error("get_gemini_response_failed", extra={"error": str(e)})
