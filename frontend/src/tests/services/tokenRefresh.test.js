@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import axios from 'axios'
-import { refreshTokenIfNeeded } from '../../services/api'
+import api, { refreshTokenIfNeeded } from '../../services/api'
 
 const jwtExpiringIn = (seconds) => {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds }))
@@ -40,5 +40,35 @@ describe('token refresh', () => {
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { access_token: 'a2', refresh_token: 'r2' } })
     await refreshTokenIfNeeded()
     expect(post.mock.calls[0][2]).toMatchObject({ withCredentials: true, headers: {} })
+  })
+
+  describe('when a request comes back 401 and the refresh fails', () => {
+    const fail = (status) => Promise.reject(Object.assign(new Error('failed'), status ? { response: { status } } : {}))
+    let expired
+
+    const run = async (refreshStatus) => {
+      expired = vi.fn()
+      window.addEventListener('authExpired', expired)
+      localStorage.setItem('user', JSON.stringify({ id: 1, token: 'old', refresh_token: 'r1' }))
+      vi.spyOn(axios, 'post').mockImplementation(() => fail(refreshStatus))
+      const adapter = (config) => Promise.reject(
+        new axios.AxiosError('expired', 'ERR_BAD_REQUEST', config, {}, { status: 401, data: {}, headers: {}, config }))
+      const error = await api.get('/api/projects', { adapter }).catch((e) => e)
+      window.removeEventListener('authExpired', expired)
+      return error
+    }
+
+    it.each([[503], [429], [undefined]])('keeps the session when the refresh answers %s', async (status) => {
+      const error = await run(status)
+      expect(JSON.parse(localStorage.getItem('user'))).toMatchObject({ refresh_token: 'r1' })
+      expect(expired).not.toHaveBeenCalled()
+      expect(error.response?.status).toBe(status)
+    })
+
+    it.each([[401], [403], [422]])('ends the session when the refresh token is rejected with %s', async (status) => {
+      await run(status)
+      expect(localStorage.getItem('user')).toBeNull()
+      expect(expired).toHaveBeenCalledTimes(1)
+    })
   })
 })
