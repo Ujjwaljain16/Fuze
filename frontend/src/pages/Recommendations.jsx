@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { RotateCw, X } from 'lucide-react'
 import { splitByConfidence } from '../utils/recommendationConfidence'
@@ -28,7 +28,7 @@ const Recommendations = () => {
   const confidence = splitByConfidence(recommendations, showWeak)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [geminiAvailable, setGeminiAvailable] = useState(false)
+  const [engineAvailable, setEngineAvailable] = useState(false)
   const [engineChecked, setEngineChecked] = useState(false)
   const [showContextSelector, setShowContextSelector] = useState(false)
   const [selectedContext, setSelectedContext] = useState(null)
@@ -37,7 +37,7 @@ const Recommendations = () => {
   // Initial load only checks the engine; recommendations wait until a context is chosen.
   useEffect(() => {
     if (isAuthenticated && user) {
-      checkGeminiStatus()
+      checkEngineStatus()
       setLoading(false)
     }
   }, [isAuthenticated, user])
@@ -52,22 +52,24 @@ const Recommendations = () => {
     return () => clearInterval(tokenRefreshInterval)
   }, [isAuthenticated, user])
 
-  const checkGeminiStatus = async () => {
+  const checkEngineStatus = async () => {
     try {
       const response = await api.get('/api/recommendations/status')
-      setGeminiAvailable(response.data.unified_orchestrator_available || false)
+      setEngineAvailable(response.data.unified_orchestrator_available || false)
     } catch (error) {
       console.error('Error checking unified orchestrator status:', error)
-      setGeminiAvailable(false)
+      setEngineAvailable(false)
     } finally {
       setEngineChecked(true)
     }
   }
 
   // The context is a parameter because handleContextSelect runs before the new state is visible to this closure.
+  const latestRequest = useRef(0)
   const fetchRecommendations = async (context = selectedContext) => {
     if (!isAuthenticated || !context) return
 
+    const request = ++latestRequest.current // the answer for a context the user has since left is dropped
     setLoading(true)
     setLoadFailed(false)
 
@@ -87,18 +89,12 @@ const Recommendations = () => {
           console.warn('Could not read technology interests; using a generic request', profileError)
         }
         const { title, description, technologies, interests: searchEach } = generalRequest(context.type, interests)
-        const surprise = context.type === 'surprise'
         data = {
           title,
           description,
           technologies,
           ...(searchEach ? { interests: searchEach } : {}),
           max_recommendations: 10,
-          engine_preference: 'auto',
-          diversity_weight: surprise ? 0.5 : 0.3,
-          quality_threshold: surprise ? 7 : 6,
-          include_global_content: true,
-          enhance_with_gemini: geminiAvailable,
         }
       } else if (context.type === 'project') {
         data = {
@@ -107,11 +103,6 @@ const Recommendations = () => {
           technologies: context.technologies || '',
           project_id: context.id,
           max_recommendations: 10,
-          engine_preference: 'auto',
-          diversity_weight: 0.3,
-          quality_threshold: 6,
-          include_global_content: true,
-          enhance_with_gemini: geminiAvailable,
         }
       } else if (context.type === 'task') {
         data = {
@@ -121,11 +112,6 @@ const Recommendations = () => {
           project_id: context.project_id,
           task_id: context.id,
           max_recommendations: 10,
-          engine_preference: 'auto',
-          diversity_weight: 0.3,
-          quality_threshold: 6,
-          include_global_content: true,
-          enhance_with_gemini: geminiAvailable,
         }
       } else if (context.type === 'subtask') {
         data = {
@@ -136,15 +122,11 @@ const Recommendations = () => {
           task_id: context.task_id,
           subtask_id: context.id,
           max_recommendations: 10,
-          engine_preference: 'auto',
-          diversity_weight: 0.3,
-          quality_threshold: 6,
-          include_global_content: true,
-          enhance_with_gemini: geminiAvailable,
         }
       }
 
       const response = await api.post(endpoint, data)
+      if (request !== latestRequest.current) return
 
       if (response.data.recommendations) {
         setRecommendations(response.data.recommendations)
@@ -153,11 +135,12 @@ const Recommendations = () => {
         setRecommendations([])
       }
     } catch (error) {
+      if (request !== latestRequest.current) return
       console.error('Error fetching recommendations:', error)
       setRecommendations([])
       setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (request === latestRequest.current) setLoading(false)
     }
   }
 
@@ -287,7 +270,7 @@ const Recommendations = () => {
           </div>
         )}
 
-        {engineChecked && !geminiAvailable && (
+        {engineChecked && !engineAvailable && (
           <p className="mt-3 text-small text-muted" role="status">
             Gemini isn&apos;t available right now, so recommendations come without its extra analysis.
           </p>
