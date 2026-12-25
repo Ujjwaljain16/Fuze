@@ -27,8 +27,8 @@ sys.path.insert(0, project_root)
 def clear_all_data(dry_run=False):
     """Clear all data from database while preserving schema"""
     try:
-        from run_production import app, db
-        from models import User, Project, Task, SavedContent, ContentAnalysis, UserFeedback
+        from run_production import app
+        from models import db, User, Project, Task, SavedContent, ContentAnalysis, UserFeedback
 
         with app.app_context():
             print("🔍 Analyzing current database state..." if not dry_run else "🔍 DRY RUN: Analyzing current database state...")
