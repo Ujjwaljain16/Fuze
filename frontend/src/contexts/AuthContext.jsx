@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef } from 'react'
-import api, { initializeCSRF, handleApiError } from '../services/api'
+import api, { handleApiError } from '../services/api'
+import { forgetContextCache } from '../services/contextCache'
 import { useToast } from './ToastContext'
 import { realtimeClient } from '../services/realtime'
 
@@ -52,9 +53,6 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const initializeAuth = async () => {
-      // Initialize CSRF token in background (non-blocking)
-      initializeCSRF().catch(console.warn)
-      
       // Attempt to fetch user data on mount (session is in cookies)
       // If user is not in localStorage, we must check the backend
       if (!userRef.current) {
@@ -199,6 +197,7 @@ export const AuthProvider = ({ children }) => {
     setUser(null)
     userRef.current = null
     localStorage.removeItem('user')
+    forgetContextCache() // the next person to sign in here must not see this one's projects
 
     // Call logout endpoint to clear cookies without triggering recursive retries
     api.post('/api/auth/logout', {}, sessionToken ? { headers: { Authorization: `Bearer ${sessionToken}` } } : undefined)

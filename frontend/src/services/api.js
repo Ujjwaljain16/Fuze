@@ -160,12 +160,6 @@ export const refreshTokenIfNeeded = async () => {
   }
 }
 
-// Kept for AuthContext's existing call; API requests authenticate with the bearer header.
-export const initializeCSRF = async () => {
-  // No-op for backward compatibility in AuthContext
-  return Promise.resolve()
-}
-
 // ============================================================================
 // COMPREHENSIVE ERROR HANDLING SYSTEM
 // ============================================================================

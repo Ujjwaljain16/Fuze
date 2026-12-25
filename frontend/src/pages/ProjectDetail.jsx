@@ -4,6 +4,7 @@ import { ChevronLeft, ListPlus, Plus } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import api, { getApiErrorMessage } from '../services/api'
+import { clearContextCaches } from '../services/contextCache'
 import { Button } from '../components/ui/Button'
 import { cx, focusRing } from '../components/ui/classes'
 import { ConfirmDialog, Dialog } from '../components/ui/Dialog'
@@ -12,18 +13,6 @@ import { EmptyState, Skeleton, SkeletonRows } from '../components/ui/States'
 import TaskItem from '../components/projects/TaskItem'
 
 const EMPTY_SUBTASK = { title: '', description: '' }
-
-// Recommendations are cached per project context, on the page and on the server.
-const clearContextCaches = () => {
-  if (window.clearContextCache) {
-    window.clearContextCache()
-  }
-  try {
-    api.post('/api/recommendations/cache/clear-context')
-  } catch (err) {
-    console.warn('Failed to clear server context cache:', err)
-  }
-}
 
 const ProjectDetail = () => {
   const { id } = useParams()
@@ -111,6 +100,7 @@ const ProjectDetail = () => {
         const n = response.data.tasks.length
         success(`Added ${n} suggested ${n === 1 ? 'task' : 'tasks'}`)
         setShowAITaskModal(false)
+        clearContextCaches()
         fetchTasks()
       } else {
         error("Couldn't suggest tasks")
@@ -216,6 +206,7 @@ const ProjectDetail = () => {
     setIsUpdatingSubtask(true)
     try {
       await api.put(`/api/tasks/subtasks/${subtask.id}`, { completed })
+      clearContextCaches()
       await fetchTasks()
       success(completed ? 'Subtask marked as done' : 'Subtask marked as not done')
     } catch (err) {

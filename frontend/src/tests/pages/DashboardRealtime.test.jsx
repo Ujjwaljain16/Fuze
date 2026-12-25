@@ -24,7 +24,6 @@ vi.mock('../../services/api', async (importOriginal) => {
       defaults: { headers: { common: {} } },
       interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
     },
-    initializeCSRF: vi.fn(() => Promise.resolve()),
   }
 })
 
