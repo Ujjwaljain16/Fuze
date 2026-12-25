@@ -447,7 +447,9 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                     logger.info("bg_chunks_indexed", extra={"bookmark_id": bookmark_id, "chunks": n_chunks})
         except Exception as chunk_err:
             logger.warning("bg_chunk_indexing_failed", extra={"bookmark_id": bookmark_id, "error": str(chunk_err)})
-            # Search reads the passages: FAILED makes the reconciler embed the bookmark again.
+            # Search reads the passages: FAILED makes the reconciler embed the bookmark again. The analysis
+            # waits for that too, or every failed round would spend another Gemini call.
+            is_embedded = False
             with UnitOfWork() as uow:
                 bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
                 if bookmark:
