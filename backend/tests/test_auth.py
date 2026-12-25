@@ -173,6 +173,14 @@ def test_registration_refuses_values_it_cannot_store(client, field, value, code)
     assert (response.status_code, response.get_json()['error']) == (400, code)
 
 
+def test_a_weak_new_password_is_refused_and_the_old_one_still_works(client, auth_headers, test_user):
+    response = client.post('/api/auth/set-password', headers=auth_headers,
+                           json={'current_password': test_user['password'], 'new_password': 'short'})
+    assert (response.status_code, response.get_json()['error']) == (400, 'weak_password')
+    login = client.post('/api/auth/login', json={'email': test_user['email'], 'password': test_user['password']})
+    assert login.status_code == 200
+
+
 def test_a_wrong_current_password_does_not_look_like_a_dead_session(client, auth_headers):
     """A 401 made the app refresh the session and send the wrong password a second time."""
     response = client.post('/api/auth/set-password', headers=auth_headers,
