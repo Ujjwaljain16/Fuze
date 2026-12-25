@@ -118,7 +118,7 @@ def _count_fetch_attempt(redis_conn, bookmark_id: int) -> None:
     redis_conn.expire(key, int(timedelta(days=30).total_seconds()))
 
 
-def reconcile(now: datetime = None) -> Dict[str, int]:
+def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     """One pass. Safe to run from several processes: a Redis lock lets only one pass run at a time."""
     from models import SavedContent, db
     from services.pipeline_orchestrator import PipelineOrchestrator, embedding_job_id
@@ -307,10 +307,10 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
         return
     queue = get_queue()
     try:
-        backed_up = queue is None or len(queue) >= MAX_QUEUE_BACKLOG
+        backed_up = queue is not None and len(queue) >= MAX_QUEUE_BACKLOG
     except Exception:
         backed_up = False
-    if backed_up:
+    if queue is None or backed_up:
         counts["deferred"] += len(candidates)
         return
 
@@ -355,7 +355,7 @@ def event_retention_days() -> int:
         return DEFAULT_EVENT_RETENTION_DAYS
 
 
-def prune_bookmark_events(now: datetime = None, batch_size: int = EVENT_RETENTION_BATCH) -> Optional[int]:
+def prune_bookmark_events(now: Optional[datetime] = None, batch_size: int = EVENT_RETENTION_BATCH) -> Optional[int]:
     """
     Delete bookmark_events older than the retention window, batch_size rows per statement so no
     single transaction holds locks on a large slice of the table. Runs at most once per UTC day

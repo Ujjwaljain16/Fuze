@@ -54,7 +54,7 @@ def _create_redis_connection(socket_timeout: Optional[float] = 5) -> Optional[Re
                     conn_params['ssl_cert_reqs'] = ssl.CERT_REQUIRED
                     conn_params['ssl_check_hostname'] = True
 
-            client = Redis.from_url(redis_url, **conn_params)
+            client: Any = Redis.from_url(redis_url, **conn_params)
             client.ping()
             logger.info("rq_redis_connection_established")
             return client
@@ -78,7 +78,7 @@ def _create_redis_connection(socket_timeout: Optional[float] = 5) -> Optional[Re
     if not use_ssl and any(provider in redis_host for provider in ['upstash.io', 'redislabs.com', 'redis.cache']):
         use_ssl = True
 
-    connection_params = {
+    connection_params: Dict[str, Any] = {
         'host': redis_host,
         'port': redis_port,
         'db': redis_db,

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy.orm import Session, selectinload
 from models import Project, Task
 
@@ -18,7 +18,7 @@ class ProjectRepository:
     def list_by_user(self, user_id: int, page: int = 1, per_page: int = 10, eager_load_tasks: bool = False):
         """Paginated list of projects for a user with optional eager task loading and bounded page size"""
         per_page = max(1, min(per_page, MAX_PAGE_SIZE))
-        query = self.session.query(Project).filter_by(user_id=user_id).order_by(Project.created_at.desc())
+        query: Any = self.session.query(Project).filter_by(user_id=user_id).order_by(Project.created_at.desc())
         if eager_load_tasks:
             query = query.options(selectinload(Project.tasks).selectinload(Task.subtasks))
         return query.paginate(page=page, per_page=per_page, error_out=False)

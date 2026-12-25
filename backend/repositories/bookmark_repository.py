@@ -68,7 +68,7 @@ class BookmarkRepository:
             )
         ).order_by(SavedContent.saved_at.desc()).limit(limit).all()
 
-    def list_bookmarks(self, user_id: int, search: str = None, category: str = None, page: int = 1, per_page: int = 10):
+    def list_bookmarks(self, user_id: int, search: Optional[str] = None, category: Optional[str] = None, page: int = 1, per_page: int = 10):
         """List bookmarks with pagination and filtering without unnecessary joins.
 
         Rows come without extracted_text/embedding; use has_extracted_text instead of the text.

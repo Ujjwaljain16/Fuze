@@ -66,11 +66,8 @@ class AuthService:
         """Generate memory-hard bcrypt hash"""
         if not password:
             raise ValueError("Password is required")
-        if isinstance(password, str):
-            password = password.encode('utf-8')
-
         salt = bcrypt.gensalt(rounds=self.work_factor)
-        hashed = run_cpu_bound(bcrypt.hashpw, password, salt)
+        hashed = run_cpu_bound(bcrypt.hashpw, password.encode('utf-8'), salt)
         return hashed.decode('utf-8')
 
     def verify_password(self, password_hash: str, password: str) -> bool:
