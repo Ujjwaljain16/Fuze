@@ -12,7 +12,7 @@ import { FormField, SelectField, TextAreaField, TextField } from '../components/
 import { EmptyState, Skeleton } from '../components/ui/States'
 
 const EMPTY_FORM = { url: '', title: '', description: '', category: 'other', tags: '' }
-const EMPTY_STAT = { value: 0, change: '0%', change_value: 0 }
+const EMPTY_STAT = { value: 0 }
 
 const SaveContent = () => {
   const { isAuthenticated } = useAuth()
