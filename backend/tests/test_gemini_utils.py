@@ -99,3 +99,16 @@ def test_job_timeout_is_not_swallowed_by_retries():
         client_cls.return_value.models.generate_content.side_effect = JobTimeoutException('timeout')
         with pytest.raises(JobTimeoutException):
             GeminiAnalyzer(api_key='k')._make_gemini_request('hi')
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('{"a": {"b": 1}, "c": [1, 2]}', {'a': {'b': 1}, 'c': [1, 2]}),
+    ('Here you go:\n```json\n{"a": {"b": "}"}}\n```\nDone.', {'a': {'b': '}'}}),
+    ('As in [1], the answer is {"a": [{"b": 2}]}', {'a': [{'b': 2}]}),
+    ('no json here [oops', None),
+])
+def test_extracting_nested_json_from_prose(text, expected):
+    """The patterns stopped at the first closing bracket, so any nested answer was lost."""
+    from utils.gemini_utils import GeminiAnalyzer
+    analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
+    assert analyzer._extract_json_from_response(text) == expected

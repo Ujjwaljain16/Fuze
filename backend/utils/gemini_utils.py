@@ -243,33 +243,25 @@ class GeminiAnalyzer:
         if not response_text or not isinstance(response_text, str):
             return None
 
-        json_patterns = [
-            r'```json\s*([\s\S]*?)```',
-            r'```\s*([\s\S]*?)```',
-            r'\{[\s\S]*?\}',
-            r'\[[\s\S]*?\]'
-        ]
+        # The model may wrap its JSON in prose or a code fence. Decoding from each bracket (rather than matching
+        # brackets with a pattern) copes with nesting and with brackets inside strings; the longest value wins
+        # over something like a "[1]" in the surrounding text.
+        decoder = json.JSONDecoder()
+        opening = re.compile(r'[{[]')
+        best, best_length, position = None, 0, 0
+        while (match := opening.search(response_text, position)):
+            start = match.start()
+            try:
+                value, position = decoder.raw_decode(response_text, start)
+            except ValueError:
+                position = start + 1
+                continue
+            if position - start > best_length:
+                best, best_length = value, position - start
 
-        for pattern in json_patterns:
-            matches = re.findall(pattern, response_text, re.DOTALL)
-            for match in matches:
-                try:
-                    cleaned = match.strip()
-                    if (cleaned.startswith('{') and cleaned.endswith('}')) or (cleaned.startswith('[') and cleaned.endswith(']')):
-                        return json.loads(cleaned)
-                except Exception:
-                    continue
-
-        try:
-            cleaned_response = re.sub(r'^```.*?\n', '', response_text, flags=re.MULTILINE)
-            cleaned_response = re.sub(r'\n```$', '', cleaned_response, flags=re.MULTILINE).strip()
-            if (cleaned_response.startswith('{') and cleaned_response.endswith('}')) or (cleaned_response.startswith('[') and cleaned_response.endswith(']')):
-                return json.loads(cleaned_response)
-        except Exception:
-            pass
-
-        logger.warning("json_extraction_from_gemini_response_failed")
-        return None
+        if best is None:
+            logger.warning("json_extraction_from_gemini_response_failed")
+        return best
 
     def filter_bad_recommendations(self, recommendations: list) -> list:
         """Filter out recommendations with empty/junk titles or invalid scores."""
