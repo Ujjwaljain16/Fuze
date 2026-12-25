@@ -7,25 +7,28 @@ Outbound HTTP for URLs that users control (bookmarks, robots.txt of their hosts,
   is made to that exact IP (Host header and TLS SNI/verification still use the hostname), so
   a second lookup can't swap in 127.0.0.1 between the check and the connect.
 - Redirects: followed manually, and each hop goes through the same check.
-- Size: the body is streamed and cut off at `max_bytes`, so a huge or endless response can't
-  exhaust worker memory.
+- Size and time: the body is streamed, cut off at `max_bytes` and abandoned after TOTAL_SECONDS, so a
+  huge, endless or deliberately slow response can't exhaust or hold a worker.
 - Proxies/.netrc from the environment are ignored (trust_env=False).
 """
 
 import ipaddress
 import json as _json
 import socket
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
 from requests.utils import get_encoding_from_headers
 
 ALLOWED_SCHEMES = {"http", "https"}
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 5
+TOTAL_SECONDS = 60  # `timeout` only bounds the wait for the next bytes, not the whole download
 _CHUNK = 64 * 1024
 
 
@@ -119,7 +122,15 @@ class SafeResponse:
             raise requests.HTTPError(f"{self.status_code} for {self.url}")
 
 
-def _fetch_once(parsed, ip: str, headers: Dict[str, str], timeout: float, max_bytes: int):
+def _read_some(resp) -> bytes:
+    """Whatever part of the body has arrived. iter_content waits until a whole chunk has, however slowly."""
+    try:
+        return resp.raw.read1(_CHUNK, decode_content=True)
+    except urllib3.exceptions.HTTPError as e:
+        raise requests.ConnectionError(e) from e
+
+
+def _fetch_once(parsed, ip: str, headers: Dict[str, str], timeout: float, max_bytes: int, deadline: float):
     host_header = parsed.netloc.rsplit("@", 1)[-1]
     ip_host = f"[{ip}]" if ":" in ip else ip
     netloc = f"{ip_host}:{parsed.port}" if parsed.port else ip_host
@@ -132,8 +143,10 @@ def _fetch_once(parsed, ip: str, headers: Dict[str, str], timeout: float, max_by
                          allow_redirects=False, stream=True) as resp:
             body = bytearray()
             truncated = False
-            for chunk in resp.iter_content(_CHUNK):
+            while chunk := _read_some(resp):
                 body.extend(chunk)
+                if time.monotonic() > deadline:
+                    raise requests.Timeout(f"{parsed.hostname} took longer than {TOTAL_SECONDS} s to send its response")
                 if len(body) > max_bytes:
                     del body[max_bytes:]
                     truncated = True
@@ -150,9 +163,10 @@ def safe_get(url: str, *, params: Optional[Dict] = None, headers: Optional[Dict[
     headers = dict(headers or {})
     chain: List[str] = []
     current = url
+    deadline = time.monotonic() + TOTAL_SECONDS
     for _ in range(max_redirects + 1):
         parsed, ip = check_url(current)
-        status, resp_headers, body, truncated = _fetch_once(parsed, ip, headers, timeout, max_bytes)
+        status, resp_headers, body, truncated = _fetch_once(parsed, ip, headers, timeout, max_bytes, deadline)
         response = SafeResponse(current, status, resp_headers, body, truncated, list(chain))
         location = resp_headers.get("Location") or resp_headers.get("location")
         if response.is_redirect and location:
