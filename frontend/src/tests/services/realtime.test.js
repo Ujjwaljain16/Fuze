@@ -56,6 +56,14 @@ describe('the live event stream', () => {
     expect(new URL(opened[1].url).searchParams.get('last_event_id')).toBe('5-0')
   })
 
+  it('starts fresh after signing out and in again', async () => {
+    await realtimeClient.connect()
+    opened[0].listeners['system.connected']({ data: '{}', lastEventId: '5-0' })
+    realtimeClient.signOut()
+    await realtimeClient.connect()
+    expect(new URL(opened[1].url).searchParams.has('last_event_id')).toBe(false)
+  })
+
   it('stays open when the tab is only left for a moment', async () => {
     await realtimeClient.connect()
     setHidden(true)

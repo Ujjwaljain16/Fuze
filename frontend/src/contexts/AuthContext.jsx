@@ -47,7 +47,7 @@ export const AuthProvider = ({ children }) => {
     if (user) {
       realtimeClient.connect()
     } else {
-      realtimeClient.disconnect()
+      realtimeClient.signOut()
     }
   }, [user])
 

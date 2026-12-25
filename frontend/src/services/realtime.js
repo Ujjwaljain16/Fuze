@@ -187,6 +187,12 @@ class RealtimeClient {
     }
     this.isConnecting = false
   }
+
+  signOut() {
+    this.disconnect()
+    // The next sign-in loads fresh numbers, and replaying from here would count the same events again.
+    this.lastEventId = null
+  }
 }
 
 export const realtimeClient = new RealtimeClient()
