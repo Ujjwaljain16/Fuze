@@ -334,7 +334,7 @@ class MultiUserAPIManager:
         try:
             own, revoked = self._own_key(user_id)
             if revoked:
-                return None
+                return ''  # None would make the caller use the shared key
             if own:
                 return own
 

@@ -190,6 +190,7 @@ class FakeRedisCache:
         self.redis_client.exists.return_value = False
         self.redis_client.set.return_value = True
         self.redis_client.delete.return_value = True
+        self.redis_client.incr.return_value = 1
 
     def get_cache(self, key: str):
         return self.store.get(key)
