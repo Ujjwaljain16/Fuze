@@ -97,13 +97,6 @@ try:
         dashboard_available = False
 
     try:
-        from services.multi_user_api_manager import init_api_manager
-        api_manager_available = True
-    except Exception as e:
-        logger.warning(f"API manager not available: {e}")
-        api_manager_available = False
-
-    try:
         from blueprints.user_api_key import init_app as init_user_api_key
         user_api_key_available = True
     except Exception as e:
@@ -383,13 +376,6 @@ def create_app(config_name: str = None) -> Flask:
         except Exception as e:
             logger.warning(f"Error registering user API key blueprint: {e}")
 
-    with app.app_context():
-        if api_manager_available:
-            try:
-                init_api_manager()
-            except Exception as e:
-                logger.error(f"Error initializing API manager: {e}")
-
     # Structured Request ID & Latency Logging Middleware
     @app.before_request
     def before_request_logging():
@@ -464,7 +450,7 @@ def create_app(config_name: str = None) -> Flask:
         except Exception:
             db_ready = False
 
-        redis_ready = getattr(redis_cache, 'connected', False)
+        redis_ready = redis_cache.is_healthy()
         if want_timing and redis_ready:
             try:
                 started = time.perf_counter()
@@ -531,7 +517,7 @@ def create_app(config_name: str = None) -> Flask:
     @app.route('/api/health')
     def health_check():
         db_ok = _database_ok()
-        redis_ok = bool(getattr(redis_cache, 'connected', False))
+        redis_ok = redis_cache.is_healthy()
         return jsonify({
             'status': 'healthy' if db_ok and redis_ok else 'degraded',
             'database': 'connected' if db_ok else 'unavailable',
@@ -548,8 +534,7 @@ def create_app(config_name: str = None) -> Flask:
 
     @app.route('/api/health/redis')
     def redis_health_check():
-        connected = bool(getattr(redis_cache, 'connected', False))
-        if not connected:
+        if not redis_cache.is_healthy():
             return error_response('redis_unavailable', 'Redis is unavailable', 503, connected=False)
         return jsonify({'connected': True}), 200
 

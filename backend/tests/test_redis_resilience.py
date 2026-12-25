@@ -31,3 +31,13 @@ def test_worker_connection_has_no_socket_timeout_but_web_connection_does():
     web_kwargs = redis_cls.from_url.call_args_list[1].kwargs
     assert worker_kwargs['socket_timeout'] is None
     assert web_kwargs['socket_timeout'] == 5 and web_kwargs['retry_on_timeout'] is False
+
+
+def test_health_reports_a_redis_that_died_after_startup(client):
+    """`connected` is only ever set at connect time, so the health checks kept saying "ready"."""
+    from utils.redis_utils import redis_cache
+    assert client.get('/api/health/redis').status_code == 200
+    redis_cache.redis_client.ping.side_effect = ConnectionError('gone')
+    assert client.get('/api/health/redis').status_code == 503
+    assert client.get('/health/readiness').status_code == 503
+    assert client.get('/api/health').json['redis'] == {'connected': False}

@@ -164,6 +164,15 @@ class RedisCache:
         self._last_connect_attempt = now
         return self._try_connect()
 
+    def is_healthy(self) -> bool:
+        """Whether Redis answers right now; `connected` only says that it did once."""
+        if not self._ensure_connected():
+            return False
+        try:
+            return bool(self.redis_client.ping())
+        except Exception:
+            return False
+
     def acquire_lock(self, resource: str, ttl_ms: int = 300000) -> Optional[str]:
         """Acquire distributed lock using SET NX PX."""
         if not self._ensure_connected():
