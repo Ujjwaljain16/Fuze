@@ -2,9 +2,11 @@ from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
 from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from models import db, SavedContent, Project, processed_bookmark_clause
+from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import scrape_url_summary
+from services.bookmark_service import BookmarkService
+from uow.unit_of_work import UnitOfWork
 from urllib.parse import urlparse, urlunparse
 from core import cache_keys
 from utils.redis_utils import redis_cache
@@ -12,8 +14,6 @@ from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
 import re
-import traceback
-from datetime import datetime, timedelta
 from utils.timefmt import iso_utc
 
 logger = logging.getLogger(__name__)
@@ -77,9 +77,8 @@ def is_duplicate_url(service, url, user_id):
     # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
     normalized_url = normalize_url(url)
     parsed = urlparse(normalized_url)
-    from utils.query_sanitizer import sanitize_like_query
-    safe_domain_path = sanitize_like_query(f"{parsed.scheme}://{parsed.netloc}{parsed.path}")
-    for bookmark in service.uow.bookmarks.get_similar_by_domain_path(user_id, safe_domain_path):
+    page = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    for bookmark in service.uow.bookmarks.get_variants_of_page(user_id, page):
         if normalize_url(bookmark.url) == normalized_url:
             return bookmark, 'normalized'
 
@@ -163,8 +162,6 @@ def quick_save_bookmark():
         return error
     captured_stored = False
 
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     from services.captured_content import capture_replaces, store_captured_document
 
     try:
@@ -289,8 +286,6 @@ def save_bookmark():
     if (invalid := url_error(url)):
         return invalid
     
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     tags_str = ','.join(tags) if isinstance(tags, list) else (tags if isinstance(tags, str) else '')
 
@@ -408,7 +403,6 @@ def _insert_import_rows(rows, skip_reasons):
     user's bookmarks, or any other bad row) it is retried one row per savepoint, so only
     the bad rows are lost. Returns [(id, url)] for the rows that were saved.
     """
-    from uow.unit_of_work import UnitOfWork
 
     inserted = []
     with UnitOfWork() as uow:
@@ -483,8 +477,6 @@ def bulk_import_bookmarks():
             # Fallback to database query
             logger.debug(f"Loading bookmarks from database for user {user_id}")
 
-            from uow.unit_of_work import UnitOfWork
-            from services.bookmark_service import BookmarkService
 
             with UnitOfWork() as uow:
                 service = BookmarkService(uow)
@@ -610,8 +602,6 @@ def list_bookmarks():
     
     # Build query - SECURITY: Always filter by user_id
     # PRODUCTION OPTIMIZATION: Use eager loading to prevent N+1 queries
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -662,8 +652,6 @@ def delete_bookmark(bookmark_id):
     # PRODUCTION OPTIMIZATION: Invalidate query cache before deletion
     redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
     
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -694,8 +682,6 @@ def delete_bookmark_by_url(url):
     user_id = int(get_jwt_identity())
     decoded_url = re.sub(r'^(https?):/(?!/)', r'\1://', url)
 
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -734,8 +720,6 @@ def lookup_bookmark_by_url():
     if url_too_long(url):
         return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
 
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
 
     with UnitOfWork() as uow:
         bm = BookmarkService(uow).get_bookmark_by_url(user_id, url)
@@ -756,8 +740,6 @@ def check_duplicate():
     if (invalid := url_error(url)):
         return invalid
     
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
 
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -805,123 +787,16 @@ def get_import_progress():
 @bookmarks_bp.route('/dashboard/stats', methods=['GET'])
 @jwt_required()
 def get_dashboard_stats():
-    """Get dashboard statistics with historical comparisons for percentage changes"""
-    from utils.redis_utils import redis_cache
-    
-    try:
-        user_id = int(get_jwt_identity())
-        
-        # PRODUCTION OPTIMIZATION: Cache dashboard stats (changes infrequently)
-        cache_key = cache_keys.dashboard_stats(user_id)
-        cached_stats = redis_cache.get(cache_key) if redis_cache else None
-        
-        if cached_stats:
-            return jsonify(cached_stats), 200
-        
-        # Get current date and calculate comparison periods
-        now = datetime.utcnow()
-        week_ago = now - timedelta(days=7)
-        two_weeks_ago = now - timedelta(days=14)
-        month_ago = now - timedelta(days=30)
-        
-        from uow.unit_of_work import UnitOfWork
-        from services.bookmark_service import BookmarkService
-        
+    """The three numbers beside the save form."""
+    user_id = int(get_jwt_identity())
+    cache_key = cache_keys.dashboard_stats(user_id)
+    stats = redis_cache.get_cache(cache_key)
+    if not stats:
         with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            stats_data = service.get_bookmark_stats(user_id, month_ago, week_ago, two_weeks_ago)
-            
-        # Total Bookmarks - compare current vs 30 days ago
-        total_bookmarks = stats_data['total']
-        bookmarks_month_ago = stats_data['month']
-        
-        bookmarks_change = 0
-        if bookmarks_month_ago > 0:
-            bookmarks_change = ((total_bookmarks - bookmarks_month_ago) / bookmarks_month_ago) * 100
-        elif total_bookmarks > 0:
-            bookmarks_change = 100  # New user, 100% increase
-            
-        # Active Projects - compare current vs 30 days ago (Keep Project queries in blueprint for now)
-        total_projects = Project.query.filter_by(user_id=user_id).count()
-        projects_month_ago = Project.query.filter(
-            Project.user_id == user_id,
-            Project.created_at <= month_ago
-        ).count()
-        
-        projects_change = total_projects - projects_month_ago
-        if projects_month_ago > 0:
-            projects_change_percent = ((total_projects - projects_month_ago) / projects_month_ago) * 100
-            projects_change_display = f"+{projects_change_percent:.0f}%" if projects_change_percent > 0 else f"{projects_change_percent:.0f}%"
-        else:
-            projects_change_display = f"+{projects_change}" if projects_change > 0 else str(projects_change)
-            
-        # Weekly Saves
-        weekly_saves = stats_data['weekly']
-        weekly_change = stats_data['trend']
-        
-        # Success rate: share of bookmarks that are fully processed (same rule as the dashboard)
-        successful_bookmarks = db.session.query(SavedContent).filter(
-            SavedContent.user_id == user_id, processed_bookmark_clause()
-        ).count()
-        
-        success_rate = 0
-        if total_bookmarks > 0:
-            success_rate = (successful_bookmarks / total_bookmarks) * 100
-        
-        # Get previous success rate (30 days ago)
-        successful_bookmarks_month_ago = db.session.query(SavedContent).filter(
-            SavedContent.user_id == user_id, processed_bookmark_clause(),
-            SavedContent.saved_at <= month_ago
-        ).count()
-        
-        success_rate_month_ago = 0
-        if bookmarks_month_ago > 0:
-            success_rate_month_ago = (successful_bookmarks_month_ago / bookmarks_month_ago) * 100
-        
-        success_rate_change = success_rate - success_rate_month_ago
-        
-        # Format changes
-        def format_change(value):
-            if value > 0:
-                return f"+{value:.0f}%"
-            elif value < 0:
-                return f"{value:.0f}%"
-            else:
-                return "0%"
-        
-        stats = {
-            'total_bookmarks': {
-                'value': total_bookmarks,
-                'change': format_change(bookmarks_change),
-                'change_value': bookmarks_change
-            },
-            'active_projects': {
-                'value': total_projects,
-                'change': projects_change_display,
-                'change_value': projects_change
-            },
-            'weekly_saves': {
-                'value': weekly_saves,
-                'change': format_change(weekly_change),
-                'change_value': weekly_change
-            },
-            'success_rate': {
-                'value': round(success_rate, 0),
-                'change': format_change(success_rate_change),
-                'change_value': success_rate_change
-            }
-        }
-        
-        # Cache for 2 minutes (stats don't change frequently)
-        if redis_cache:
-            redis_cache.cache_query_result(cache_key, stats, ttl=120)
-        
-        return jsonify(stats), 200
-        
-    except Exception as e:
-        logger.error(f"Error getting dashboard stats: {e}")
-        logger.error(traceback.format_exc())
-        return error_response('internal_error', 'Failed to load dashboard stats', 500)
+            stats = BookmarkService(uow).get_bookmark_stats(user_id)
+        redis_cache.set_cache(cache_key, stats, ttl=120)
+    return jsonify(stats)
+
 
 @bookmarks_bp.route('/extract-url', methods=['POST'])
 @jwt_required()
@@ -973,8 +848,6 @@ def extract_url_content():
 @jwt_required()
 def delete_all_bookmarks():
     user_id = int(get_jwt_identity())
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
