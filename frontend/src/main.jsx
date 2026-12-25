@@ -5,6 +5,7 @@ import './index.css'
 import { AuthProvider } from './contexts/AuthContext'
 import { ToastProvider } from './contexts/ToastContext'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import UpdateNotice from './components/UpdateNotice.jsx'
 import * as Sentry from "@sentry/react";
 
 // Initialize Sentry before any other application code
@@ -46,13 +47,12 @@ if ('serviceWorker' in navigator) {
         }
       })
       .then((registration) => {
-        // Check for updates and force reload if new version available
         registration.addEventListener('updatefound', () => {
           const newWorker = registration.installing;
           newWorker.addEventListener('statechange', () => {
             if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              // Force reload to get new service worker and fresh files
-              window.location.reload();
+              // Not reloaded from here: that threw away whatever the user was typing.
+              window.dispatchEvent(new Event('fuzeUpdateReady'));
             }
           });
         });
@@ -71,6 +71,15 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// A page still running the previous version asks for code files the new one no longer has. Reload to get the
+// new version, but not over and over when the file is unreachable for another reason.
+window.addEventListener('vite:preloadError', () => {
+  const lastReload = Number(sessionStorage.getItem('fuze_chunk_reload_at'));
+  if (Date.now() - lastReload < 60000) return;
+  sessionStorage.setItem('fuze_chunk_reload_at', String(Date.now()));
+  window.location.reload();
+});
+
 // PWA Install Prompt
 // eslint-disable-next-line no-unused-vars
 let deferredPrompt;
@@ -88,6 +97,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
       <ToastProvider>
+        <UpdateNotice />
         <AuthProvider>
           <App />
         </AuthProvider>
