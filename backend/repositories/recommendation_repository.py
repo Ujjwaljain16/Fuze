@@ -10,17 +10,6 @@ class RecommendationRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def get_bookmark_by_id(self, content_id: int, user_id: Optional[int] = None) -> Optional[SavedContent]:
-        """Fetch bookmark by ID with optional user ownership check."""
-        if user_id is not None:
-            return self.session.query(SavedContent).filter_by(id=content_id, user_id=user_id).first()
-        return self.session.get(SavedContent, content_id)
-
-    def add_bookmark(self, bookmark: SavedContent) -> SavedContent:
-        """Persist a bookmark."""
-        self.session.add(bookmark)
-        return bookmark
-
     def delete_bookmark(self, bookmark: SavedContent):
         """Remove a bookmark."""
         self.session.delete(bookmark)
@@ -69,49 +58,3 @@ class RecommendationRepository:
             'analyzed_count': analyzed_count,
             'pending_count': pending_count
         }
-
-    def get_user_preferences_data(self, user_id: int) -> Dict[str, Any]:
-        """Aggregate user preference data including bookmark count, avg quality score, feedback stats dict, and top tags."""
-        total_bookmarks = self.session.query(SavedContent).filter_by(user_id=user_id).count()
-        avg_score_res = self.session.query(func.avg(SavedContent.quality_score)).filter_by(user_id=user_id).scalar()
-        avg_quality_score = float(avg_score_res) if avg_score_res is not None else 0.0
-
-        feedback_rows = (
-            self.session.query(
-                UserFeedback.feedback_type,
-                func.count(UserFeedback.id).label('count')
-            )
-            .filter_by(user_id=user_id)
-            .group_by(UserFeedback.feedback_type)
-            .all()
-        )
-        feedback_stats = {f_type: count for f_type, count in feedback_rows if f_type}
-
-        # Compute top tags/technologies from bookmarks
-        bookmarks = self.session.query(SavedContent.tags).filter_by(user_id=user_id).filter(SavedContent.tags.isnot(None)).all()
-        tag_counts = {}
-        for (tags_str,) in bookmarks:
-            if tags_str:
-                for tag in tags_str.split(','):
-                    t = tag.strip().lower()
-                    if t:
-                        tag_counts[t] = tag_counts.get(t, 0) + 1
-        sorted_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:10]
-
-        return {
-            'total_bookmarks': total_bookmarks,
-            'avg_quality_score': avg_quality_score,
-            'feedback_stats': feedback_stats,
-            'top_technologies': sorted_tags
-        }
-
-    def get_recent_bookmarks_for_learning(self, user_id: int, limit: int = 20) -> List[SavedContent]:
-        """Retrieve recent bookmarks for user learning insights."""
-        limit = max(1, min(limit, 100))
-        return (
-            self.session.query(SavedContent)
-            .filter_by(user_id=user_id)
-            .order_by(SavedContent.saved_at.desc())
-            .limit(limit)
-            .all()
-        )

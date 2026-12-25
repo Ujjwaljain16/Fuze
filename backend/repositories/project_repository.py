@@ -1,6 +1,6 @@
 from typing import List, Optional
 from sqlalchemy.orm import Session, selectinload
-from models import Project, Task, Subtask
+from models import Project, Task
 
 MAX_PAGE_SIZE = 100
 
@@ -15,15 +15,6 @@ class ProjectRepository:
         """Fetch project by ID and UserID (user ownership boundary check)"""
         return self.session.query(Project).filter_by(id=project_id, user_id=user_id).first()
 
-    def get_by_id_with_tasks(self, project_id: int, user_id: int) -> Optional[Project]:
-        """Fetch project by ID eagerly loading tasks and subtasks."""
-        return (
-            self.session.query(Project)
-            .options(selectinload(Project.tasks).selectinload(Task.subtasks))
-            .filter_by(id=project_id, user_id=user_id)
-            .first()
-        )
-
     def list_by_user(self, user_id: int, page: int = 1, per_page: int = 10, eager_load_tasks: bool = False):
         """Paginated list of projects for a user with optional eager task loading and bounded page size"""
         per_page = max(1, min(per_page, MAX_PAGE_SIZE))
@@ -31,10 +22,6 @@ class ProjectRepository:
         if eager_load_tasks:
             query = query.options(selectinload(Project.tasks).selectinload(Task.subtasks))
         return query.paginate(page=page, per_page=per_page, error_out=False)
-
-    def get_user_projects(self, user_id: int, limit: int = 10) -> List[Project]:
-        """Fetch user projects ordered by created_at desc with limit."""
-        return self.session.query(Project).filter_by(user_id=user_id).order_by(Project.created_at.desc()).limit(limit).all()
 
     def add(self, project: Project) -> Project:
         """Persist a new project"""
@@ -71,15 +58,3 @@ class ProjectRepository:
                 .first()
             )
         return self.session.get(Task, task_id)
-
-    def get_subtask_by_id(self, subtask_id: int, user_id: Optional[int] = None) -> Optional[Subtask]:
-        """Fetch subtask by ID using modern session.get() and optional user ownership check"""
-        if user_id is not None:
-            return (
-                self.session.query(Subtask)
-                .join(Task)
-                .join(Project)
-                .filter(Subtask.id == subtask_id, Project.user_id == user_id)
-                .first()
-            )
-        return self.session.get(Subtask, subtask_id)

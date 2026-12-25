@@ -100,30 +100,6 @@ class AuthService:
         """Pure persistence lookup for authentication workflows."""
         return self.uow.users.get_by_identifier(identifier)
 
-    def authenticate(self, identifier: str, password: str) -> User:
-        """
-        Verify credentials and enforce account lockout policies.
-        Prevents username enumeration in failure logs.
-        """
-        user = self.uow.users.get_by_identifier(identifier)
-        if not user:
-            logger.warning("auth_failed", extra={"reason": "invalid_credentials"})
-            raise AuthenticationFailed("Invalid credentials")
-
-        # Enforce Account Lockout Policy
-        now = datetime.utcnow()
-        if isinstance(user.account_locked_until, datetime) and user.account_locked_until > now:
-            logger.warning("auth_failed_account_locked", extra={"user_id": getattr(user, 'id', None)})
-            raise AuthenticationFailed("Account is temporarily locked due to failed login attempts. Please try again later.")
-
-        if not self.verify_password(user.password_hash, password):
-            logger.warning("auth_failed", extra={"reason": "invalid_credentials"})
-            self.record_failed_login(user)
-            raise AuthenticationFailed("Invalid credentials")
-
-        self.record_successful_login(user)
-        return user
-
     def register(self, username: str, email: str, password: str) -> User:
         """
         Factual registration. Enforces uniqueness via DB.

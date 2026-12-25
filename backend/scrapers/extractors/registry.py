@@ -31,13 +31,6 @@ class ExtractorRegistry:
         cls._registry[name] = plugin_cls
 
     @classmethod
-    def get_plugin(cls, name: str) -> ExtractorPlugin:
-        """Instantiate and return a plugin by registered name."""
-        if name not in cls._registry:
-            raise KeyError(f"No extractor plugin registered with name '{name}'")
-        return cls._registry[name]()
-
-    @classmethod
     def get_all_plugins(cls) -> List[ExtractorPlugin]:
         """Instantiate and return all registered plugins in standard order."""
         return [plugin_cls() for plugin_cls in cls._registry.values()]

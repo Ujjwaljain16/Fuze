@@ -2,59 +2,18 @@
 User Authorization & Input Security Middleware
 Implements user data isolation checks, input validation, and security headers:
 - Validates user ownership of resources
-- Ensures request data is sanitized and stored on Flask g.validated_data
 - Adds modern HTTP security headers (HSTS, CSP, COOP, CORP, Nosniff)
 """
 
 from urllib.parse import urlsplit
 from functools import wraps
 from typing import Tuple, Dict, Any, Optional, List
-from flask import request, g
+from flask import request
 from core.http_errors import error_response
 from core.request_body import json_object
-from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
-from flask_jwt_extended.exceptions import JWTExtendedException
 from core.logging_config import get_logger
 
 logger = get_logger(__name__)
-
-# ============================================================================
-# USER DATA ISOLATION & AUTHORIZATION
-# ============================================================================
-
-def get_current_user_id() -> int:
-    """
-    Get authenticated user ID from JWT token.
-    Raises ValueError if missing or invalid.
-    """
-    try:
-        verify_jwt_in_request()
-        user_id = get_jwt_identity()
-
-        if user_id is None:
-            raise ValueError("Invalid token: user ID not found")
-
-        if isinstance(user_id, dict):
-            user_id = user_id.get('id') or user_id.get('user_id')
-
-        if user_id is None:
-            raise ValueError("Invalid token payload structure")
-
-        return int(user_id)
-    except JWTExtendedException as jwt_err:
-        raise ValueError(f"Authentication failed: {str(jwt_err)}")
-    except (TypeError, ValueError) as err:
-        raise ValueError(f"Invalid user identity: {str(err)}")
-
-
-def validate_user_owns_resource(user_id: int, resource_user_id: int) -> bool:
-    """
-    Validate that the authenticated user owns the resource.
-    """
-    if user_id != resource_user_id:
-        logger.warning("security_resource_ownership_denied", extra={"user_id": user_id, "resource_owner_id": resource_user_id})
-        return False
-    return True
 
 
 # ============================================================================
@@ -115,7 +74,7 @@ def sanitize_string(value: str) -> str:
 
 def validate_request_data(required_fields: Optional[List[str]] = None, field_rules: Optional[Dict[str, Any]] = None):
     """
-    Decorator to validate JSON request payloads and store sanitized result in Flask g.validated_data.
+    Decorator to validate JSON request payloads before the route reads them.
     """
     def decorator(func):
         @wraps(func)
@@ -132,18 +91,6 @@ def validate_request_data(required_fields: Optional[List[str]] = None, field_rul
                 is_valid, error = validate_input(data, field_rules=field_rules)
                 if not is_valid:
                     return error_response('invalid_input', error, 400)
-
-                sanitized_data = {}
-                for key, value in data.items():
-                    if isinstance(value, str):
-                        if key in LARGE_TEXT_FIELDS:
-                            sanitized_data[key] = value.replace('\x00', '')
-                        else:
-                            sanitized_data[key] = sanitize_string(value)
-                    else:
-                        sanitized_data[key] = value
-
-                g.validated_data = sanitized_data
 
             return func(*args, **kwargs)
 

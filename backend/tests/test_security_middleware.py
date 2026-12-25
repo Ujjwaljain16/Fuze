@@ -3,8 +3,7 @@ from flask import Response
 from middleware.security_middleware import (
     validate_input,
     is_web_url,
-    add_security_headers,
-    validate_user_owns_resource
+    add_security_headers
 )
 
 
@@ -51,8 +50,3 @@ def test_add_security_headers():
     assert 'max-age=31536000' in resp.headers.get('Strict-Transport-Security', '')
     assert 'same-origin' in resp.headers.get('Cross-Origin-Opener-Policy', '')
     assert 'X-XSS-Protection' not in resp.headers
-
-
-def test_validate_user_owns_resource():
-    assert validate_user_owns_resource(10, 10) is True
-    assert validate_user_owns_resource(10, 20) is False

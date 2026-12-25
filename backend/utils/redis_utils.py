@@ -24,14 +24,6 @@ else
 end
 """
 
-LUA_EXTEND_SCRIPT = """
-if redis.call("get", KEYS[1]) == ARGV[1] then
-    return redis.call("pexpire", KEYS[1], ARGV[2])
-else
-    return 0
-end
-"""
-
 # GETDEL for servers older than Redis 6.2.
 LUA_GETDEL_SCRIPT = """
 local value = redis.call("get", KEYS[1])
@@ -189,19 +181,6 @@ class RedisCache:
 
         return None
 
-    def extend_lock(self, resource: str, owner_id: str, ttl_ms: int = 300000) -> bool:
-        """Renew an existing lock using Lua PEXPIRE."""
-        if not self._ensure_connected() or not owner_id:
-            return False
-
-        key = f"lock:{resource}"
-        try:
-            res = self.redis_client.eval(LUA_EXTEND_SCRIPT, 1, key, owner_id, ttl_ms)
-            return bool(res)
-        except Exception as e:
-            logger.error("redis_lock_extend_error", extra={"resource": resource, "error": str(e)})
-            return False
-
     def release_lock(self, resource: str, owner_id: str) -> bool:
         """Release distributed lock using Lua script."""
         if not self._ensure_connected() or not owner_id:
@@ -269,10 +248,6 @@ class RedisCache:
     def cache_query_result(self, key: str, data: Any, ttl: int = 3600) -> bool:
         """Cache a query result."""
         return self.set_cache(key, data, ttl=ttl)
-
-    def invalidate_user_bookmarks(self, user_id: int) -> int:
-        """Invalidate user bookmarks cache."""
-        return self.invalidate_query_cache(f"bookmarks:{user_id}:*")
 
     def invalidate_recommendation_cache(self, user_id: Optional[int] = None) -> int:
         """Invalidate recommendation cache for a user or all users."""
@@ -387,9 +362,6 @@ class RedisCache:
             logger.error("redis_pop_cache_error", extra={"key": key, "error": str(e)})
             return None
 
-    def delete_keys_pattern(self, pattern: str) -> int:
-        return self.safe_delete_pattern(pattern)
-
 
 # Global Redis instance
 redis_cache = RedisCache()
@@ -412,7 +384,7 @@ def get_pubsub_client() -> Optional[redis.Redis]:
 
     SSE viewers (blueprints/events.py) hold a Redis connection open for the
     entire lifetime of their stream, which can be minutes to hours. If they
-    shared the main `redis_cache` pool (max_connections=20, used for every
+    shared the main `redis_cache` pool (max_connections=50, used for every
     request-path cache read/write), enough concurrent SSE viewers would
     exhaust it and every other Redis-backed request in this worker process
     would start failing with "too many connections" -- not just SSE viewers.
@@ -455,4 +427,3 @@ def get_pubsub_client() -> Optional[redis.Redis]:
     except Exception as e:
         logger.error("pubsub_pool_connection_failed", extra={"error": str(e)})
         return None
-

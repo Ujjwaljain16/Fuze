@@ -24,10 +24,6 @@ def bookmarks_page(user_id: int, page, per_page, search, category) -> str:
     return f"bookmarks:{user_id}:{page}:{per_page}:{search}:{category}"
 
 
-def bookmarks_list(user_id: int) -> str:
-    return f"bookmarks:{user_id}:list"
-
-
 def bookmarks_pattern(user_id: int) -> str:
     return f"bookmarks:{user_id}:*"
 

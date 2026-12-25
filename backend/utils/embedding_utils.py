@@ -204,12 +204,3 @@ def calculate_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
     except Exception as e:
         logger.error("error_calculating_cosine_similarity", extra={"error": str(e)})
         return 0.0
-
-
-def is_embedding_available() -> bool:
-    """Check if proper embedding model is available (not fallback)."""
-    try:
-        model = get_embedding_model()
-        return model is not None and not getattr(model, 'is_fallback_model', False)
-    except Exception:
-        return False

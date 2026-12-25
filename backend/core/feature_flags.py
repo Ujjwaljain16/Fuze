@@ -25,8 +25,6 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 # Env-var defaults — these are the fallback values when Redis is unavailable
 # or has no record of a flag.
-# Note: Several of these flags are classified as [RESERVED] as they are read
-# primarily from UnifiedConfig rather than this dynamic Redis feature flag.
 # ---------------------------------------------------------------------------
 _ENV_DEFAULTS: Dict[str, bool] = {
     # The only flag read at runtime (blueprints/auth.py). Static settings live in UnifiedConfig.
@@ -163,72 +161,3 @@ def is_enabled(flag_name: str, user_id: Optional[int] = None) -> bool:
         _LOCAL_CACHE[cache_key] = (result, now + _CACHE_TTL_SECONDS)
     _emit_metric(result)
     return result
-
-
-def set_flag(
-    flag_name: str,
-    enabled: bool,
-    percentage: int = 100,
-    description: str = "",
-) -> bool:
-    """
-    Write or update a feature flag in Redis.
-    percentage: 0–100 — percentage of users to receive the flag when enabled=True.
-    Returns True on success, False if Redis unavailable.
-    """
-    try:
-        r = _get_redis()
-        if r is None:
-            logger.error("feature_flag_set_redis_unavailable", extra={"flag": flag_name})
-            return False
-
-        redis_key = f"{_REDIS_KEY_PREFIX}{flag_name}"
-        pct = max(0, min(100, percentage))
-        r.hset(redis_key, mapping={
-            "enabled": "1" if enabled else "0",
-            "pct": str(pct),
-            "description": description,
-            "updated_at": str(time.time()),
-        })
-
-        # Invalidate local cache for this flag (all user_id variants)
-        _invalidate_local_cache(flag_name)
-
-        logger.info(
-            "feature_flag_updated",
-            extra={"flag": flag_name, "enabled": enabled, "pct": pct},
-        )
-        return True
-    except Exception as exc:
-        logger.error("feature_flag_set_error", extra={"flag": flag_name, "error": str(exc)})
-        return False
-
-
-def get_flag_info(flag_name: str) -> Dict[str, Any]:
-    """Return current flag state from Redis, or env-var default if Redis unavailable."""
-    data = _read_from_redis(flag_name)
-    if data:
-        return {
-            "flag": flag_name,
-            "source": "redis",
-            "enabled": data.get("enabled", "0") in ("1", "true"),
-            "pct": int(data.get("pct", "100")),
-            "description": data.get("description", ""),
-            "updated_at": data.get("updated_at", ""),
-        }
-    return {
-        "flag": flag_name,
-        "source": "env_default",
-        "enabled": _ENV_DEFAULTS.get(flag_name, False),
-        "pct": 100,
-        "description": "env-var fallback",
-        "updated_at": "",
-    }
-
-
-def _invalidate_local_cache(flag_name: str) -> None:
-    """Remove all local cache entries for a given flag_name."""
-    with _CACHE_LOCK:
-        keys_to_delete = [k for k in _LOCAL_CACHE if k.startswith(f"{flag_name}:")]
-        for k in keys_to_delete:
-            del _LOCAL_CACHE[k]

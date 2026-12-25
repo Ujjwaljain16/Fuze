@@ -8,7 +8,7 @@ def test_user_invalidation_clears_the_keys_readers_use(patch_redis_for_tests):
     from services.cache_invalidation_service import CacheInvalidationService
     fake = patch_redis_for_tests
     for key in (cache_keys.profile(5), cache_keys.dashboard_summary(5), cache_keys.dashboard_stats(5),
-                cache_keys.bookmarks_page(5, 1, 20, '', ''), cache_keys.bookmarks_list(5),
+                cache_keys.bookmarks_page(5, 1, 20, '', ''),
                 cache_keys.projects_page(5, 1, 10, True), cache_keys.profile(6)):
         fake.store[key] = {'cached': True}
     with patch('utils.content_version.bump_content_version'):

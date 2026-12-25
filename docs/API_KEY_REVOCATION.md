@@ -158,23 +158,6 @@ manager.revoke_api_key("AIza...", user_id=123)
 
 # Check if revoked
 is_revoked = manager.is_api_key_revoked("AIza...")  # True
-
-# Check stats
-count = manager.get_revoked_count()
-print(f"{count} keys currently revoked")
-```
-
-### For Production Monitoring
-
-```python
-# Add to health check endpoint
-@app.route('/health')
-def health():
-    manager = get_revocation_manager()
-    return {
-        'revoked_keys_count': manager.get_revoked_count(),
-        'redis_connected': manager.redis_cache.connected
-    }
 ```
 
 ---

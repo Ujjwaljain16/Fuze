@@ -242,39 +242,6 @@ def enqueue_bookmarks_bulk(items) -> int:
     return len(jobs)
 
 
-def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Get status of a job safely without exposing sensitive stack trace info or massive payloads.
-    """
-    conn = get_redis_connection()
-    if not conn or not job_id:
-        return None
-
-    try:
-        job = Job.fetch(job_id, connection=conn)
-        failed_reason = None
-        if job.is_failed and job.exc_info:
-            lines = str(job.exc_info).strip().splitlines()
-            failed_reason = lines[-1] if lines else "Task execution failed"
-
-        result_summary = None
-        if job.result:
-            result_summary = str(job.result)[:200]
-
-        return {
-            'id': job.id,
-            'status': job.get_status(),
-            'created_at': job.created_at.isoformat() if job.created_at else None,
-            'started_at': job.started_at.isoformat() if job.started_at else None,
-            'ended_at': job.ended_at.isoformat() if job.ended_at else None,
-            'result_summary': result_summary,
-            'failed_reason': failed_reason
-        }
-    except Exception as e:
-        logger.error("rq_job_status_fetch_failed", extra={"job_id": job_id, "error": str(e)})
-        return None
-
-
 def enqueue_project_ml_job(
     project_id: int,
     user_id: int,

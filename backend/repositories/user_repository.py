@@ -51,20 +51,6 @@ class UserRepository:
 
         return self.session.query(User).filter(func.lower(User.username) == clean_id).first()
 
-    def is_email_available(self, email: str) -> bool:
-        """Check email availability using EXISTS-like first() check instead of COUNT(*)"""
-        clean_email = self._normalize(email)
-        if not clean_email:
-            return False
-        return self.session.query(User.id).filter(func.lower(User.email) == clean_email).first() is None
-
-    def is_username_available(self, username: str) -> bool:
-        """Check username availability using EXISTS-like first() check instead of COUNT(*)"""
-        clean_username = self._normalize(username)
-        if not clean_username:
-            return False
-        return self.session.query(User.id).filter(func.lower(User.username) == clean_username).first() is None
-
     def get_existing_usernames(self, candidate_usernames: List[str]) -> Set[str]:
         """
         Batch query to check which candidate usernames already exist in the DB.

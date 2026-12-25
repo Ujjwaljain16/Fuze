@@ -137,13 +137,11 @@ def test_unhandled_exception_is_500_envelope(client, auth_headers, monkeypatch):
 
 
 def test_uncaught_exception_reaches_global_handler(client, auth_headers, monkeypatch):
-    import uow.unit_of_work as unit_of_work
-
     def boom():
         raise RuntimeError('secret detail')
 
     # The bookmark lookup has no try/except of its own, so the error reaches the global handler.
-    monkeypatch.setattr(unit_of_work, 'UnitOfWork', boom)
+    monkeypatch.setattr('blueprints.bookmarks.UnitOfWork', boom)
     body = assert_envelope(client.get('/api/bookmarks/lookup?url=https://e.com/x', headers=auth_headers),
                            500, 'internal_error')
     assert 'secret' not in body['message']

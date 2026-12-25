@@ -154,49 +154,6 @@ class APIKeyRevocationManager:
             logger.exception("api_key_unrevocation_failed")
             return False
 
-    def clear_all_revocations(self, confirm: bool = False) -> bool:
-        """
-        Clear all revoked keys (admin function, requires explicit confirm=True).
-
-        Returns:
-            True if successful, False otherwise
-        """
-        if not confirm:
-            logger.error("clear_all_revocations_blocked_missing_confirmation")
-            return False
-
-        if not self.redis_cache or not self.redis_cache.connected:
-            return False
-
-        try:
-            client = self.redis_cache.redis_client
-            cleared = 0
-            batch = []
-            for key in client.scan_iter(match=f"{self.REVOCATION_KEY_PREFIX}*", count=SCAN_COUNT):
-                batch.append(key)
-                if len(batch) >= SCAN_COUNT:
-                    cleared += client.delete(*batch) or 0
-                    batch = []
-            if batch:
-                cleared += client.delete(*batch) or 0
-            logger.warning("all_revocations_cleared", extra={"cleared_count": cleared})
-            return True
-        except Exception:
-            logger.exception("clear_revocations_failed")
-            return False
-
-    def get_revoked_count(self) -> int:
-        """Count the number of active revoked keys in Redis."""
-        try:
-            if not self.redis_cache or not getattr(self.redis_cache, 'connected', False):
-                return 0
-            # A set: SCAN may return a key more than once.
-            return len(set(self.redis_cache.redis_client.scan_iter(
-                match=f"{self.REVOCATION_KEY_PREFIX}*", count=SCAN_COUNT)))
-        except Exception:
-            logger.exception("get_revoked_count_failed")
-            return 0
-
 
 # Global instance (initialized when needed)
 _revocation_manager: Optional[APIKeyRevocationManager] = None

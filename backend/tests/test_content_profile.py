@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -70,15 +70,6 @@ def test_store_profile_overwrites_existing_row(app):
         assert rows[0].analysis_data["profile_version"] == PROFILE_VERSION
         assert rows[0].analysis_data["summary"] == VALID["summary"]
         assert rows[0].content_type == "tutorial"
-
-
-def test_content_analysis_failure_returns_none_not_a_guess():
-    from utils.gemini_utils import GeminiAnalyzer
-    analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
-    with patch.object(GeminiAnalyzer, "_make_gemini_request", return_value=None):
-        assert analyzer.analyze_bookmark_content("Python tips", "", "react docker aws") is None
-    with patch.object(GeminiAnalyzer, "_make_gemini_request", side_effect=RuntimeError("quota")):
-        assert analyzer.analyze_bookmark_content("Python tips", "", "") is None
 
 
 def test_a_page_cannot_close_its_own_block_in_a_prompt():

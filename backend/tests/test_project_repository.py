@@ -39,16 +39,6 @@ def test_project_repository_ownership_scoping(test_user, app):
         t_unowned = repo.get_task_by_id(task.id, user_id=99999)
         assert t_unowned is None
 
-        # 4. Fetch subtask by ID with OTHER user ownership check (should return None!)
-        st_unowned = repo.get_subtask_by_id(subtask.id, user_id=99999)
-        assert st_unowned is None
-
-        # 5. Fetch project with tasks eagerly loaded
-        p_loaded = repo.get_by_id_with_tasks(project.id, test_user['id'])
-        assert p_loaded is not None
-        assert len(p_loaded.tasks) == 1
-        assert len(p_loaded.tasks[0].subtasks) == 1
-
 
 @pytest.mark.unit
 @pytest.mark.requires_db

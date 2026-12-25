@@ -74,7 +74,6 @@ class TestCacheInvalidationService:
         
         # Mock the redis_cache methods that are actually used
         mock_redis_cache.invalidate_recommendation_cache.return_value = True
-        mock_redis_cache.delete_keys_pattern.return_value = 0
         
         # Mock the database operations to avoid actual DB calls
         mock_app.app_context.return_value.__enter__ = Mock(return_value=None)
@@ -98,10 +97,8 @@ class TestCacheInvalidationService:
         from services.cache_invalidation_service import cache_invalidator
         
         # Mock the redis_cache methods that are actually used
-        mock_redis_cache.invalidate_user_bookmarks.return_value = True
         mock_redis_cache.invalidate_recommendation_cache.return_value = True
         mock_redis_cache.invalidate_analysis_cache.return_value = True
-        mock_redis_cache.delete_keys_pattern.return_value = 0
         
         result = cache_invalidator.invalidate_user_cache(1)
         

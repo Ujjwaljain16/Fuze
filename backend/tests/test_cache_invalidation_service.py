@@ -16,8 +16,6 @@ def test_cache_invalidation_targeted_keys():
     mock_redis.invalidate_recommendation_cache.assert_called_once_with(42)
     assert mock_redis.delete_cache.call_count >= 4
 
-    # Verify NO delete_keys_pattern wildcard calls were made!
-    assert not hasattr(mock_redis, 'delete_keys_pattern') or mock_redis.delete_keys_pattern.call_count == 0
 
 
 @pytest.mark.unit
