@@ -158,7 +158,7 @@ def register():
                 return error_response('account_exists', 'An account already exists with those credentials.', 409, **extra)
 
             if uow.users.get_by_email(email):
-                logger.info(f"Register blocked — email exists: {email[:3]}***")
+                logger.info("register_blocked_email_exists")
                 return error_response('account_exists', 'An account already exists with those credentials.', 409)
 
             try:

@@ -53,3 +53,10 @@ def test_the_live_stream_accepts_an_access_token_or_a_single_use_ticket(client, 
         with client.get('/api/realtime/stream?ticket=t-123') as response:
             assert response.status_code == 200
     consume.assert_called_once_with('t-123')
+
+
+def test_a_token_with_accents_is_refused_not_an_error(client, monkeypatch):
+    monkeypatch.setenv('INTERNAL_HEALTH_TOKEN', 'right')
+    monkeypatch.setenv('METRICS_AUTH_TOKEN', 'right')
+    assert client.get('/api/health/queue', headers={'X-Internal-Token': 'caf\xe9'}).status_code == 404
+    assert client.get('/metrics', headers={'Authorization': 'Bearer caf\xe9'}).status_code == 401

@@ -91,7 +91,7 @@ def prometheus_metrics():
         return error_response('not_found', 'Not found', 404)
     auth_header = request.headers.get('Authorization', '')
     provided = auth_header.removeprefix('Bearer ').strip()
-    if not hmac.compare_digest(provided, metrics_token):
+    if not _same_token(provided, metrics_token):
         return error_response('unauthorized', 'Unauthorized', 401)
 
     output, content_type = get_metrics_output()
@@ -102,10 +102,14 @@ def prometheus_metrics():
     return Response(output, mimetype=content_type)
 
 
+def _same_token(provided: str, expected: str) -> bool:
+    return hmac.compare_digest(provided.encode(), expected.encode())  # as text it raises on non-ASCII input
+
+
 def _internal_caller() -> bool:
     """Operational detail (queue depth, cache stats) only for callers holding INTERNAL_HEALTH_TOKEN."""
     internal_token = os.environ.get('INTERNAL_HEALTH_TOKEN')
-    return bool(internal_token) and hmac.compare_digest(request.headers.get('X-Internal-Token', ''), internal_token)
+    return bool(internal_token) and _same_token(request.headers.get('X-Internal-Token', ''), internal_token or '')
 
 
 def _database_ok() -> bool:
