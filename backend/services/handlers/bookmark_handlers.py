@@ -1,5 +1,6 @@
 from core.events import BookmarkCreated
 from core.logging_config import get_logger
+from services import task_queue
 
 logger = get_logger(__name__)
 
@@ -21,8 +22,7 @@ def handle_bookmark_created(event: BookmarkCreated):
         return
 
     try:
-        from blueprints.bookmarks import process_bookmark_content_async
-        process_bookmark_content_async(event.bookmark_id, event.url, event.user_id)
+        task_queue.process_bookmark_content_async(event.bookmark_id, event.url, event.user_id)
     except Exception as e:
         logger.exception(
             "bookmark_async_dispatch_failed",

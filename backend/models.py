@@ -1,5 +1,7 @@
+from typing import TYPE_CHECKING, Any
+
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import Column, Integer, BigInteger, String, DateTime, Text, ForeignKey, func, UniqueConstraint, JSON, Boolean
+from sqlalchemy import Integer, BigInteger, String, DateTime, Text, ForeignKey, func, UniqueConstraint, JSON, Boolean
 from sqlalchemy import Computed, DDL, text
 from sqlalchemy.dialects.postgresql import TEXT, JSONB, TSVECTOR
 from sqlalchemy.ext.compiler import compiles
@@ -8,6 +10,12 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import event
 from sqlalchemy.orm import backref, column_property, relationship
 from core.logging_config import get_logger
+
+if TYPE_CHECKING:
+    # On a loaded row an attribute is the value itself (an int, a str), not the Column a checker sees here.
+    Column: Any
+else:
+    from sqlalchemy import Column
 
 logger = get_logger(__name__)
 
@@ -194,12 +202,6 @@ def _skip_postgres_only_columns(element, compiler, **kw):
 event.listen(SavedContent.__table__, 'before_create',
              DDL('CREATE EXTENSION IF NOT EXISTS pg_trgm').execute_if(dialect='postgresql'))
 
-
-
-def processed_bookmark_clause():
-    """A bookmark is processed once its content is fetched and it is embedded: searchable.
-    The dashboard and the stats endpoint both count successes with this, so they agree."""
-    return (SavedContent.scrape_status == 'SUCCESS') & (SavedContent.embedding_status == 'SUCCESS')
 
 class ContentChunk(Base):
     """A passage of a bookmark (kind='passage') or its embedded content profile (kind='profile')."""

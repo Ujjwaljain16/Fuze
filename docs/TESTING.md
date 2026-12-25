@@ -164,7 +164,7 @@ python scripts/e2e_smoke_test.py --base-url http://localhost:5000
 
 A successful Backend CI run on `main` is what triggers the Hugging Face deploy.
 
-**Frontend CI** (`.github/workflows/frontend-ci.yml`): Node 20; fails on high-severity
+**Frontend CI** (`.github/workflows/frontend-ci.yml`): Node 22; fails on high-severity
 advisories in production dependencies, on any ESLint error or warning, on failing unit
 tests (`npm test -- --run`), and on a broken production build.
 

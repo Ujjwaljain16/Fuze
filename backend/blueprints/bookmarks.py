@@ -1,97 +1,48 @@
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from models import db, SavedContent, Project, processed_bookmark_clause
+from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import scrape_url_summary
-from urllib.parse import urlparse, urlunparse
+from services import task_queue
+from services.bookmark_saving import save_page
+from services.bookmark_service import BookmarkService
+from services.cache_invalidation_service import cache_invalidator
+from uow.unit_of_work import UnitOfWork
 from core import cache_keys
 from utils.redis_utils import redis_cache
-from middleware.security_middleware import validate_request_data, sanitize_string
+from middleware.rate_limiting import limiter
+from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
 import re
-import traceback
-from datetime import datetime, timedelta
 from utils.timefmt import iso_utc
+from utils.urls import MAX_URL_BYTES, normalize_url, url_too_long
 
 logger = logging.getLogger(__name__)
 
 bookmarks_bp = Blueprint('bookmarks', __name__, url_prefix='/api/bookmarks')
 
-TRACKING_PARAMS = {'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
-                   'fbclid', 'gclid', 'ref', 'source', 'campaign'}
-
-
-# The (user_id, url) unique index is a B-tree, whose entries must fit in about a third of a page
-# (~2.7 KB); a longer URL makes the INSERT fail. 2048 bytes covers every URL browsers accept.
-MAX_URL_BYTES = 2048
 MAX_IMPORT_ITEMS = 5000  # the extension imports 1000 at a time by default
 MAX_PER_PAGE = 100
 
 
-def url_too_long(url: str) -> bool:
-    return len(url.encode('utf-8')) > MAX_URL_BYTES
-
-
-def normalize_url(url):
-    """Canonical form used to compare URLs: same resource -> same string.
-
-    Lowercases scheme and host, drops the fragment, tracking params and a trailing
-    path slash, and sorts the remaining query params. Params that identify the
-    resource (YouTube ?v=, HN ?id=) are kept, so different resources stay different.
-    """
+def url_error(url):
+    """The 400 response for a URL that can't be bookmarked, or None when it is fine."""
     if not url:
-        return url
-    parsed = urlparse(url.strip())
-    params = [p for p in parsed.query.split('&') if p and p.split('=')[0].lower() not in TRACKING_PARAMS]
-    return urlunparse((
-        parsed.scheme.lower(),
-        parsed.netloc.lower(),
-        parsed.path.rstrip('/'),
-        parsed.params,
-        '&'.join(sorted(params)),
-        '',
-    ))
+        return error_response('url_required', 'URL is required', 400)
+    if not is_web_url(url):
+        return error_response('invalid_url', 'Enter a full web address starting with http:// or https://', 400)
+    if url_too_long(url):
+        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    return None
 
 
-def is_duplicate_url(service, url, user_id):
-    """Return (existing_bookmark, 'exact' | 'normalized') if the user already saved this resource."""
-    existing_exact = service.get_bookmark_by_url(user_id, url)
-    if existing_exact:
-        return existing_exact, 'exact'
-
-    # Stored URLs are kept as the user saved them, so gather the bookmarks on the same
-    # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
-    normalized_url = normalize_url(url)
-    parsed = urlparse(normalized_url)
-    from utils.query_sanitizer import sanitize_like_query
-    safe_domain_path = sanitize_like_query(f"{parsed.scheme}://{parsed.netloc}{parsed.path}")
-    for bookmark in service.uow.bookmarks.get_similar_by_domain_path(user_id, safe_domain_path):
-        if normalize_url(bookmark.url) == normalized_url:
-            return bookmark, 'normalized'
-
-    return None, None
-
-def process_bookmark_content_async(bookmark_id: int, url: str, user_id: int) -> bool:
-    """
-    Enqueue bookmark processing. Called after the bookmark is committed, so it never raises:
-    the save already succeeded, and raising here turned a saved bookmark into a 500. When the
-    queue is unreachable the bookmark stays PENDING and the pipeline reconciler enqueues it.
-    """
-    from services.task_queue import enqueue_bookmark_processing, is_rq_available
-
-    if not is_rq_available() or not enqueue_bookmark_processing(bookmark_id, url, user_id):
-        logger.warning(f"Bookmark {bookmark_id} not enqueued now; the reconciler will pick it up")
-        return False
-    return True
-
-
-# Rules for the fields of `captured` (page content sent by the extension). Page text and HTML
-# legitimately contain SQL keywords and script tags; they are only parsed, never executed or served.
+# Rules for the fields of `captured` (page content sent by the extension), which has its own size
+# limits. Page text and HTML are only parsed, never executed or served.
 CAPTURE_FIELD_RULES = {
-    'text': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},
-    'html': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},
-    'canonical_url': {'check_sql_injection': False},
+    'text': {'max_string_length': None},
+    'html': {'max_string_length': None},
 }
 
 
@@ -116,288 +67,60 @@ def _captured_document(data, url, title):
         return None, None
 
 
-def _request_embedding(bookmark_id: int, user_id: int) -> None:
-    """After storing captured content: embed it now, or leave it to the reconciler."""
+def _save_response(data, tags=None, category='other', refetch_duplicate=False):
+    """Save the page a request describes, and answer it."""
+    user_id = int(get_jwt_identity())
+    url = sanitize_string(data.get('url'))
+    title = sanitize_string(data.get('title'))
+    if (invalid := url_error(url)):
+        return invalid
+    captured, error = _captured_document(data, url, title)
+    if error:
+        return error
+
     try:
-        from services.pipeline_orchestrator import PipelineOrchestrator
-        PipelineOrchestrator().request_embedding(bookmark_id, user_id)
-    except Exception as e:
-        logger.warning(f"Embedding for bookmark {bookmark_id} not requested now: {e}")
+        page = save_page(user_id, url, title=title, notes=sanitize_string(data.get('description')), tags=tags,
+                         category=category, captured=captured, refetch_duplicate=refetch_duplicate)
+    except IntegrityError:
+        logger.exception(f"Bookmark insert failed for user {user_id} with no existing row")
+        return error_response('insert_conflict_unresolved', 'Failed to save bookmark', 500)
+
+    duplicate = page.duplicate_type is not None
+    body = {
+        'message': 'Bookmark updated' if duplicate else 'Bookmark saved',
+        'bookmark': {'id': page.id, 'url': page.url},
+        'wasDuplicate': duplicate,
+        'contentCaptured': page.content_captured,
+    }
+    if duplicate:
+        body['duplicateType'] = page.duplicate_type
+    if not duplicate or refetch_duplicate:
+        body['processing'] = 'background'
+    return jsonify(body), 200 if duplicate else 201
+
 
 @bookmarks_bp.route('/quick-save', methods=['POST'])
 @jwt_required()
-@validate_request_data(
-    required_fields=['url'],
-    field_rules={
-        'url': {'check_sql_injection': False},
-        'title': {'check_sql_injection': False},
-        'description': {'check_sql_injection': False},
-        **CAPTURE_FIELD_RULES,
-    }
-)
+@validate_request_data(required_fields=['url'], field_rules=CAPTURE_FIELD_RULES)
 def quick_save_bookmark():
-    """
-    Quick save endpoint: Save bookmark immediately with minimal data,
-    then process content extraction, embedding, and analysis in background.
-    Returns immediately so user can return to previous app.
-    """
-    user_id = int(get_jwt_identity())
-    data = request.get_json()
-    
-    url = sanitize_string(data.get('url')) if data.get('url') else None
-    title = sanitize_string(data.get('title', ''))
-    description = sanitize_string(data.get('description', ''))
-    
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    """Save from the phone's share sheet or the extension. A page saved before is fetched again."""
+    return _save_response(json_object(), refetch_duplicate=True)
 
-    captured_doc, error = _captured_document(data, url.strip(), title)
-    if error:
-        return error
-    captured_stored = False
-
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
-    from services.captured_content import capture_replaces, store_captured_document
-
-    try:
-        with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            existing_bookmark, duplicate_type = is_duplicate_url(service, url, user_id)
-
-            if existing_bookmark:
-                # Update existing bookmark with new title/description if provided
-                if title:
-                    existing_bookmark.title = title.strip()
-                if description:
-                    existing_bookmark.notes = description.strip()
-                if captured_doc is not None and capture_replaces(existing_bookmark, captured_doc):
-                    store_captured_document(uow, existing_bookmark, captured_doc)
-                    captured_stored = True
-
-                existing_bookmark_id = existing_bookmark.id
-                existing_bookmark_url = existing_bookmark.url
-                uow.flush()
-            else:
-                existing_bookmark_id = None
-                
-                # Ensure title is not empty
-                if not title or not title.strip():
-                    title = 'Untitled Bookmark'
-                
-                # Truncate title if needed
-                final_title = title.strip() if title else 'Untitled Bookmark'
-                if len(final_title) > 200:
-                    truncated = final_title[:197]
-                    last_space = truncated.rfind(' ')
-                    if last_space > 150:
-                        final_title = truncated[:last_space] + "..."
-                    else:
-                        final_title = truncated + "..."
-                
-                # Save bookmark immediately with minimal data
-                new_bm = service.create_bookmark(
-                    user_id=user_id,
-                    url=url.strip(),
-                    title=final_title,
-                    notes=description.strip() if isinstance(description, str) else '',
-                    content_captured=captured_doc is not None
-                )
-                if captured_doc is not None:
-                    store_captured_document(uow, new_bm, captured_doc)
-                    captured_stored = True
-                new_bm_id = new_bm.id
-    except IntegrityError:
-        with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            existing_bm = service.get_bookmark_by_url(user_id, url.strip())
-            existing_bm_id = existing_bm.id if existing_bm else None
-            existing_bm_url = existing_bm.url if existing_bm else url.strip()
-        return jsonify({
-            'message': 'Bookmark updated',
-            'bookmark': {'id': existing_bm_id, 'url': existing_bm_url},
-            'wasDuplicate': True,
-            'duplicateType': 'exact',
-            'processing': 'background'
-        }), 200
-            
-    # Outside UoW block: Side effects
-    if existing_bookmark_id:
-        # Invalidate caches
-        from services.cache_invalidation_service import cache_invalidator
-        cache_invalidator.after_content_update(existing_bookmark_id, user_id)
-        
-        if captured_stored:
-            _request_embedding(existing_bookmark_id, user_id)
-        elif captured_doc is None:
-            # Still trigger background processing in case content needs updating. With a capture
-            # in hand there is nothing to fetch: either it was stored or what is stored is better.
-            process_bookmark_content_async(existing_bookmark_id, existing_bookmark_url, user_id)
-
-        return jsonify({
-            'message': 'Bookmark updated',
-            'bookmark': {'id': existing_bookmark_id, 'url': existing_bookmark_url},
-            'wasDuplicate': True,
-            'duplicateType': duplicate_type,
-            'processing': 'background',
-            'contentCaptured': captured_stored
-        }), 200
-    
-    else:
-        # Invalidate caches
-        from services.cache_invalidation_service import cache_invalidator
-        cache_invalidator.after_content_save(new_bm_id, user_id)
-        redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-        if captured_stored:
-            _request_embedding(new_bm_id, user_id)
-
-        return jsonify({
-            'message': 'Bookmark saved',
-            'bookmark': {'id': new_bm_id, 'url': url.strip()},
-            'processing': 'background',
-            'wasDuplicate': False,
-            'contentCaptured': captured_stored
-        }), 201
 
 @bookmarks_bp.route('', methods=['POST'])
 @jwt_required()
-@validate_request_data(
-    required_fields=['url'],
-    field_rules={
-        'url': {'check_sql_injection': False},  # URLs can contain SQL keywords legitimately
-        'extracted_text': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},  # No limits for extracted text
-        'content': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},  # No limits for content
-        **CAPTURE_FIELD_RULES,
-    }
-)
+@validate_request_data(required_fields=['url'], field_rules=CAPTURE_FIELD_RULES)
 def save_bookmark():
-    user_id = int(get_jwt_identity())
-    data = request.get_json()
-    
-    # PRODUCTION OPTIMIZATION: Sanitize input
-    url = sanitize_string(data.get('url')) if data.get('url') else None
-    # PRODUCTION OPTIMIZATION: Sanitize all string inputs
-    title = sanitize_string(data.get('title', ''))
-    description = sanitize_string(data.get('description', ''))  # Keep for API compatibility
-    category = sanitize_string(data.get('category', 'other'))
+    """Save from the form, which can also set tags and a category."""
+    data = json_object()
     tags = data.get('tags', [])
     if isinstance(tags, list):
-        tags = [sanitize_string(tag) if isinstance(tag, str) else tag for tag in tags]
-    
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
-    
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
-    
-    tags_str = ','.join(tags) if isinstance(tags, list) else (tags if isinstance(tags, str) else '')
+        tags = ','.join(tag for tag in map(sanitize_string, tags) if tag)
+    elif not isinstance(tags, str):
+        tags = ''
+    return _save_response(data, tags=tags if 'tags' in data else None,
+                          category=sanitize_string(data.get('category')) or 'other')
 
-    captured_doc, error = _captured_document(data, url.strip(), title)
-    if error:
-        return error
-    captured_stored = False
-    from services.captured_content import capture_replaces, store_captured_document
-
-    with UnitOfWork() as uow:
-        service = BookmarkService(uow)
-        existing_bookmark, duplicate_type = is_duplicate_url(service, url, user_id)
-
-        if existing_bookmark:
-            # Update existing bookmark
-            existing_bookmark.title = title.strip() if title else existing_bookmark.title
-            existing_bookmark.notes = description.strip() if description else existing_bookmark.notes
-            if 'tags' in data:
-                existing_bookmark.tags = tags_str
-            if captured_doc is not None and capture_replaces(existing_bookmark, captured_doc):
-                store_captured_document(uow, existing_bookmark, captured_doc)
-                captured_stored = True
-            # Will commit when UoW exits
-            
-            existing_bookmark_id = existing_bookmark.id
-            existing_bookmark_url = existing_bookmark.url
-            uow.flush()
-            
-    # Outside UoW
-    if existing_bookmark:
-        from services.cache_invalidation_service import cache_invalidator
-        cache_invalidator.after_content_update(existing_bookmark_id, user_id)
-        if captured_stored:
-            _request_embedding(existing_bookmark_id, user_id)
-        return jsonify({
-            'message': 'Bookmark updated',
-            'bookmark': {'id': existing_bookmark_id, 'url': existing_bookmark_url},
-            'wasDuplicate': True,
-            'duplicateType': duplicate_type,
-            'contentCaptured': captured_stored
-        }), 200
-    
-    # Ensure title is not empty
-    if not title or not title.strip():
-        title = 'Untitled Bookmark'
-    
-    final_title = title.strip()
-    if len(final_title) > 200:
-        truncated = final_title[:197]
-        last_space = truncated.rfind(' ')
-        if last_space > 150:
-            final_title = truncated[:last_space] + "..."
-        else:
-            final_title = truncated + "..."
-    
-    try:
-        with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            new_bm = service.create_bookmark(
-                user_id=user_id,
-                url=url.strip(),
-                title=final_title,
-                notes=description.strip() if isinstance(description, str) else '',
-                tags=tags_str,
-                category=category,
-                content_captured=captured_doc is not None
-            )
-            if captured_doc is not None:
-                store_captured_document(uow, new_bm, captured_doc)
-                captured_stored = True
-            new_bm_id = new_bm.id
-            new_bm_url = new_bm.url
-    except IntegrityError:
-        # Only a unique-constraint violation (a genuine insert race with another
-        # concurrent request for the same URL, since is_duplicate_url() already
-        # checked above) is a legitimate "someone else just created it" case.
-        with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            existing_bm = service.get_bookmark_by_url(user_id, url.strip())
-        if not existing_bm:
-            # The insert failed but no matching row exists either -- this is a
-            # real failure, not a race, so don't lie to the client with a 200.
-            logger.error(f"Bookmark insert failed with IntegrityError but no existing row found for user {user_id}, url {url.strip()}")
-            return error_response('insert_conflict_unresolved', 'Failed to save bookmark', 500)
-        return jsonify({
-            'message': 'Bookmark updated',
-            'bookmark': {'id': existing_bm.id, 'url': existing_bm.url},
-            'wasDuplicate': True,
-            'processing': 'background'
-        }), 200
-
-    # Post-commit: Cache invalidation
-    from services.cache_invalidation_service import cache_invalidator
-    cache_invalidator.after_content_save(new_bm_id, user_id)
-    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-    if captured_stored:
-        _request_embedding(new_bm_id, user_id)
-
-    return jsonify({
-        'message': 'Bookmark saved',
-        'bookmark': {'id': new_bm_id, 'url': new_bm_url},
-        'processing': 'background',
-        'wasDuplicate': False,
-        'contentCaptured': captured_stored
-    }), 201
 
 IMPORT_INSERT_CHUNK = 200
 
@@ -410,7 +133,6 @@ def _insert_import_rows(rows, skip_reasons):
     user's bookmarks, or any other bad row) it is retried one row per savepoint, so only
     the bad rows are lost. Returns [(id, url)] for the rows that were saved.
     """
-    from uow.unit_of_work import UnitOfWork
 
     inserted = []
     with UnitOfWork() as uow:
@@ -443,14 +165,15 @@ def _insert_import_rows(rows, skip_reasons):
 
 @bookmarks_bp.route('/import', methods=['POST'])
 @jwt_required()
+@limiter.limit("30 per minute")
 def bulk_import_bookmarks():
     """Bulk import bookmarks from Chrome extension (optimized with Redis and progress tracking)"""
     user_id = int(get_jwt_identity())
-    logger.info(f"[IMPORT] Starting bulk import for user {user_id} - received {len(request.get_json()) if isinstance(request.get_json(), list) else 0} bookmarks")
-    data = request.get_json()
+    data = request.get_json(silent=True)
 
     if not isinstance(data, list):
         return error_response('invalid_import_payload', 'Expected array of bookmarks', 400)
+    logger.info(f"[IMPORT] Starting bulk import for user {user_id} - received {len(data)} bookmarks")
     if len(data) > MAX_IMPORT_ITEMS:
         return error_response('import_too_large', f'Import at most {MAX_IMPORT_ITEMS} bookmarks per request', 413)
 
@@ -484,8 +207,6 @@ def bulk_import_bookmarks():
             # Fallback to database query
             logger.debug(f"Loading bookmarks from database for user {user_id}")
 
-            from uow.unit_of_work import UnitOfWork
-            from services.bookmark_service import BookmarkService
 
             with UnitOfWork() as uow:
                 service = BookmarkService(uow)
@@ -506,9 +227,14 @@ def bulk_import_bookmarks():
                 skipped_count += 1
                 continue
 
+            if any(not isinstance(bm_data.get(key), (str, type(None))) for key in ('url', 'title', 'category')):
+                skipped_count += 1
+                skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
+                continue
+
             url = (bm_data.get('url') or '').strip()
             title = (bm_data.get('title') or '').strip() or 'Untitled Bookmark'
-            category = bm_data.get('category', 'other')
+            category = bm_data.get('category') or 'other'
 
             if not url:
                 skipped_count += 1
@@ -519,21 +245,10 @@ def bulk_import_bookmarks():
                 skip_reasons['url_too_long'] = skip_reasons.get('url_too_long', 0) + 1
                 continue
 
-            invalid_schemes = ['javascript:', 'chrome://', 'chrome-extension://', 'file://', 'about:', 'data:', 'mailto:', 'tel:']
-            if any(url.lower().startswith(s) for s in invalid_schemes):
+            if not is_web_url(url):
                 skipped_count += 1
-                skip_reasons['invalid_scheme'] = skip_reasons.get('invalid_scheme', 0) + 1
-                continue
-
-            try:
-                parsed = urlparse(url)
-                if not parsed.scheme or not parsed.netloc:
-                    skipped_count += 1
-                    skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
-                    continue
-            except Exception:
-                skipped_count += 1
-                skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
+                reason = 'invalid_scheme' if re.match(r'[a-z][a-z0-9+.-]*:', url, re.I) else 'invalid_format'
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
                 continue
 
             norm_url = normalize_url(url)
@@ -568,13 +283,12 @@ def bulk_import_bookmarks():
             if not enqueued:
                 for bm_id, bm_url in created_ids_urls:
                     try:
-                        process_bookmark_content_async(bm_id, bm_url, user_id)
+                        task_queue.process_bookmark_content_async(bm_id, bm_url, user_id)
                     except Exception as enqueue_err:
                         logger.warning(f"Could not enqueue bulk processing for bookmark {bm_id}: {enqueue_err}")
 
             redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-            from blueprints.recommendations import invalidate_user_recommendations
-            invalidate_user_recommendations(user_id)
+            cache_invalidator.invalidate_recommendation_cache(user_id)
 
         progress.update({
             'processed': total_count,
@@ -617,8 +331,6 @@ def list_bookmarks():
     
     # Build query - SECURITY: Always filter by user_id
     # PRODUCTION OPTIMIZATION: Use eager loading to prevent N+1 queries
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -669,8 +381,6 @@ def delete_bookmark(bookmark_id):
     # PRODUCTION OPTIMIZATION: Invalidate query cache before deletion
     redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
     
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -685,7 +395,6 @@ def delete_bookmark(bookmark_id):
         service.delete_bookmark(bm)
         
     # Invalidate caches using comprehensive cache invalidation service (outside UoW)
-    from services.cache_invalidation_service import cache_invalidator
     cache_invalidator.after_content_delete(bookmark_id_for_cache, user_id_for_cache)
     
     return jsonify({'message': 'Bookmark deleted'}), 200
@@ -701,8 +410,6 @@ def delete_bookmark_by_url(url):
     user_id = int(get_jwt_identity())
     decoded_url = re.sub(r'^(https?):/(?!/)', r'\1://', url)
 
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -717,7 +424,6 @@ def delete_bookmark_by_url(url):
         service.delete_bookmark(bm)
         
     # Invalidate caches using comprehensive cache invalidation service (outside UoW)
-    from services.cache_invalidation_service import cache_invalidator
     cache_invalidator.after_content_delete(bookmark_id_for_cache, user_id_for_cache)
     
     # PRODUCTION OPTIMIZATION: Invalidate query cache for user's bookmarks
@@ -741,8 +447,6 @@ def lookup_bookmark_by_url():
     if url_too_long(url):
         return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
 
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
 
     with UnitOfWork() as uow:
         bm = BookmarkService(uow).get_bookmark_by_url(user_id, url)
@@ -757,20 +461,16 @@ def lookup_bookmark_by_url():
 def check_duplicate():
     """Check if a URL is already bookmarked by the user"""
     user_id = int(get_jwt_identity())
-    data = request.get_json()
+    data = json_object()
     url = data.get('url')
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
     
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
 
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
-        existing_bookmark, duplicate_type = is_duplicate_url(service, url, user_id)
+        existing_bookmark, duplicate_type = service.find_saved_page(user_id, url)
         if existing_bookmark:
             bookmark_data = {
                 'id': existing_bookmark.id,
@@ -814,135 +514,27 @@ def get_import_progress():
 @bookmarks_bp.route('/dashboard/stats', methods=['GET'])
 @jwt_required()
 def get_dashboard_stats():
-    """Get dashboard statistics with historical comparisons for percentage changes"""
-    from utils.redis_utils import redis_cache
-    
-    try:
-        user_id = int(get_jwt_identity())
-        
-        # PRODUCTION OPTIMIZATION: Cache dashboard stats (changes infrequently)
-        cache_key = cache_keys.dashboard_stats(user_id)
-        cached_stats = redis_cache.get(cache_key) if redis_cache else None
-        
-        if cached_stats:
-            return jsonify(cached_stats), 200
-        
-        # Get current date and calculate comparison periods
-        now = datetime.utcnow()
-        week_ago = now - timedelta(days=7)
-        two_weeks_ago = now - timedelta(days=14)
-        month_ago = now - timedelta(days=30)
-        
-        from uow.unit_of_work import UnitOfWork
-        from services.bookmark_service import BookmarkService
-        
+    """The three numbers beside the save form."""
+    user_id = int(get_jwt_identity())
+    cache_key = cache_keys.dashboard_stats(user_id)
+    stats = redis_cache.get_cache(cache_key)
+    if not stats:
         with UnitOfWork() as uow:
-            service = BookmarkService(uow)
-            stats_data = service.get_bookmark_stats(user_id, month_ago, week_ago, two_weeks_ago)
-            
-        # Total Bookmarks - compare current vs 30 days ago
-        total_bookmarks = stats_data['total']
-        bookmarks_month_ago = stats_data['month']
-        
-        bookmarks_change = 0
-        if bookmarks_month_ago > 0:
-            bookmarks_change = ((total_bookmarks - bookmarks_month_ago) / bookmarks_month_ago) * 100
-        elif total_bookmarks > 0:
-            bookmarks_change = 100  # New user, 100% increase
-            
-        # Active Projects - compare current vs 30 days ago (Keep Project queries in blueprint for now)
-        total_projects = Project.query.filter_by(user_id=user_id).count()
-        projects_month_ago = Project.query.filter(
-            Project.user_id == user_id,
-            Project.created_at <= month_ago
-        ).count()
-        
-        projects_change = total_projects - projects_month_ago
-        if projects_month_ago > 0:
-            projects_change_percent = ((total_projects - projects_month_ago) / projects_month_ago) * 100
-            projects_change_display = f"+{projects_change_percent:.0f}%" if projects_change_percent > 0 else f"{projects_change_percent:.0f}%"
-        else:
-            projects_change_display = f"+{projects_change}" if projects_change > 0 else str(projects_change)
-            
-        # Weekly Saves
-        weekly_saves = stats_data['weekly']
-        weekly_change = stats_data['trend']
-        
-        # Success rate: share of bookmarks that are fully processed (same rule as the dashboard)
-        successful_bookmarks = db.session.query(SavedContent).filter(
-            SavedContent.user_id == user_id, processed_bookmark_clause()
-        ).count()
-        
-        success_rate = 0
-        if total_bookmarks > 0:
-            success_rate = (successful_bookmarks / total_bookmarks) * 100
-        
-        # Get previous success rate (30 days ago)
-        successful_bookmarks_month_ago = db.session.query(SavedContent).filter(
-            SavedContent.user_id == user_id, processed_bookmark_clause(),
-            SavedContent.saved_at <= month_ago
-        ).count()
-        
-        success_rate_month_ago = 0
-        if bookmarks_month_ago > 0:
-            success_rate_month_ago = (successful_bookmarks_month_ago / bookmarks_month_ago) * 100
-        
-        success_rate_change = success_rate - success_rate_month_ago
-        
-        # Format changes
-        def format_change(value):
-            if value > 0:
-                return f"+{value:.0f}%"
-            elif value < 0:
-                return f"{value:.0f}%"
-            else:
-                return "0%"
-        
-        stats = {
-            'total_bookmarks': {
-                'value': total_bookmarks,
-                'change': format_change(bookmarks_change),
-                'change_value': bookmarks_change
-            },
-            'active_projects': {
-                'value': total_projects,
-                'change': projects_change_display,
-                'change_value': projects_change
-            },
-            'weekly_saves': {
-                'value': weekly_saves,
-                'change': format_change(weekly_change),
-                'change_value': weekly_change
-            },
-            'success_rate': {
-                'value': round(success_rate, 0),
-                'change': format_change(success_rate_change),
-                'change_value': success_rate_change
-            }
-        }
-        
-        # Cache for 2 minutes (stats don't change frequently)
-        if redis_cache:
-            redis_cache.cache_query_result(cache_key, stats, ttl=120)
-        
-        return jsonify(stats), 200
-        
-    except Exception as e:
-        logger.error(f"Error getting dashboard stats: {e}")
-        logger.error(traceback.format_exc())
-        return error_response('internal_error', 'Failed to load dashboard stats', 500)
+            stats = BookmarkService(uow).get_bookmark_stats(user_id)
+        redis_cache.set_cache(cache_key, stats, ttl=120)
+    return jsonify(stats)
+
 
 @bookmarks_bp.route('/extract-url', methods=['POST'])
 @jwt_required()
+@limiter.limit("20 per minute")
 def extract_url_content():
     """Extract content from a URL for preview purposes"""
-    data = request.get_json()
+    data = json_object()
     url = data.get('url')
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
     
     try:
         scraped = scrape_url_summary(url)
@@ -983,8 +575,6 @@ def extract_url_content():
 @jwt_required()
 def delete_all_bookmarks():
     user_id = int(get_jwt_identity())
-    from uow.unit_of_work import UnitOfWork
-    from services.bookmark_service import BookmarkService
     
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
@@ -992,6 +582,5 @@ def delete_all_bookmarks():
 
     # Synchronously: the import path dedupes against the cached bookmark list, so a re-import
     # right after "delete all" skipped every URL until the cache expired an hour later.
-    from services.cache_invalidation_service import cache_invalidator
     cache_invalidator.invalidate_user_cache(user_id)
     return jsonify({'message': f'Deleted {num_deleted} bookmarks'}), 200 

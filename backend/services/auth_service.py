@@ -12,6 +12,8 @@ from utils.cooperative import run_cpu_bound
 
 logger = get_logger(__name__)
 
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after this
+
 
 class AuthError(Exception):
     """Base exception for authentication errors"""
@@ -64,11 +66,8 @@ class AuthService:
         """Generate memory-hard bcrypt hash"""
         if not password:
             raise ValueError("Password is required")
-        if isinstance(password, str):
-            password = password.encode('utf-8')
-
         salt = bcrypt.gensalt(rounds=self.work_factor)
-        hashed = run_cpu_bound(bcrypt.hashpw, password, salt)
+        hashed = run_cpu_bound(bcrypt.hashpw, password.encode('utf-8'), salt)
         return hashed.decode('utf-8')
 
     def verify_password(self, password_hash: str, password: str) -> bool:
@@ -97,30 +96,6 @@ class AuthService:
     def get_user_for_login(self, identifier: str) -> Optional[User]:
         """Pure persistence lookup for authentication workflows."""
         return self.uow.users.get_by_identifier(identifier)
-
-    def authenticate(self, identifier: str, password: str) -> User:
-        """
-        Verify credentials and enforce account lockout policies.
-        Prevents username enumeration in failure logs.
-        """
-        user = self.uow.users.get_by_identifier(identifier)
-        if not user:
-            logger.warning("auth_failed", extra={"reason": "invalid_credentials"})
-            raise AuthenticationFailed("Invalid credentials")
-
-        # Enforce Account Lockout Policy
-        now = datetime.utcnow()
-        if isinstance(user.account_locked_until, datetime) and user.account_locked_until > now:
-            logger.warning("auth_failed_account_locked", extra={"user_id": getattr(user, 'id', None)})
-            raise AuthenticationFailed("Account is temporarily locked due to failed login attempts. Please try again later.")
-
-        if not self.verify_password(user.password_hash, password):
-            logger.warning("auth_failed", extra={"reason": "invalid_credentials"})
-            self.record_failed_login(user)
-            raise AuthenticationFailed("Invalid credentials")
-
-        self.record_successful_login(user)
-        return user
 
     def register(self, username: str, email: str, password: str) -> User:
         """
@@ -157,6 +132,8 @@ class AuthService:
         """Domain-level password complexity rules"""
         if not password or len(password) < 8:
             return False, 'Password must be at least 8 characters long'
+        if len(password.encode('utf-8')) > MAX_PASSWORD_BYTES:
+            return False, f'Password cannot be longer than {MAX_PASSWORD_BYTES} bytes'
         if not re.search(r'[A-Za-z]', password):
             return False, 'Password must contain at least one letter'
         if not re.search(r'[0-9]', password):

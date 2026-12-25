@@ -15,6 +15,7 @@ on:
       - 'gunicorn.conf.py'
       - 'alembic.ini'
       - '.github/workflows/backend-ci.yml'
+      - '.github/workflows/docker-build.yml'
   pull_request:
     branches: [ main, develop ]
     paths:
@@ -29,12 +30,16 @@ on:
       - 'gunicorn.conf.py'
       - 'alembic.ini'
       - '.github/workflows/backend-ci.yml'
+      - '.github/workflows/docker-build.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  image:
+    uses: ./.github/workflows/docker-build.yml
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -87,7 +92,7 @@ jobs:
         working-directory: backend
         run: ruff check --output-format=github .
 
-      # Checks backend/core and backend/utils; config in backend/mypy.ini.
+      # Checks everything below the routes; config in backend/mypy.ini.
       - name: Type check with mypy
         working-directory: backend
         run: mypy

@@ -3,7 +3,7 @@
  * use the same API calls as before the redesign; results show no match percentage and mark matching sentences.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from 'react-router'
 import { ToastProvider } from '../../contexts/ToastContext'
 
@@ -62,6 +62,22 @@ describe('Bookmarks page', () => {
     expect(api.get).toHaveBeenCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10 } })
     expect(screen.getByText('12 saved')).toBeInTheDocument()
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+  })
+
+  it('ignores an answer that arrives after a newer one', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    let answerPage2
+    api.get.mockReturnValueOnce(new Promise((resolve) => { answerPage2 = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: /next/i }))
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+    api.get.mockResolvedValueOnce(page([bookmark(1, 'Write-ahead logging')], { total: 12, pages: 2 }))
+    fireEvent.click(screen.getByRole('button', { name: /previous/i }))
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3))
+
+    await act(async () => answerPage2(page([bookmark(9, 'Late page two')], { total: 12, pages: 2 })))
+    expect(screen.queryByText('Late page two')).not.toBeInTheDocument()
+    expect(await screen.findByText('Write-ahead logging')).toBeInTheDocument()
   })
 
   it('has no grid view toggle', async () => {

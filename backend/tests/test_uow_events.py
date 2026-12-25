@@ -27,16 +27,6 @@ def test_uow_events_cleared_after_dispatch():
 
 
 @pytest.mark.unit
-def test_uow_analysis_repository_integration():
-    mock_session = MagicMock()
-    uow = UnitOfWork(session=mock_session)
-
-    repo = uow.analyses
-    assert repo.__class__.__name__ == 'AnalysisRepository'
-    assert repo.session == mock_session
-
-
-@pytest.mark.unit
 def test_uow_commit_and_post_commit_dispatch_isolation():
     mock_session = MagicMock()
     uow = UnitOfWork(session=mock_session)

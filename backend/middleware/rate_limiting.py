@@ -1,5 +1,10 @@
 import os
-from typing import List
+from typing import List, Optional
+
+from flask import current_app, request
+from flask_jwt_extended import decode_token, get_jwt_identity
+from flask_jwt_extended.exceptions import JWTExtendedException
+from jwt.exceptions import PyJWTError
 from core.http_errors import rate_limit_response
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -19,24 +24,26 @@ def get_default_limits() -> List[str]:
 
 
 def get_user_rate_limit_key() -> str:
-    """
-    Rate limit key function: uses JWT identity if present, falls back to remote IP address.
-    Uses specific exception handling to prevent swallowing configuration bugs.
-    """
+    """Count requests per signed-in user, or per IP address when there is no valid token."""
     try:
-        from flask_jwt_extended import get_jwt_identity
-        from flask_jwt_extended.exceptions import JWTExtendedException
+        identity = get_jwt_identity()
+    except RuntimeError:
+        # The default limits are checked before the route has verified the token.
+        identity = _identity_in_token()
+    return f"user:{identity}" if identity else get_remote_address()
 
-        try:
-            identity = get_jwt_identity()
-            if identity:
-                return f"user:{identity}"
-        except JWTExtendedException:
-            pass
-    except (ImportError, RuntimeError):
-        pass
 
-    return get_remote_address()
+def _identity_in_token() -> Optional[str]:
+    """Whose token the request carries. Only signature and expiry are checked here: that is enough to pick a
+    counter, and the route itself still decides whether the token is accepted."""
+    header = request.headers.get('Authorization', '')
+    token = header[7:] if header.startswith('Bearer ') else request.cookies.get(current_app.config['JWT_ACCESS_COOKIE_NAME'])
+    if not token:
+        return None
+    try:
+        return decode_token(token)['sub']
+    except (JWTExtendedException, PyJWTError, KeyError):
+        return None
 
 
 # Singleton Limiter instance using explicit moving-window strategy with swallow_errors=True for fail-open resilience

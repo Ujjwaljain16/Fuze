@@ -20,6 +20,8 @@ def test_bg_analysis_single_pass_summary_no_second_llm_call():
     mock_content.url = "https://example.com"
 
     with patch('services.background_analysis_service.GeminiAnalyzer') as mock_analyzer_cls, \
+         patch('services.multi_user_api_manager.check_user_rate_limit', return_value={'can_make_request': True}), \
+         patch('services.multi_user_api_manager.get_user_api_key', return_value='key'), \
          patch('services.background_analysis_service.db') as mock_db:
 
         mock_analyzer = MagicMock()
@@ -80,3 +82,31 @@ def test_analysis_live_events_pair_started_with_an_outcome(outcome, expected):
         service._analyze_single_content(_content())
 
     assert [c.kwargs['event_type'] for c in publish.call_args_list] == expected
+
+
+def test_no_database_transaction_is_held_while_the_model_thinks(app, test_user):
+    from models import SavedContent, db
+    with app.app_context():
+        content = SavedContent(user_id=test_user['id'], url='https://e.com/x', title='Post', extracted_text='Body',
+                               scrape_status='SUCCESS', embedding_status='SUCCESS')
+        db.session.add(content)
+        db.session.commit()
+        content_id = content.id
+        open_during_call = []
+
+        def think(*args, **kwargs):
+            open_during_call.append(db.session().in_transaction())
+            assert kwargs['text'] == 'Body'
+            return None
+        service = BackgroundAnalysisService()
+        service.redis_cache = MagicMock()
+        with patch('services.background_analysis_service.GeminiAnalyzer'), \
+             patch('services.multi_user_api_manager.check_user_rate_limit', return_value={'can_make_request': True}), \
+             patch('services.multi_user_api_manager.get_user_api_key', return_value='key'), \
+             patch('services.multi_user_api_manager.record_user_request'), \
+             patch('core.gemini_quota.cooldown_seconds', return_value=0), \
+             patch('services.content_profile.generate_profile', side_effect=think):
+            service.analyze_content_immediately(content_id)
+        assert open_during_call == [False]
+        db.session.expire_all()
+        assert db.session.get(SavedContent, content_id).analysis_status == 'FAILED'

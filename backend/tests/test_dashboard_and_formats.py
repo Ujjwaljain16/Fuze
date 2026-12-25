@@ -32,7 +32,7 @@ def test_dashboard_counts_pending_work_and_processed_items(client, app, test_use
 def test_json_null_is_not_stored_as_the_string_none(client, auth_headers, app, test_user):
     from unittest.mock import patch
     from models import SavedContent
-    with patch('blueprints.bookmarks.process_bookmark_content_async'):
+    with patch('services.task_queue.process_bookmark_content_async'):
         client.post('/api/bookmarks', json={'url': 'https://e.com/null', 'title': 'T', 'description': None},
                     headers=auth_headers)
     with app.app_context():

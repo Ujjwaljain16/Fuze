@@ -63,10 +63,10 @@ class FuzeAPIUser(HttpUser):
     def semantic_search(self):
         term = random.choice(SEARCH_TERMS)
         self.client.post(
-            "/api/search/semantic",
+            "/api/search/supabase-semantic",
             json={"query": f"how to think about {term}", "limit": 10},
             headers=self.headers,
-            name="/api/search/semantic",
+            name="/api/search/supabase-semantic",
         )
 
     @task(1)

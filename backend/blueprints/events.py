@@ -10,7 +10,6 @@ from flask import Blueprint, Response, request, jsonify, stream_with_context
 from core.http_errors import error_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from core.logging_config import get_logger
-from utils.cors_utils import is_allowed_origin
 from utils.stream_tickets import mint_stream_ticket, consume_stream_ticket
 
 logger = get_logger(__name__)
@@ -65,10 +64,9 @@ def stream_realtime_events():
 
     @stream_with_context
     def generate_sse_stream() -> Generator[str, None, None]:
-        # 1. Initial Connection Handshake
-        yield f"event: system.connected\ndata: {json.dumps({'status': 'connected', 'user_id': user_id_int, 'time': time.time()})}\n\n"
+        connected = json.dumps({'status': 'connected', 'user_id': user_id_int, 'time': time.time()})
 
-        # 2. Live events straight from the user's Redis Stream, which is where producers write
+        # Live events straight from the user's Redis Stream, which is where producers write
         # (utils.event_bus.publish_pipeline_event). The old loop subscribed to a pub/sub channel
         # nothing published to, so no live event ever arrived. Each SSE id is the stream entry id:
         # on reconnect the browser sends it back as Last-Event-ID and reading resumes right after
@@ -77,13 +75,23 @@ def stream_realtime_events():
         # Uses the dedicated long-lived connection pool (utils.redis_utils.get_pubsub_client):
         # sharing the request-path pool would let SSE viewers starve every other Redis request.
         from utils.redis_utils import get_pubsub_client
-        from utils.event_bus import read_user_stream, valid_stream_id
+        from utils.event_bus import latest_stream_id, read_user_stream, valid_stream_id
         client = get_pubsub_client()
         if not client:
+            yield f"event: system.connected\ndata: {connected}\n\n"
             yield f"event: system.warning\ndata: {json.dumps({'message': 'Redis unavailable for live stream'})}\n\n"
             return
 
-        cursor = last_event_id if valid_stream_id(last_event_id) else '$'
+        # Start from a real entry id, not '$': '$' means "from now" again on every read, so an event arriving
+        # between two reads was lost. The browser gets it too, and can resume before any event has come.
+        cursor = last_event_id if valid_stream_id(last_event_id) else None
+        try:
+            cursor = cursor or latest_stream_id(client, user_id_int)
+        except Exception as e:
+            # The loop below asks again. Starting from 0-0 instead would replay a day of old events as new.
+            logger.warning(f"redis_stream_latest_failed: {e}", extra={"user_id": user_id_int})
+        event_id = f"id: {cursor}\n" if cursor else ""
+        yield f"{event_id}event: system.connected\ndata: {connected}\n\n"
         last_ping = time.time()
         consecutive_errors = 0
         stream_started = time.time()
@@ -92,7 +100,8 @@ def stream_realtime_events():
 
         while time.time() - stream_started <= MAX_STREAM_SECONDS:
             try:
-                entries = read_user_stream(client, user_id_int, cursor, block_ms=5000)
+                cursor = cursor or latest_stream_id(client, user_id_int)
+                entries = read_user_stream(client, user_id_int, cursor)
                 consecutive_errors = 0
             except Exception as loop_err:
                 consecutive_errors += 1
@@ -118,10 +127,6 @@ def stream_realtime_events():
         'Connection': 'keep-alive',
         'X-Accel-Buffering': 'no',
     }
-    origin = request.headers.get('Origin')
-    if is_allowed_origin(origin):
-        sse_headers['Access-Control-Allow-Origin'] = origin
-        sse_headers['Access-Control-Allow-Credentials'] = 'true'
 
     return Response(
         generate_sse_stream(),

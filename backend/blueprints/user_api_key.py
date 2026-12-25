@@ -65,7 +65,7 @@ def add_api_key():
         return error_response('unauthorized', 'Unauthorized', 401)
 
     try:
-        add_user_api_key, _, _, _, api_manager = get_multi_user_api_manager()
+        add_user_api_key, _, _, _, _ = get_multi_user_api_manager()
 
         data = request.get_json(silent=True)
         if not data or not isinstance(data, dict):
@@ -89,9 +89,6 @@ def add_api_key():
         success = add_user_api_key(user_id, api_key, api_key_name)
 
         if success:
-            if user_id in api_manager.user_api_keys:
-                api_manager.load_user_api_keys()
-
             _invalidate_user_api_key_cache(user_id)
 
             return jsonify({
@@ -152,7 +149,7 @@ def remove_api_key():
         return error_response('unauthorized', 'Unauthorized', 401)
 
     try:
-        _, _, _, get_user_api_key, api_manager = get_multi_user_api_manager()
+        _, _, _, _, api_manager = get_multi_user_api_manager()
 
         user = db.session.query(User).filter_by(id=user_id).first()
         if not user:
@@ -162,7 +159,9 @@ def remove_api_key():
 
         if 'api_key' in metadata:
             try:
-                api_key = get_user_api_key(user_id, for_use=False)
+                # Their own key only: get_user_api_key can answer with the server's shared key.
+                from services.multi_user_api_manager import get_own_api_key
+                api_key = get_own_api_key(user_id)
                 if api_key:
                     from services.api_key_revocation_manager import get_revocation_manager
                     revocation_manager = get_revocation_manager()
@@ -179,8 +178,7 @@ def remove_api_key():
             db.session.flush()
             db.session.commit()
 
-            if user_id in api_manager.user_api_keys:
-                del api_manager.user_api_keys[user_id]
+            api_manager.forget_cached_key(user_id)
 
             _invalidate_user_api_key_cache(user_id)
 
@@ -342,7 +340,3 @@ def get_api_usage():
     except Exception:
         logger.exception("get_api_usage_failed", extra={"user_id": user_id})
         return error_response('internal_error', 'Internal server error', 500)
-
-
-def init_app(app):
-    app.register_blueprint(user_api_key_bp)

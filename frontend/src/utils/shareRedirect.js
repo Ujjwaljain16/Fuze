@@ -28,3 +28,9 @@ export const loginPathForShare = (shared) => `/login?redirect=${encodeURICompone
  * title the share came with (a LinkedIn share carries one even though the page itself cannot be read).
  */
 export const usableTitle = (title) => (title && title.trim() && title.trim().toLowerCase() !== 'untitled' ? title.trim() : '')
+
+/** The first web address in shared text, without the punctuation of the sentence around it; '' if there is none. */
+export const extractUrl = (text) => {
+  const match = text?.match(/https?:\/\/[^\s)]+/i)
+  return match ? match[0].replace(/[.,;:!?]+$/, '') : ''
+}

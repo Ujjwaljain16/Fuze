@@ -14,7 +14,7 @@ def test_redis_cache_sha256_hashing():
 
 
 @pytest.mark.unit
-def test_redis_lock_acquire_extend_release():
+def test_redis_lock_acquire_release():
     mock_redis = MagicMock()
     mock_redis.set.return_value = True
     mock_redis.eval.return_value = 1
@@ -26,9 +26,6 @@ def test_redis_lock_acquire_extend_release():
 
         owner_id = cache.acquire_lock("resource_1", ttl_ms=60000)
         assert owner_id is not None
-
-        extended = cache.extend_lock("resource_1", owner_id, ttl_ms=120000)
-        assert extended is True
 
         released = cache.release_lock("resource_1", owner_id)
         assert released is True

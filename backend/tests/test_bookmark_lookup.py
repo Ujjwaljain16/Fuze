@@ -12,9 +12,9 @@ def _headers(app, user_id):
 
 def _make_user(app, tag):
     from models import db, User
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     with app.app_context():
-        user = User(username=f'lookup_{tag}', email=f'lookup_{tag}@example.com', password_hash=hash_password('pw-123456'))
+        user = User(username=f'lookup_{tag}', email=f'lookup_{tag}@example.com', password_hash=AuthService(None).hash_password('pw-123456'))
         db.session.add(user)
         db.session.commit()
         return user.id

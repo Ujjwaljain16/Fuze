@@ -26,7 +26,6 @@ vi.mock('../../services/api', async (importOriginal) => {
         response: { use: vi.fn() }
       }
     },
-    initializeCSRF: vi.fn(() => Promise.resolve())
   }
 })
 
@@ -129,6 +128,8 @@ describe('AuthContext', () => {
       expect(result.current.user).toEqual(mockUser)
     })
 
+    localStorage.setItem('fuze_context_data', JSON.stringify({ contextData: { allProjects: ['secret'] }, timestamp: Date.now() }))
+
     // Perform logout
     result.current.logout()
     
@@ -139,6 +140,8 @@ describe('AuthContext', () => {
     })
     
     expect(localStorage.getItem('user')).toBeFalsy()
+    // On a shared computer the next person saw this one's projects in the context picker.
+    expect(localStorage.getItem('fuze_context_data')).toBeFalsy()
   })
 
   it('sends the stored refresh token with logout, read before the session is cleared', async () => {

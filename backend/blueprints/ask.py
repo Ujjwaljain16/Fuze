@@ -1,7 +1,8 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from core.logging_config import get_logger
+from core.request_body import json_object
 from middleware.rate_limiting import limiter
 from services.ask_service import AskError, answer_question, clamp_limit, validate_question
 
@@ -17,7 +18,7 @@ ask_bp = Blueprint('ask', __name__, url_prefix='/api/ask')
 def ask():
     """Answer a question only from the user's own bookmarks, with numbered citations."""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     try:
         question = validate_question(data.get('question'))
         result = answer_question(user_id, question, clamp_limit(data.get('limit')))

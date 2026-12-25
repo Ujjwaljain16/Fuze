@@ -14,6 +14,7 @@ from core.logging_config import get_logger
 logger = get_logger(__name__)
 
 STREAM_MAX_LEN = 10000
+STREAM_TTL_SECONDS = 24 * 3600  # only replayed to a browser that lost its connection for a while
 
 def generate_event_id() -> str:
     """Generate a globally unique, time-ordered event ID."""
@@ -97,12 +98,15 @@ def publish_pipeline_event(
                 raw_json = json.dumps(event_payload)
                 
                 # XADD into user-specific Redis Stream with capped length
-                redis_cache.client.xadd(
+                pipe = redis_cache.client.pipeline(transaction=False)
+                pipe.xadd(
                     user_stream_key,
                     {"event": raw_json},
                     maxlen=STREAM_MAX_LEN,
                     approximate=True
                 )
+                pipe.expire(user_stream_key, STREAM_TTL_SECONDS)
+                pipe.execute()
         except Exception as redis_err:
             logger.warning(f"redis_stream_xadd_failed: {redis_err}", extra={"event_id": event_id})
 
@@ -150,7 +154,15 @@ def valid_stream_id(value: Optional[str]) -> bool:
     return value is not None and bool(_STREAM_ID.match(value))
 
 
-def read_user_stream(client, user_id: int, cursor: str, block_ms: int = 5000,
+def latest_stream_id(client, user_id: int) -> str:
+    """The id of the user's newest entry, to read what comes after it."""
+    newest = client.xrevrange(f"fuze:events:stream:{user_id}", count=1)
+    if not newest:
+        return '0-0'
+    return newest[0][0].decode('utf-8')
+
+
+def read_user_stream(client, user_id: int, cursor: str, block_ms: int = 25000,
                      count: int = 50) -> List[Tuple[str, Dict[str, Any]]]:
     """Entries after `cursor` ('$' = only new ones) as (stream_id, public event), waiting up to
     block_ms for the first one."""

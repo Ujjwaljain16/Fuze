@@ -10,6 +10,7 @@ import sys
 import hashlib
 import base64
 import threading
+import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Optional
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ from utils.timefmt import iso_utc
 
 
 
+KEY_CACHE_SECONDS = 60
 SYSTEM_KEY_DAILY_LIMIT = int(os.environ.get('SYSTEM_GEMINI_DAILY_LIMIT_PER_USER', '30'))
 
 
@@ -78,6 +80,7 @@ class UserAPIKey:
     last_used: Optional[datetime] = field(default_factory=lambda: datetime.now(timezone.utc))
     created_at: Optional[datetime] = field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: Optional[datetime] = None
+    cached_at: float = field(default_factory=time.monotonic)
 
 
 def _hkdf(key_material: str) -> bytes:
@@ -233,10 +236,8 @@ class MultiUserAPIManager:
                 last_used=now
             )
 
-            with self.lock:
-                self.user_api_keys[user_id] = user_api_key
-
             self.save_user_api_key_to_db(user_api_key, encrypted_key)
+            self._cache_key(user_api_key)
             logger.info("api_key_added_successfully", extra={"user_id": user_id})
             return True
 
@@ -244,22 +245,38 @@ class MultiUserAPIManager:
             logger.error("api_key_add_failed", extra={"user_id": user_id, "error": str(e)})
             return False
 
+    def _cache_key(self, user_api_key: UserAPIKey) -> None:
+        with self.lock:
+            user_api_key.cached_at = time.monotonic()
+            self.user_api_keys[user_api_key.user_id] = user_api_key
+
+    def _cached_key(self, user_id: int) -> Optional[UserAPIKey]:
+        """The key cached in this process, unless it is old: another process may have replaced it since."""
+        with self.lock:
+            cached = self.user_api_keys.get(user_id)
+            if cached is not None and time.monotonic() - cached.cached_at > KEY_CACHE_SECONDS:
+                del self.user_api_keys[user_id]
+                return None
+            return cached
+
+    def forget_cached_key(self, user_id: int) -> None:
+        with self.lock:
+            self.user_api_keys.pop(user_id, None)
+
     def _own_key(self, user_id: int) -> "tuple[Optional[str], bool]":
         """The key this user saved, decrypted, and whether it has been revoked."""
         from services.api_key_revocation_manager import get_revocation_manager
         revocation_manager = get_revocation_manager()
 
         # 1. Check in-memory cache
-        with self.lock:
-            user_api_key = self.user_api_keys.get(user_id)
+        user_api_key = self._cached_key(user_id)
 
         if user_api_key and user_api_key.status == APIKeyStatus.ACTIVE and user_api_key.encrypted_key:
             decrypted = self.decrypt_api_key(user_api_key.encrypted_key)
             if decrypted:
                 if revocation_manager.is_api_key_revoked(decrypted):
                     logger.warning("cached_api_key_revoked", extra={"user_id": user_id})
-                    with self.lock:
-                        self.user_api_keys.pop(user_id, None)
+                    self.forget_cached_key(user_id)
                     return None, True
                 return decrypted, False
 
@@ -295,8 +312,7 @@ class MultiUserAPIManager:
                         status=APIKeyStatus(api_key_info.get('status', 'active')),
                         encrypted_key=current_encrypted
                     )
-                    with self.lock:
-                        self.user_api_keys[user_id] = cached_key
+                    self._cache_key(cached_key)
                     return decrypted, False
 
         return None, False
@@ -318,7 +334,7 @@ class MultiUserAPIManager:
         try:
             own, revoked = self._own_key(user_id)
             if revoked:
-                return None
+                return ''  # None would make the caller use the shared key
             if own:
                 return own
 
@@ -327,7 +343,7 @@ class MultiUserAPIManager:
 
         except Exception as e:
             logger.error("get_user_api_key_failed", extra={"user_id": user_id, "error": str(e)})
-            return os.environ.get('GEMINI_API_KEY')
+            return ''  # no key for now: the shared one here would skip its daily limit
 
     def _system_key_for(self, user_id: int, for_use: bool) -> Optional[str]:
         system_key = os.environ.get('GEMINI_API_KEY')
@@ -503,8 +519,7 @@ class MultiUserAPIManager:
         try:
             user = db.session.query(User).filter_by(id=user_api_key.user_id).first()
             if not user:
-                logger.error("user_not_found_for_api_key_save", extra={"user_id": user_api_key.user_id})
-                return
+                raise ValueError(f"user {user_api_key.user_id} not found")
 
             metadata = dict(user.user_metadata) if user.user_metadata else {}
             metadata['api_key'] = {
@@ -528,14 +543,6 @@ class MultiUserAPIManager:
             logger.error("save_user_api_key_to_db_failed", extra={"error": str(e)})
             raise
 
-    def load_user_api_keys(self):
-        """On-demand database validation hook."""
-        try:
-            db.session.execute(db.text('SELECT 1'))
-            logger.info("db_connection_ok_for_api_keys")
-        except Exception as db_err:
-            logger.warning("db_connection_check_failed", extra={"error": str(db_err)})
-
     def _stored_key_status(self, user_id: int) -> Optional[str]:
         """Status of the key saved in the database for this user, or None when there is none."""
         # One column, straight from the database: an already-loaded User may be stale.
@@ -549,8 +556,7 @@ class MultiUserAPIManager:
         """Get API usage stats for a user."""
         try:
             rate_status = self.check_user_rate_limit(user_id)
-            with self.lock:
-                cached = self.user_api_keys.get(user_id)
+            cached = self._cached_key(user_id)
             if cached is not None:
                 key_status = cached.status.value
             else:
@@ -589,10 +595,6 @@ class MultiUserAPIManager:
 
 # Global instance
 api_manager = MultiUserAPIManager()
-
-
-def init_api_manager():
-    api_manager.load_user_api_keys()
 
 
 def add_user_api_key(user_id: int, api_key: str, api_key_name: Optional[str] = None) -> bool:

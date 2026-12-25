@@ -65,9 +65,6 @@ class _CacheInvalidationMeta(type):
     def invalidate_project_cache(cls, project_id: int) -> bool:
         return cache_invalidator.invalidate_project_cache(project_id)
 
-    def invalidate_task_cache(cls, task_id: int) -> bool:
-        return cache_invalidator.invalidate_task_cache(task_id)
-
     def invalidate_recommendation_cache(cls, user_id: Optional[int] = None) -> bool:
         return cache_invalidator.invalidate_recommendation_cache(user_id)
 
@@ -165,20 +162,6 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
             logger.error("cache_invalidate_project_failed", extra={"project_id": project_id, "error": str(e)})
             return False
 
-    def invalidate_task_cache(self, task_id: int) -> bool:
-        """Invalidate task-specific cache."""
-        try:
-            logger.info("cache_invalidate_task_start", extra={"task_id": task_id})
-            client = self.client
-            if hasattr(client, 'delete_cache'):
-                client.delete_cache(f"task_analysis:{task_id}")
-                client.delete_cache(f"task_embedding:{task_id}")
-            logger.info("cache_invalidate_task_success", extra={"task_id": task_id})
-            return True
-        except Exception as e:
-            logger.error("cache_invalidate_task_failed", extra={"task_id": task_id, "error": str(e)})
-            return False
-
     def invalidate_recommendation_cache(self, user_id: Optional[int] = None) -> bool:
         """Invalidate recommendation cache for user or all users."""
         try:
@@ -273,13 +256,15 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
     def after_task_save(self, task_id: int, user_id: int) -> bool:
         """Hook called after task is saved (async, see after_content_save)."""
         logger.info("cache_invalidation_hook_task_saved", extra={"task_id": task_id, "user_id": user_id})
-
-        def _run():
-            self.invalidate_task_cache(task_id)
-            self.invalidate_user_cache(user_id)
-
-        _dispatch_async("after_task_save", _run)
+        _dispatch_async("after_task_save", self._invalidate_task_lists, user_id)
         return True
+
+    def _invalidate_task_lists(self, user_id: int) -> None:
+        """Only what shows tasks. Recommendations are keyed by the task's own text, and clearing them on every
+        ticked subtask would scan all of Redis twice more and rebuild them for nothing."""
+        self.client.invalidate_query_cache(cache_keys.projects_pattern(user_id))
+        for key in cache_keys.user_summary_keys(user_id):
+            self.client.delete_cache(key)
 
     def after_user_profile_update(self, user_id: int) -> bool:
         """Hook called after user profile is updated (async, see after_content_save)."""

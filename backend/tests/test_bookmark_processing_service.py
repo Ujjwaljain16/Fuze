@@ -146,3 +146,24 @@ def test_embedding_task_enqueues_analysis_instead_of_running_it_inline(app):
     args, kwargs = enqueue.call_args
     assert args[2] == 'analyze_bookmark_7' or args[2].endswith('7')
     assert kwargs['kwargs'] == {'bookmark_id': 7, 'user_id': 3}
+
+
+def test_no_analysis_is_paid_for_while_the_passages_could_not_be_saved(app):
+    """The bookmark is embedded again later, and each of those rounds used to start another Gemini call."""
+    import numpy as np
+    from services.bookmark_processing_service import generate_embedding_task
+    with patch('services.bookmark_processing_service.UnitOfWork') as mock_uow_cls, \
+         patch('services.bookmark_processing_service.generate_comprehensive_embedding',
+               return_value=np.full(384, 0.2, dtype=np.float32)), \
+         patch('services.bookmark_processing_service.redis_cache'), \
+         patch('services.hybrid_search.index_content_chunks', side_effect=RuntimeError('statement timeout')), \
+         patch('services.task_queue.get_queue', return_value=MagicMock()), \
+         patch('services.task_queue.enqueue_unique') as enqueue:
+        mock_uow = MagicMock()
+        mock_uow_cls.return_value.__enter__.return_value = mock_uow
+        mock_uow.session.get_bind.return_value.dialect.name = 'postgresql'
+        bookmark = MagicMock(title='T', notes='', extracted_text='text', url='https://example.com')
+        mock_uow.bookmarks.get_by_id.return_value = bookmark
+        generate_embedding_task(bookmark_id=7, user_id=3)
+    assert bookmark.embedding_status == 'FAILED'
+    enqueue.assert_not_called()

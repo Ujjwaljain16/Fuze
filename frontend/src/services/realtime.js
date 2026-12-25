@@ -5,6 +5,9 @@
 
 import api, { baseURL } from './api'
 
+// Each open stream holds a server connection and keeps polling Redis, so a tab nobody looks at gives its up.
+const HIDDEN_GRACE_MS = 60 * 1000
+
 class RealtimeClient {
   constructor() {
     this.eventSource = null
@@ -13,10 +16,27 @@ class RealtimeClient {
     this.isConnecting = false
     this.reconnectTimer = null
     this.reconnectDelay = 2000
+    this.attempt = 0 // changes on every connect and disconnect, so a slow connect can tell it is no longer wanted
+    this.pauseTimer = null
+    this.paused = false
+    document.addEventListener('visibilitychange', () => this.followVisibility())
+  }
+
+  followVisibility() {
+    clearTimeout(this.pauseTimer)
+    if (document.hidden) {
+      this.pauseTimer = setTimeout(() => {
+        this.paused = true
+        this.disconnect()
+      }, HIDDEN_GRACE_MS)
+    } else if (this.paused) {
+      this.paused = false
+      this.connect() // events missed meanwhile are replayed from lastEventId
+    }
   }
 
   async connect() {
-    if (this.eventSource || this.isConnecting) return
+    if (this.eventSource || this.isConnecting || this.paused) return
 
     const storedUser = localStorage.getItem('user')
     let token = null
@@ -34,6 +54,8 @@ class RealtimeClient {
     }
 
     this.isConnecting = true
+    this.attempt += 1
+    const { attempt } = this
 
     // EventSource can't send an Authorization header, so mint a short-lived,
     // single-use ticket via a normal (header-authenticated) request instead
@@ -46,6 +68,7 @@ class RealtimeClient {
     } catch {
       // Ignore - handled below
     }
+    if (attempt !== this.attempt) return // signed out (or paused) while waiting for the ticket
 
     if (!ticket) {
       this.isConnecting = false
@@ -152,6 +175,7 @@ class RealtimeClient {
   }
 
   disconnect() {
+    this.attempt += 1
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -162,6 +186,12 @@ class RealtimeClient {
       this.eventSource = null
     }
     this.isConnecting = false
+  }
+
+  signOut() {
+    this.disconnect()
+    // The next sign-in loads fresh numbers, and replaying from here would count the same events again.
+    this.lastEventId = null
   }
 }
 

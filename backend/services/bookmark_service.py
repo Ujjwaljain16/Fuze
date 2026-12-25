@@ -1,8 +1,11 @@
-from datetime import datetime, timedelta, timezone
-from typing import Dict, Any, Optional, List
+from datetime import datetime, timedelta
+from typing import Dict, Any, Optional, List, Tuple
+from urllib.parse import urlparse
+
 from models import SavedContent
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
+from utils.urls import normalize_url
 
 
 class BookmarkService:
@@ -27,6 +30,22 @@ class BookmarkService:
             return None
         return self.uow.bookmarks.get_by_url(user_id, url.strip())
 
+    def find_saved_page(self, user_id: int, url: str) -> Tuple[Optional[SavedContent], Optional[str]]:
+        """The bookmark of this page and how it matched ('exact' or 'normalized'), or (None, None)."""
+        exact = self.get_bookmark_by_url(user_id, url)
+        if exact:
+            return exact, 'exact'
+
+        # Stored URLs are kept as the user saved them, so gather the bookmarks on the same
+        # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
+        normalized_url = normalize_url(url)
+        parsed = urlparse(normalized_url)
+        page = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        for bookmark in self.uow.bookmarks.get_variants_of_page(user_id, page):
+            if normalize_url(bookmark.url) == normalized_url:
+                return bookmark, 'normalized'
+        return None, None
+
     def search_bookmarks(self, user_id: int, query: str, limit: int = 10) -> List[SavedContent]:
         """Search bookmarks"""
         if not user_id or not query:
@@ -41,47 +60,14 @@ class BookmarkService:
         """Fetch user bookmarks with limit and offset."""
         return self.uow.bookmarks.get_user_bookmarks(user_id=user_id, limit=limit)
 
-    def get_bookmark_stats(
-        self,
-        user_id: int,
-        month_ago: Optional[datetime] = None,
-        week_ago: Optional[datetime] = None,
-        two_weeks_ago: Optional[datetime] = None
-    ) -> Dict[str, Any]:
-        """
-        Get analytics and statistics for user's bookmarks with accurate trend calculations.
-        If date parameters are omitted, internally computes UTC date boundaries.
-        """
-        now = datetime.now(timezone.utc)
-        if not week_ago:
-            week_ago = now - timedelta(days=7)
-        if not month_ago:
-            month_ago = now - timedelta(days=30)
-        if not two_weeks_ago:
-            two_weeks_ago = now - timedelta(days=14)
-
-        total = self.uow.bookmarks.get_count(user_id)
-        month_count = self.uow.bookmarks.get_count_since(user_id, month_ago)
-        this_week_count = self.uow.bookmarks.get_count_since(user_id, week_ago)
-
-        # Accurate previous week window: count between two_weeks_ago and week_ago
-        two_weeks_total = self.uow.bookmarks.get_count_since(user_id, two_weeks_ago)
-        last_week_count = max(0, two_weeks_total - this_week_count)
-
-        top_categories = self.uow.bookmarks.get_top_categories(user_id, limit=5)
-
-        # Calculate percentage trend
-        if last_week_count > 0:
-            trend = round(((this_week_count - last_week_count) / last_week_count) * 100, 1)
-        else:
-            trend = 100.0 if this_week_count > 0 else 0.0
-
+    def get_bookmark_stats(self, user_id: int) -> Dict[str, Any]:
+        """How many bookmarks the user has, saved in the last 7 days, and what share is fully processed."""
+        today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        total, weekly, processed = self.uow.bookmarks.get_totals(user_id, today - timedelta(days=7))
         return {
-            'total': total,
-            'month': month_count,
-            'weekly': this_week_count,
-            'trend': trend,
-            'top_categories': [{'name': c[0], 'count': c[1]} for c in top_categories]
+            'total_bookmarks': {'value': total},
+            'weekly_saves': {'value': weekly},
+            'success_rate': {'value': round(processed / total * 100) if total else 0},
         }
 
     # --- Writes ---

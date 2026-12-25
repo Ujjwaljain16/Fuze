@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSharePath, loginPathForShare, MAX_SHARED_TEXT } from '../../utils/shareRedirect'
+import { extractUrl, buildSharePath, loginPathForShare, MAX_SHARED_TEXT } from '../../utils/shareRedirect'
 import { getSafeInternalRedirect } from '../../utils/urlSafety'
 
 /** What the login page reads back: the `redirect` parameter of /login?..., then the params of that share path. */
@@ -67,4 +67,16 @@ describe('usableTitle', () => {
     expect(usableTitle('Untitled Bookmark')).toBe('Untitled Bookmark')     // a real title that merely starts with the word
     expect(usableTitle('Amazon OA') || 'Shared title').toBe('Amazon OA')
   })
+})
+
+describe('extractUrl', () => {
+  it.each([
+    ['Look at this: https://example.com/a?b=1&c=%3A2.', 'https://example.com/a?b=1&c=%3A2'],
+    ['(see https://example.com/a), it is good', 'https://example.com/a'],
+    ['https://lnkd.in/p/abc123', 'https://lnkd.in/p/abc123'],
+    ['Post https://www.linkedin.com/feed/update/urn:li:activity:71234/?utm=x more', 'https://www.linkedin.com/feed/update/urn:li:activity:71234/?utm=x'],
+    ['no link here', ''],
+    ['', ''],
+    [null, ''],
+  ])('%s', (text, url) => expect(extractUrl(text)).toBe(url))
 })

@@ -4,6 +4,7 @@ import { Pencil, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import api, { getApiErrorMessage } from '../services/api'
+import { clearContextCaches } from '../services/contextCache'
 import { Button, IconButton } from '../components/ui/Button'
 import { cx, focusRing } from '../components/ui/classes'
 import { ConfirmDialog } from '../components/ui/Dialog'
@@ -15,18 +16,6 @@ import { formatSaved } from '../components/bookmarks/format'
 
 const EMPTY_FORM = { title: '', description: '', technologies: '' }
 const EMPTY_TASK = { title: '', description: '' }
-
-// Recommendations are cached per project context, on the page and on the server.
-const clearContextCaches = () => {
-  if (window.clearContextCache) {
-    window.clearContextCache()
-  }
-  try {
-    api.post('/api/recommendations/cache/clear-context')
-  } catch (err) {
-    console.warn('Failed to clear server context cache:', err)
-  }
-}
 
 const taskCountText = (n) => `${n} ${n === 1 ? 'task' : 'tasks'}`
 

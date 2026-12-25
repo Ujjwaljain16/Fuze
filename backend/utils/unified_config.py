@@ -10,7 +10,6 @@ Date: November 2025
 """
 
 import os
-import json
 import logging
 from typing import Dict, Any, Optional
 from dataclasses import dataclass, field, asdict
@@ -199,11 +198,7 @@ class UnifiedConfig:
             'ai': {k: v for k, v in asdict(self.ai).items() if 'key' not in k.lower()},  # Exclude API keys
             'cors': asdict(self.cors),
         }
-    
-    def to_json(self, indent: int = 2) -> str:
-        """Export configuration as JSON string"""
-        return json.dumps(self.to_dict(), indent=indent, default=str)
-    
+
     def get_flask_config(self) -> Dict[str, Any]:
         """Get Flask-specific configuration"""
         # Check if using SQLite (SQLite doesn't support pool parameters)

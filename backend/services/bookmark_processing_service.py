@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 
 import numpy as np
-from typing import Optional, Union, Dict, Any
+from typing import Optional, Dict, Any
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
@@ -83,7 +83,7 @@ def truncate_title(title: str, max_len: int = 200) -> str:
     return truncated + "..."
 
 
-def extract_article_content(url: str) -> Union[ContentDocument, Dict[str, Any]]:
+def extract_article_content(url: str) -> ContentDocument:
     """
     Acquires and normalizes content from a URL using ContentAcquisitionEngine.
     """
@@ -130,7 +130,7 @@ def generate_comprehensive_embedding(
     headings: list,
     extracted_text: str,
     url: Optional[str] = None
-) -> Optional[list]:
+) -> Optional[np.ndarray]:
     """
     Generate comprehensive embedding.
     Priority: title > meta_description > headings > notes > extracted_text
@@ -447,6 +447,13 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                     logger.info("bg_chunks_indexed", extra={"bookmark_id": bookmark_id, "chunks": n_chunks})
         except Exception as chunk_err:
             logger.warning("bg_chunk_indexing_failed", extra={"bookmark_id": bookmark_id, "error": str(chunk_err)})
+            # Search reads the passages: FAILED makes the reconciler embed the bookmark again. The analysis
+            # waits for that too, or every failed round would spend another Gemini call.
+            is_embedded = False
+            with UnitOfWork() as uow:
+                bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+                if bookmark:
+                    bookmark.embedding_status = 'FAILED'
 
     # Selective cache invalidation
     try:

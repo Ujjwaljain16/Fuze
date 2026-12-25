@@ -92,9 +92,19 @@ describe('caching headers', () => {
     expect(cacheControl('/manifest.json')).toBe('public, max-age=0, must-revalidate')
   })
 
-  it('still caches hashed assets and icons for a year', () => {
-    expect(cacheControl('/assets/index-abc123.js')).toMatch(/immutable/)
-    expect(cacheControl('/icons/icon-192.png')).toMatch(/immutable/)
+  it('caches only files with a hash in their name for a year', () => {
+    expect(cacheControl('/assets/js/index-abc123.js')).toMatch(/immutable/)
+    expect(cacheControl('/assets/css/index-abc123.css')).toMatch(/immutable/)
+    expect(cacheControl('/assets/png/hero-abc123.png')).toMatch(/immutable/)
+    expect(cacheControl('/icons/icon-192.png')).toBe('public, max-age=86400')
+    expect(cacheControl('/favicon.svg')).toBe('public, max-age=86400')
+  })
+
+  it('lets pages connect only to our own server and Sentry', () => {
+    const csp = rulesFor('/')[0].headers.find((h) => h.key === 'Content-Security-Policy').value
+    const hosts = csp.match(/connect-src ([^;]+)/)[1].split(' ')
+    expect(hosts).toContain('https://ujjwaljain16-fuze-backend.hf.space')
+    expect(hosts.filter((h) => h.includes('*') && !h.includes('sentry.io'))).toEqual([])
   })
 })
 

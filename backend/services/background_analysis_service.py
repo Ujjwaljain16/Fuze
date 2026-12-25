@@ -9,7 +9,7 @@ import time
 import os
 import sys
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Optional
 from core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -19,7 +19,7 @@ backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-from models import db, SavedContent, ContentAnalysis
+from models import db, SavedContent
 from core.job_timeout import JobTimeoutException
 from utils.gemini_utils import GeminiAnalyzer
 from utils.redis_utils import RedisCache
@@ -66,14 +66,16 @@ class BackgroundAnalysisService:
         """Analyze a single content item without mutating ORM fields or making duplicate LLM calls."""
         from utils.event_bus import publish_pipeline_event, generate_pipeline_run_id
         run_id = pipeline_run_id or generate_pipeline_run_id()
+        content_id = content.id
         target_user_id = user_id or content.user_id
         analysis_announced = False
 
         try:
-            logger.info("bg_analysis_analyzing_content", extra={"content_id": content.id, "user_id": target_user_id, "run_id": run_id})
+            logger.info("bg_analysis_analyzing_content", extra={"content_id": content_id, "user_id": target_user_id, "run_id": run_id})
 
             start_time = time.time()
-            text_to_analyze = content.extracted_text or content.title or content.url or "Untitled content"
+            item = dict(title=content.title or "", url=content.url or "", notes=content.notes or "",
+                        text=content.extracted_text or content.title or content.url or "Untitled content")
             api_key = None
             fallback_key = None
 
@@ -85,7 +87,7 @@ class BackgroundAnalysisService:
                         logger.warning("bg_analysis_rate_limited", extra={"user_id": target_user_id})
                         publish_pipeline_event(
                             event_type="bookmark.pipeline.analysis.failed",
-                            bookmark_id=content.id,
+                            bookmark_id=content_id,
                             user_id=target_user_id,
                             pipeline_run_id=run_id,
                             sequence=6,
@@ -114,7 +116,7 @@ class BackgroundAnalysisService:
             # would otherwise leave the live "analyzing" counter up with no event to bring it down).
             publish_pipeline_event(
                 event_type="bookmark.pipeline.analysis.started",
-                bookmark_id=content.id,
+                bookmark_id=content_id,
                 user_id=target_user_id,
                 pipeline_run_id=run_id,
                 sequence=5
@@ -125,13 +127,8 @@ class BackgroundAnalysisService:
 
             # Single Gemini call: structured content profile (no heuristic fallback)
             from services.content_profile import generate_profile
-            analysis_result = generate_profile(
-                gemini_analyzer,
-                title=content.title or "",
-                url=content.url or "",
-                notes=content.notes or "",
-                text=text_to_analyze,
-            )
+            db.session.commit()  # gives the database connection back while the model thinks, up to a minute or more
+            analysis_result = generate_profile(gemini_analyzer, **item)
             analysis_duration_ms = round((time.time() - start_time) * 1000)
 
             if target_user_id and api_key:
@@ -150,10 +147,10 @@ class BackgroundAnalysisService:
                     # The model was out of quota or unreachable (a DNS blip, a provider outage):
                     # nothing is wrong with this bookmark. Stays PENDING so a later pass retries it,
                     # instead of a FAILED that then waits an hour or more.
-                    logger.info("bg_analysis_stopped_by_provider", extra={"content_id": content.id, "reason": stopped_by})
+                    logger.info("bg_analysis_stopped_by_provider", extra={"content_id": content_id, "reason": stopped_by})
                     publish_pipeline_event(
                         event_type="bookmark.pipeline.analysis.failed",
-                        bookmark_id=content.id,
+                        bookmark_id=content_id,
                         user_id=target_user_id,
                         pipeline_run_id=run_id,
                         sequence=6,
@@ -161,12 +158,12 @@ class BackgroundAnalysisService:
                                "retryable": True}
                     )
                     return
-                logger.warning("bg_analysis_empty_result", extra={"content_id": content.id})
+                logger.warning("bg_analysis_empty_result", extra={"content_id": content_id})
                 content.analysis_status = 'FAILED'
                 db.session.commit()
                 publish_pipeline_event(
                     event_type="bookmark.pipeline.analysis.failed",
-                    bookmark_id=content.id,
+                    bookmark_id=content_id,
                     user_id=target_user_id,
                     pipeline_run_id=run_id,
                     sequence=6,
@@ -183,46 +180,49 @@ class BackgroundAnalysisService:
             except Exception as db_err:
                 db.session.rollback()
                 if 'unique' in str(db_err).lower() or 'duplicate' in str(db_err).lower():
-                    logger.debug("bg_analysis_unique_constraint_race_handled", extra={"content_id": content.id})
+                    logger.debug("bg_analysis_unique_constraint_race_handled", extra={"content_id": content_id})
                     return
                 raise
 
             try:
-                index_profile_chunk(db.session, content.id, content.user_id, content.title or "", analysis_result)
+                index_profile_chunk(db.session, content_id, content.user_id, content.title or "", analysis_result)
                 db.session.commit()
             except Exception as chunk_err:
                 db.session.rollback()
-                logger.warning("bg_profile_chunk_index_failed", extra={"content_id": content.id, "error": str(chunk_err)})
+                logger.warning("bg_profile_chunk_index_failed", extra={"content_id": content_id, "error": str(chunk_err)})
+                # Search can't find the item by its profile yet: FAILED makes the reconciler analyze it again.
+                content.analysis_status = 'FAILED'
+                db.session.commit()
 
             analysis_result = analysis_payload(analysis_result, getattr(gemini_analyzer, 'active_model_name', None))
 
             # Cache in Redis
-            cache_key = f"content_analysis:{content.id}"
+            cache_key = f"content_analysis:{content_id}"
             self.redis_cache.set_cache(cache_key, analysis_result, ttl=86400)
 
             try:
                 from services.cache_invalidation_service import cache_invalidator
-                cache_invalidator.after_analysis_complete(content.id, content.user_id)
+                cache_invalidator.after_analysis_complete(content_id, content.user_id)
                 self.redis_cache.invalidate_user_recommendations(content.user_id)
             except Exception as inv_err:
                 logger.warning("bg_analysis_cache_invalidation_error", extra={"error": str(inv_err)})
 
             publish_pipeline_event(
                 event_type="bookmark.pipeline.analysis.completed",
-                bookmark_id=content.id,
+                bookmark_id=content_id,
                 user_id=target_user_id,
                 pipeline_run_id=run_id,
                 sequence=6,
                 data={"duration_ms": analysis_duration_ms}
             )
-            logger.info("bg_analysis_completed_successfully", extra={"content_id": content.id, "duration_ms": analysis_duration_ms})
+            logger.info("bg_analysis_completed_successfully", extra={"content_id": content_id, "duration_ms": analysis_duration_ms})
 
         except JobTimeoutException:
             db.session.rollback()
             if analysis_announced:
                 publish_pipeline_event(
                     event_type="bookmark.pipeline.analysis.failed",
-                    bookmark_id=content.id,
+                    bookmark_id=content_id,
                     user_id=target_user_id,
                     pipeline_run_id=run_id,
                     sequence=6,
@@ -230,38 +230,19 @@ class BackgroundAnalysisService:
                 )
             raise
         except Exception as e:
-            logger.error("bg_analysis_single_content_exception", extra={"content_id": content.id, "error": str(e)})
+            logger.error("bg_analysis_single_content_exception", extra={"content_id": content_id, "error": str(e)})
             db.session.rollback()
             if analysis_announced:
                 publish_pipeline_event(
                     event_type="bookmark.pipeline.analysis.failed",
-                    bookmark_id=content.id,
+                    bookmark_id=content_id,
                     user_id=target_user_id,
                     pipeline_run_id=run_id,
                     sequence=6,
                     error={"error_code": "ANALYSIS_FAILED", "retryable": True}
                 )
 
-    def get_cached_analysis(self, content_id: int) -> Optional[Dict]:
-        """Get cached analysis for a content item."""
-        try:
-            cache_key = f"content_analysis:{content_id}"
-            cached_result = self.redis_cache.get_cache(cache_key)
-            if cached_result:
-                return cached_result
-
-            flask_app = get_app()
-            with flask_app.app_context():
-                analysis = db.session.query(ContentAnalysis).filter_by(content_id=content_id).first()
-                if analysis:
-                    self.redis_cache.set_cache(cache_key, analysis.analysis_data, ttl=86400)
-                    return analysis.analysis_data
-            return None
-        except Exception as e:
-            logger.error("bg_analysis_get_cached_failed", extra={"content_id": content_id, "error": str(e)})
-            return None
-
-    def analyze_content_immediately(self, content_id: int, user_id: Optional[int] = None) -> Optional[Dict]:
+    def analyze_content_immediately(self, content_id: int, user_id: Optional[int] = None) -> None:
         """Analyze content immediately (user-triggered)."""
         try:
             flask_app = get_app()
@@ -269,21 +250,18 @@ class BackgroundAnalysisService:
                 content = db.session.query(SavedContent).filter_by(id=content_id).first()
                 if not content:
                     logger.error("bg_analysis_content_not_found", extra={"content_id": content_id})
-                    return None
+                    return
 
-                target_user_id = user_id or content.user_id
-                self._analyze_single_content(content, user_id=target_user_id)
-                return self.get_cached_analysis(content_id)
+                self._analyze_single_content(content, user_id=user_id)
         except JobTimeoutException:
             raise
         except Exception as e:
             logger.error("bg_analysis_immediate_failed", extra={"content_id": content_id, "error": str(e)})
-            return None
 
 
 # Global singleton instance
 background_service = BackgroundAnalysisService()
 
 
-def analyze_content(content_id: int, user_id: Optional[int] = None) -> Optional[Dict]:
-    return background_service.analyze_content_immediately(content_id, user_id)
+def analyze_content(content_id: int, user_id: Optional[int] = None) -> None:
+    background_service.analyze_content_immediately(content_id, user_id)

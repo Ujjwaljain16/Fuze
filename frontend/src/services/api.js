@@ -100,7 +100,7 @@ const executeTokenRefresh = async () => {
       // With one, send no credentials: the Hugging Face proxy answers CORS preflights itself without
       // Access-Control-Allow-Credentials, so the browser would block a credentialed refresh.
       const headers = refreshToken ? { Authorization: `Bearer ${refreshToken}` } : {}
-      const response = await axios.post(`${baseURL}/api/auth/refresh`, {}, { withCredentials: !refreshToken, headers })
+      const response = await axios.post(`${baseURL}/api/auth/refresh`, {}, { withCredentials: !refreshToken, headers, timeout: 30000 })
       // Refresh tokens rotate: the old one is now spent, so the new pair must be saved together.
       storeTokens(response.data?.access_token, response.data?.refresh_token)
       return response
@@ -124,20 +124,26 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthUrl) {
       originalRequest._retry = true
-      try {
-        const refreshResponse = await executeTokenRefresh()
-        const newAccessToken = refreshResponse.data?.access_token
-        if (newAccessToken) {
-          originalRequest.headers['Authorization'] = `Bearer ${newAccessToken}`
-        }
 
-        // Refresh succeeded - retry the original request with new access token
-        return api(originalRequest)
-      } catch {
-        // Refresh failed (refresh token expired) - clear user state
-        localStorage.removeItem('user')
-        window.dispatchEvent(new CustomEvent('authExpired'))
+      let refreshResponse
+      try {
+        refreshResponse = await executeTokenRefresh()
+      } catch (refreshError) {
+        // Only a rejected refresh token ends the session. Offline, a sleeping server, a 5xx or a 429
+        // say nothing about the token, so keep it and let the next request try again.
+        if ([401, 403, 422].includes(refreshError.response?.status)) {
+          localStorage.removeItem('user')
+          window.dispatchEvent(new CustomEvent('authExpired'))
+          return Promise.reject(error)
+        }
+        return Promise.reject(refreshError)
       }
+
+      const newAccessToken = refreshResponse.data?.access_token
+      if (newAccessToken) {
+        originalRequest.headers['Authorization'] = `Bearer ${newAccessToken}`
+      }
+      return api(originalRequest)
     }
     return Promise.reject(error)
   }
@@ -152,12 +158,6 @@ export const refreshTokenIfNeeded = async () => {
   } catch (error) {
     console.warn('Proactive refresh failed:', error)
   }
-}
-
-// Kept for AuthContext's existing call; API requests authenticate with the bearer header.
-export const initializeCSRF = async () => {
-  // No-op for backward compatibility in AuthContext
-  return Promise.resolve()
 }
 
 // ============================================================================

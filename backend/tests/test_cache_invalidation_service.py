@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from services.cache_invalidation_service import CacheInvalidationService
 
 
@@ -16,8 +16,6 @@ def test_cache_invalidation_targeted_keys():
     mock_redis.invalidate_recommendation_cache.assert_called_once_with(42)
     assert mock_redis.delete_cache.call_count >= 4
 
-    # Verify NO delete_keys_pattern wildcard calls were made!
-    assert not hasattr(mock_redis, 'delete_keys_pattern') or mock_redis.delete_keys_pattern.call_count == 0
 
 
 @pytest.mark.unit
@@ -44,3 +42,15 @@ def test_cache_invalidation_hooks():
     assert service.after_content_save(content_id=1, user_id=2) is True
     assert service.after_project_save(project_id=10, user_id=2) is True
     assert service.after_task_save(task_id=100, user_id=2) is True
+
+
+@pytest.mark.unit
+def test_a_task_change_clears_only_what_lists_tasks():
+    """Ticking a subtask used to scan all of Redis three times and throw the user's recommendations away."""
+    mock_redis = MagicMock()
+    with patch('utils.content_version.bump_content_version') as bump:
+        CacheInvalidationService(redis_cache=mock_redis)._invalidate_task_lists(2)
+    mock_redis.invalidate_query_cache.assert_called_once_with('projects:2:*')
+    assert mock_redis.delete_cache.call_count > 0
+    mock_redis.invalidate_recommendation_cache.assert_not_called()
+    bump.assert_not_called()

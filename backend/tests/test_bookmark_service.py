@@ -41,19 +41,27 @@ def test_bookmark_service_invariants_and_events():
     assert del_event.__class__.__name__ == 'BookmarkDeleted'
 
 
-@pytest.mark.unit
-def test_bookmark_service_stats_trend_math():
-    mock_uow = MagicMock()
-    service = BookmarkService(mock_uow)
+def test_stats_beside_the_save_form(client, auth_headers, app, test_user):
+    from datetime import datetime, timedelta
+    from sqlalchemy import event
+    from models import SavedContent, db
+    now = datetime.utcnow()
+    with app.app_context():
+        db.session.add_all([
+            SavedContent(user_id=test_user['id'], url=f'https://e.com/{i}', title='t', saved_at=now - timedelta(days=days),
+                         scrape_status='SUCCESS', embedding_status='SUCCESS', analysis_status=analysis)
+            for i, (days, analysis) in enumerate([(1, 'SUCCESS'), (2, 'PENDING'), (20, 'SUCCESS'), (40, 'SUCCESS')])])
+        db.session.commit()
+        queries = []
+        listener = lambda conn, cursor, statement, *args: queries.append(statement)  # noqa: E731
+        event.listen(db.engine, 'before_cursor_execute', listener)
+        try:
+            stats = client.get('/api/bookmarks/dashboard/stats', headers=auth_headers).json
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', listener)
+    assert stats == {'total_bookmarks': {'value': 4}, 'weekly_saves': {'value': 2}, 'success_rate': {'value': 75}}
+    assert len([q for q in queries if 'saved_content' in q]) == 1
 
-    mock_uow.bookmarks.get_count.return_value = 50
-    mock_uow.bookmarks.get_count_since.side_effect = [30, 10, 15]  # month, this_week, two_weeks_total
-    mock_uow.bookmarks.get_top_categories.return_value = [('tech', 20)]
-
-    stats = service.get_bookmark_stats(user_id=1)
-    assert stats['total'] == 50
-    assert stats['month'] == 30
-    assert stats['weekly'] == 10
-    # last_week_count = max(0, 15 - 10) = 5
-    # trend = ((10 - 5) / 5) * 100 = 100.0
-    assert stats['trend'] == 100.0
+    # The dashboard shows the same number under the same name.
+    summary = client.get('/api/dashboard/summary', headers=auth_headers).json
+    assert summary['stats']['success_rate']['value'] == 75

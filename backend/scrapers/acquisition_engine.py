@@ -170,13 +170,19 @@ class ContentAcquisitionEngine:
 
         try:
             raw_result = fetcher.fetch(url)
-            if raw_result and raw_result.http_status < 400:
+            status = raw_result.http_status if raw_result else None
+            # A 404 or 403 is an answer about one page. Counting it as the site being down stopped fetches of
+            # every other page there after a few dead links.
+            if status is None or status == 429 or status >= 500:
+                circuit_breaker.record_failure()
+            else:
                 circuit_breaker.record_success()
+            if status is not None and status < 400:
                 self.fetch_policy.record_success(url, strategy)
             else:
-                circuit_breaker.record_failure()
                 self.fetch_policy.record_failure(url, strategy)
         except JobTimeoutException:
+            circuit_breaker.release_probe()
             raise
         except Exception as fetch_err:
             circuit_breaker.record_failure()
@@ -251,6 +257,7 @@ class ContentAcquisitionEngine:
         allowed, _ = DomainRateLimiter(max_requests=reader_requests_per_minute(),
                                        window_seconds=60).acquire("https://reader-quota.invalid/")
         if not allowed:
+            breaker.release_probe()
             logger.info("reader_rate_limited", extra={"url": url})
             return _Attempt(strategy, retryable=True)
 
@@ -261,6 +268,8 @@ class ContentAcquisitionEngine:
             breaker.record_failure()
         elif result.ok or result.http_status is not None:
             breaker.record_success()
+        else:
+            breaker.release_probe()
         if bookmark_id:
             self.event_publisher.publish(FetchCompleted(bookmark_id=bookmark_id, strategy=strategy,
                                                         http_status=result.http_status or 0,

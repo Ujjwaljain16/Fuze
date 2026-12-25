@@ -1,5 +1,5 @@
-from typing import Optional, List
-from sqlalchemy import func
+from typing import List, Optional, Tuple
+from sqlalchemy import case, func
 from sqlalchemy.orm import defer, undefer
 from models import SavedContent, db
 from utils.query_sanitizer import sanitize_like_query
@@ -41,17 +41,17 @@ class BookmarkRepository:
             return None
         return self._session.query(SavedContent).filter_by(user_id=user_id, url=url).first()
 
-    def get_similar_by_domain_path(self, user_id: int, safe_domain_path: str) -> List[SavedContent]:
-        """Find bookmarks sharing the exact domain and path boundary (used to detect duplicates with different query params)"""
-        if not safe_domain_path:
+    def get_variants_of_page(self, user_id: int, page: str) -> List[SavedContent]:
+        """Bookmarks of `page` (scheme, host and path) however they were saved: with a trailing slash, a query or a fragment."""
+        page = page.rstrip('/')
+        if not page:
             return []
-        domain_path = safe_domain_path.rstrip('/')
+        pattern = sanitize_like_query(page, max_length=2048)
         return self._session.query(SavedContent).options(*_HEAVY_COLUMNS).filter(
             SavedContent.user_id == user_id,
             db.or_(
-                SavedContent.url == domain_path,
-                SavedContent.url.like(f"{domain_path}/%", escape='\\'),
-                SavedContent.url.like(f"{domain_path}?%", escape='\\')
+                SavedContent.url.in_([page, page + '/']),
+                *[SavedContent.url.like(f"{pattern}{rest}%", escape='\\') for rest in ('?', '#', '/?', '/#')]
             )
         ).all()
 
@@ -68,7 +68,7 @@ class BookmarkRepository:
             )
         ).order_by(SavedContent.saved_at.desc()).limit(limit).all()
 
-    def list_bookmarks(self, user_id: int, search: str = None, category: str = None, page: int = 1, per_page: int = 10):
+    def list_bookmarks(self, user_id: int, search: Optional[str] = None, category: Optional[str] = None, page: int = 1, per_page: int = 10):
         """List bookmarks with pagination and filtering without unnecessary joins.
 
         Rows come without extracted_text/embedding; use has_extracted_text instead of the text.
@@ -114,28 +114,11 @@ class BookmarkRepository:
 
     # --- Bookmark Stats ---
 
-    def get_count(self, user_id: int) -> int:
-        """Total bookmarks count for user"""
-        return self._session.query(SavedContent).filter_by(user_id=user_id).count()
-
-    def get_count_since(self, user_id: int, since_date) -> int:
-        """Count bookmarks created since a specific date"""
-        return self._session.query(SavedContent).filter(
-            SavedContent.user_id == user_id,
-            SavedContent.saved_at >= since_date
-        ).count()
-
-    def get_top_categories(self, user_id: int, limit: int = 5):
-        """Get the top categories with counts for a user using isnot(None) syntax"""
-        return self._session.query(
-            SavedContent.category,
-            func.count(SavedContent.id)
-        ).filter(
-            SavedContent.user_id == user_id,
-            SavedContent.category.isnot(None),
-            SavedContent.category != ''
-        ).group_by(
-            SavedContent.category
-        ).order_by(
-            func.count(SavedContent.id).desc()
-        ).limit(limit).all()
+    def get_totals(self, user_id: int, since) -> Tuple[int, int, int]:
+        """All of the user's bookmarks, those saved since `since`, and those fully processed (the dashboard's Done stage)."""
+        total, recent, processed = self._session.query(
+            func.count(SavedContent.id),
+            func.sum(case((SavedContent.saved_at >= since, 1), else_=0)),
+            func.sum(case((SavedContent.analysis_status == 'SUCCESS', 1), else_=0)),
+        ).filter(SavedContent.user_id == user_id).one()
+        return total, int(recent or 0), int(processed or 0)

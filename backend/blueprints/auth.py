@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object, not_text_error
 import json
 import os
 import time
@@ -17,9 +18,10 @@ from flask_jwt_extended import (
 from sqlalchemy.exc import IntegrityError
 import bcrypt
 
+from models import TokenFamily, User
 from uow.unit_of_work import UnitOfWork
+from core.sessions import RECENT_SIGN_IN_SECONDS
 from services.auth_service import AuthService, AuthenticationFailed, RegistrationFailed, AccountLinkRequired
-from utils.database_utils import retry_on_connection_error
 from middleware.rate_limiting import limiter
 from utils.cooperative import run_cpu_bound
 
@@ -30,6 +32,7 @@ auth_bp = Blueprint('auth', __name__, url_prefix='/api/auth')
 # ---------------------------------------------------------------------------
 # Security Constants & Helpers
 # ---------------------------------------------------------------------------
+MAX_EMAIL_LENGTH = User.__table__.c.email.type.length
 _BCRYPT_PREFIXES = ('$2b$', '$2a$', '$2y$')
 
 # Pre-computed bcrypt hash of "dummy" for timing-attack mitigation
@@ -39,14 +42,6 @@ def _constant_time_fail(password: str) -> None:
     """Always fails. Runs bcrypt so user-not-found timing == wrong-password timing."""
     pw = password.encode('utf-8') if isinstance(password, str) else password
     run_cpu_bound(bcrypt.checkpw, pw, _TIMING_DUMMY_HASH.encode('utf-8'))
-
-def hash_password(password: str) -> str:
-    """Helper for password hashing - delegates to AuthService (no database session needed)."""
-    return AuthService(None).hash_password(password)
-
-def verify_password(password_hash: str, password: str) -> bool:
-    """Helper for password verification - delegates to AuthService (no database session needed)."""
-    return AuthService(None).verify_password(password_hash, password)
 
 def sanitize_input(text: str, max_length: int = 255):
     """Sanitize and validate input to prevent injection attacks"""
@@ -70,11 +65,12 @@ def validate_email(email: str) -> bool:
 
 @auth_bp.route('/check-username', methods=['POST'])
 @limiter.limit("30 per minute")
-@retry_on_connection_error(max_retries=1, delay=1.0)
 def check_username():
     """Fast username availability check endpoint"""
     try:
-        data = request.get_json() or {}
+        data = json_object()
+        if (invalid := not_text_error(data, 'username')):
+            return invalid
         username = (data.get('username') or '').strip()
 
         if not username:
@@ -114,11 +110,10 @@ def check_username():
 
 @auth_bp.route('/register', methods=['POST'])
 @limiter.limit("10 per hour")
-@retry_on_connection_error(max_retries=1, delay=1.0)
 def register():
     """Production-grade registration endpoint with validation and rate limiting"""
     try:
-        data = request.get_json()
+        data = json_object()
         if not data:
             return error_response('missing_body', 'Request body is required', 400)
 
@@ -126,11 +121,13 @@ def register():
         email    = data.get('email')
         password = data.get('password')
 
+        if (invalid := not_text_error(data, 'username', 'email', 'password')):
+            return invalid
         if not username or not email or not password:
             return error_response('missing_fields', 'Username, email, and password are required', 400)
 
-        username = sanitize_input(username, max_length=50)
-        email    = sanitize_input(email, max_length=255)
+        username = sanitize_input(username)
+        email    = sanitize_input(email)
         email    = email.strip().lower() if email else None
 
         if not username or not email:
@@ -138,6 +135,8 @@ def register():
 
         if not validate_email(email):
             return error_response('invalid_email', 'Invalid email format', 400)
+        if len(email) > MAX_EMAIL_LENGTH:
+            return error_response('invalid_email', f'Email cannot be longer than {MAX_EMAIL_LENGTH} characters', 400)
 
         if not re.match(r'^[a-zA-Z0-9_-]{3,50}$', username):
             return error_response('invalid_username', 'Username must be 3-50 characters and contain only letters, numbers, underscores, and hyphens', 400)
@@ -159,7 +158,7 @@ def register():
                 return error_response('account_exists', 'An account already exists with those credentials.', 409, **extra)
 
             if uow.users.get_by_email(email):
-                logger.info(f"Register blocked — email exists: {email[:3]}***")
+                logger.info("register_blocked_email_exists")
                 return error_response('account_exists', 'An account already exists with those credentials.', 409)
 
             try:
@@ -202,10 +201,12 @@ def login():
     start_time = time.time()
 
     try:
-        data = request.get_json()
+        data = json_object()
         if not data:
             return error_response('missing_body', 'Request body is required', 400)
 
+        if (invalid := not_text_error(data, 'username', 'email', 'password')):
+            return invalid
         identifier = data.get('username') or data.get('email')
         password   = data.get('password')
 
@@ -260,20 +261,15 @@ def login():
                     logger.warning(f"Password migration failed: {migrate_error}")
 
             # Issue tokens with family tracking inside UoW
-            from models import TokenFamily
             family_id = str(uuid.uuid4())
             access_token = create_access_token(identity=str(user.id), additional_claims={'family_id': family_id})
             refresh_token = create_refresh_token(identity=str(user.id), additional_claims={'family_id': family_id})
 
-            try:
-                family = TokenFamily(
-                    user_id=user.id,
-                    family_id=family_id,
-                    current_jti=decode_token(refresh_token)['jti']
-                )
-                uow.token_families.add(family)
-            except Exception as tf_err:
-                logger.error(f"TokenFamily persist failed: {tf_err}")
+            uow.token_families.add(TokenFamily(
+                user_id=user.id,
+                family_id=family_id,
+                current_jti=decode_token(refresh_token)['jti']
+            ))
 
             user_id = user.id
             user_data = {'id': user.id, 'username': user.username, 'email': user.email}
@@ -307,9 +303,6 @@ def login():
         return error_response('login_failed', 'Login failed. Please try again.', 500)
 
 
-RECENT_SIGN_IN_SECONDS = 15 * 60
-
-
 @auth_bp.route('/set-password', methods=['POST'])
 @jwt_required()
 @limiter.limit("5 per 15 minutes")
@@ -317,7 +310,9 @@ def set_password():
     """Allow logged-in users to set or change their password."""
     try:
         user_id = int(get_jwt_identity())
-        data = request.get_json() or {}
+        data = json_object()
+        if (invalid := not_text_error(data, 'new_password', 'current_password')):
+            return invalid
         new_password = data.get('new_password')
         current_password = data.get('current_password')
 
@@ -345,7 +340,8 @@ def set_password():
                 if not current_password:
                     return error_response('password_required', 'Current password required', 400)
                 if not auth_service.verify_password(user.password_hash, current_password):
-                    return error_response('invalid_password', 'Current password is incorrect', 401)
+                    # Not 401: the session is valid, and a 401 makes the app refresh it and send this again.
+                    return error_response('invalid_password', 'Current password is incorrect', 403)
 
             is_valid, error_msg = auth_service.validate_password_strength(new_password)
             if not is_valid:
@@ -511,7 +507,6 @@ def fork_session():
     if not parent_family_id:
         return jsonify({'message': 'Session expired. Please log in again.', 'error': 'invalid_refresh_token'}), 401
 
-    from models import TokenFamily
     with UnitOfWork() as uow:
         parent = uow.token_families.get_family(parent_family_id)
         if not parent or parent.revoked or str(parent.user_id) != str(identity):
@@ -590,7 +585,7 @@ def _fetch_supabase_user(access_token):
     Only a rejected token is a 401. A Supabase outage (5xx, rate limit, timeout, connection
     error) is a 503, so the client retries instead of treating a valid sign-in as a bad token.
     """
-    if not access_token:
+    if not access_token or not isinstance(access_token, str):
         return None, error_response('access_token_required', 'access_token is required', 400)
     supabase_url = os.environ.get('SUPABASE_URL')
     if not supabase_url:
@@ -617,14 +612,12 @@ def _fetch_supabase_user(access_token):
     return supa_user, None
 
 
-@auth_bp.route('/supabase-oauth', methods=['POST', 'OPTIONS'])
-@retry_on_connection_error(max_retries=1, delay=1.0)
+@auth_bp.route('/supabase-oauth', methods=['POST'])
+@limiter.limit("20 per minute")
 def supabase_oauth():
     """Exchange a Supabase OAuth access token for a local application session."""
-    if request.method == 'OPTIONS':
-        return '', 204
     try:
-        supa_user, error = _fetch_supabase_user((request.get_json(silent=True) or {}).get('access_token'))
+        supa_user, error = _fetch_supabase_user(json_object().get('access_token'))
         if error:
             return error
 
@@ -655,7 +648,7 @@ def supabase_oauth():
 def link_oauth():
     """Connect a Google identity to the signed-in account (the only way to join an existing account)."""
     try:
-        supa_user, error = _fetch_supabase_user((request.get_json(silent=True) or {}).get('access_token'))
+        supa_user, error = _fetch_supabase_user(json_object().get('access_token'))
         if error:
             return error
         with UnitOfWork() as uow:

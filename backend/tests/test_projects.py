@@ -119,3 +119,18 @@ def test_project_creation_succeeds_when_ml_enqueue_fails(client, auth_headers):
     assert 'project_id' in response.json
     enqueue.assert_called_once()
 
+
+@pytest.mark.parametrize('change, code', [
+    ({'title': '   '}, 'title_required'),
+    ({'title': 5}, 'title_required'),
+    ({'title': 'x' * 101}, 'title_too_long'),
+    ({'description': ['x']}, 'invalid_description'),
+    ({'description': 'x' * 5001}, 'description_too_long'),
+    ({'technologies': 'x' * 1001}, 'technologies_too_long'),
+])
+def test_editing_a_project_follows_the_same_rules_as_creating_one(client, auth_headers, change, code):
+    created = client.post('/api/projects', json={'title': 'P', 'description': 'D'}, headers=auth_headers)
+    path = f"/api/projects/{created.get_json()['project_id']}"
+    response = client.put(path, json=change, headers=auth_headers)
+    assert (response.status_code, response.get_json()['error']) == (400, code)
+    assert client.get(path, headers=auth_headers).get_json()['title'] == 'P'

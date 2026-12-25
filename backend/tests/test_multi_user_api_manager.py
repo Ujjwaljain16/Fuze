@@ -29,7 +29,7 @@ def test_api_manager_encryption_decryption():
 
 
 @pytest.mark.unit
-def test_get_user_api_key_revoked_returns_none():
+def test_a_revoked_key_does_not_fall_back_to_the_shared_one():
     manager = MultiUserAPIManager()
     user_id = 99
     raw_key = "AIzaSyTestApiKey1234567890"
@@ -50,8 +50,7 @@ def test_get_user_api_key_revoked_returns_none():
         mock_rev.is_api_key_revoked.return_value = True
 
         res = manager.get_user_api_key(user_id)
-        # Should return None for revoked user key, NOT system key!
-        assert res is None
+        assert res == ''  # not None, which makes GeminiAnalyzer use the shared key
 
 
 @pytest.mark.unit

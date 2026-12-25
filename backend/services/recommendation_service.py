@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
-from collections import Counter
 from models import UserFeedback
 from core.events import RecommendationFeedbackRecorded
 from core.logging_config import get_logger
@@ -11,6 +10,10 @@ VALID_FEEDBACK_TYPES = {"helpful", "not_relevant", "clicked", "saved", "like", "
 DEFAULT_LEARNING_STYLE = "adaptive"
 # Keys a client may attach to feedback. Anything else is dropped before it is stored.
 FEEDBACK_DATA_KEYS = {"source", "timestamp", "project_id", "task_id", "query", "position", "score"}
+
+
+class ContentNotFound(LookupError):
+    """The bookmark a judgment is about does not exist."""
 
 
 class RecommendationService:
@@ -45,7 +48,7 @@ class RecommendationService:
         # Ownership and existence verification
         content = self.uow.bookmarks.get_by_id(content_id)
         if not content:
-            raise ValueError(f"Content {content_id} not found")
+            raise ContentNotFound(f"Content {content_id} not found")
 
         if content.user_id != user_id:
             raise PermissionError(f"Content {content_id} does not belong to user {user_id}")
@@ -139,66 +142,3 @@ class RecommendationService:
                 'batch_processing_active': False,
                 'batch_message': None
             }
-
-    def get_user_preferences(self, user_id: int) -> Dict[str, Any]:
-        """Aggregate user preferences based on recent feedback and bookmarks."""
-        if not user_id:
-            return {}
-
-        data = self.uow.recommendations.get_user_preferences_data(user_id)
-
-        content_stats = {
-            'total_bookmarks': data.get('total_bookmarks', 0),
-            'avg_quality_score': data.get('avg_quality_score', 0.0)
-        }
-
-        raw_feedback = data.get('feedback_stats', [])
-        if isinstance(raw_feedback, dict):
-            feedback_patterns = raw_feedback
-        elif isinstance(raw_feedback, list):
-            feedback_patterns = {
-                (stat.feedback_type if hasattr(stat, 'feedback_type') else stat[0]): (stat.count if hasattr(stat, 'count') else stat[1])
-                for stat in raw_feedback
-            }
-        else:
-            feedback_patterns = {}
-
-        return {
-            'user_id': user_id,
-            'feedback_patterns': feedback_patterns,
-            'content_statistics': content_stats,
-            'top_technologies': [{'technology': tag, 'count': count} for tag, count in data.get('top_technologies', []) if tag],
-            'learning_style': DEFAULT_LEARNING_STYLE
-        }
-
-    def get_learning_insights(self, user_id: int) -> Dict[str, Any]:
-        """Aggregate basic learning insights for the user without fake metrics."""
-        if not user_id:
-            return {}
-
-        recent_bookmarks = self.uow.recommendations.get_recent_bookmarks_for_learning(user_id=user_id, limit=20)
-
-        technologies = []
-        for bookmark in recent_bookmarks:
-            if getattr(bookmark, 'tags', None):
-                tags_list = bookmark.tags.split(',') if isinstance(bookmark.tags, str) else bookmark.tags
-                if isinstance(tags_list, list):
-                    for tag in tags_list:
-                        if tag and tag.strip():
-                            technologies.append(tag.strip().lower())
-
-        tech_counter = Counter(technologies)
-
-        return {
-            'user_id': user_id,
-            'learning_trends': {
-                'recent_technologies': dict(tech_counter.most_common(10)),
-                'learning_velocity': len(recent_bookmarks)
-            },
-            'recommendations': [
-                'Continue exploring your current technology stack',
-                'Consider diversifying into related technologies',
-                'Regular review sessions would be beneficial'
-            ],
-            'engine_used': 'basic_insights'
-        }

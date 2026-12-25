@@ -16,8 +16,7 @@ def handle_user_registered(event: UserRegistered):
     """
     logger.info(
         "auth_user_registered",
-        user_id=event.user_id,
-        email=event.email
+        user_id=event.user_id
     )
 
 

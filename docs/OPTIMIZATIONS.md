@@ -9,7 +9,7 @@ removes round trips.
 
 ## Semantic search: fewer database round trips
 
-`POST /api/search/semantic` (`services/search_service.py`, `services/hybrid_search.py`).
+`POST /api/search/supabase-semantic` (`services/search_service.py`, `services/hybrid_search.py`).
 
 | Change | Where |
 |---|---|

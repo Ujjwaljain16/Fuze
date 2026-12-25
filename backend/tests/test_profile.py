@@ -47,10 +47,10 @@ class TestProfile:
     def test_username_is_unique_regardless_of_case_and_stored_lowercase(self, client, auth_headers, test_user, app):
         import uuid
         from models import db, User
-        from blueprints.auth import hash_password
+        from services.auth_service import AuthService
         tag = uuid.uuid4().hex[:8]
         with app.app_context():
-            other = User(username=f'taken_{tag}', email=f'taken_{tag}@example.com', password_hash=hash_password('pw123456'))
+            other = User(username=f'taken_{tag}', email=f'taken_{tag}@example.com', password_hash=AuthService(None).hash_password('pw123456'))
             db.session.add(other)
             db.session.commit()
             other_id = other.id
@@ -65,33 +65,3 @@ class TestProfile:
             with app.app_context():
                 db.session.delete(db.session.get(User, other_id))
                 db.session.commit()
-
-    def test_update_user_compat_endpoint(self, client, auth_headers, test_user):
-        """Test updating user via compatibility endpoint PUT /api/users/<id>"""
-        user_id = test_user['id']
-        response = client.put(f'/api/users/{user_id}', json={
-            'username': 'compat_name',
-            'technology_interests': 'Node.js'
-        }, headers=auth_headers)
-
-        assert response.status_code == 200
-        assert response.json['user']['username'] == 'compat_name'
-
-    def test_update_user_unauthorized_other(self, client, auth_headers):
-        """Test attempting to update another user returns 403"""
-        response = client.put('/api/users/99999', json={
-            'username': 'hacked_name'
-        }, headers=auth_headers)
-
-        assert response.status_code == 403
-
-    def test_change_password_weak(self, client, auth_headers, test_user):
-        """Test changing password with password shorter than 8 characters returns 400"""
-        user_id = test_user['id']
-        response = client.put(f'/api/users/{user_id}/password', json={
-            'current_password': 'testpassword123',
-            'new_password': 'short'
-        }, headers=auth_headers)
-
-        assert response.status_code == 400
-        assert 'at least 8 characters' in response.json['message']

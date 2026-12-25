@@ -24,10 +24,6 @@ def bookmarks_page(user_id: int, page, per_page, search, category) -> str:
     return f"bookmarks:{user_id}:{page}:{per_page}:{search}:{category}"
 
 
-def bookmarks_list(user_id: int) -> str:
-    return f"bookmarks:{user_id}:list"
-
-
 def bookmarks_pattern(user_id: int) -> str:
     return f"bookmarks:{user_id}:*"
 
@@ -38,6 +34,14 @@ def projects_page(user_id: int, page, per_page, include_tasks) -> str:
 
 def projects_pattern(user_id: int) -> str:
     return f"projects:{user_id}:*"
+
+
+def suggested_contexts(user_id: int) -> str:
+    return f"suggested_contexts:{user_id}"
+
+
+def recent_contexts(user_id: int) -> str:
+    return f"recent_contexts:{user_id}"
 
 
 def content_analysis(content_id: int) -> str:

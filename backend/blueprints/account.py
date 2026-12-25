@@ -7,12 +7,12 @@ import json
 import time
 from datetime import datetime, timezone
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object, not_text_error
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required, unset_jwt_cookies
 
-from blueprints.auth import RECENT_SIGN_IN_SECONDS
-from core.sessions import session_started_at
+from core.sessions import RECENT_SIGN_IN_SECONDS, session_started_at
 from core.logging_config import get_logger
 from middleware.rate_limiting import limiter
 from services.account_service import AccountService, has_usable_password, purge_user_redis
@@ -42,7 +42,7 @@ def delete_account():
     """Delete the signed-in account and everything it owns, after re-authentication."""
     user_id = int(get_jwt_identity())
     jwt_data = get_jwt()
-    data = request.get_json(silent=True) or {}
+    data = json_object()
 
     try:
         with UnitOfWork() as uow:
@@ -54,6 +54,8 @@ def delete_account():
             # knows, so a recent sign-in stands in for it. Failures are 403, not 401: the session
             # is valid, and a 401 makes the SPA refresh the token and silently retry.
             if has_usable_password(user):
+                if (invalid := not_text_error(data, 'password')):
+                    return invalid
                 password = data.get('password')
                 if not password:
                     return error_response('password_required', 'Password is required', 400)

@@ -92,3 +92,17 @@ def test_analysis_during_a_cooldown_stays_pending_and_is_not_a_failure(app, test
         analyzer_cls.assert_not_called()  # no client, no request
         publish.assert_not_called()       # nothing announced, so nothing left half-counted
         assert db.session.get(SavedContent, bookmark.id).analysis_status in (None, 'PENDING')
+
+
+@pytest.mark.parametrize('code', [400, 403, 429])
+def test_one_users_bad_key_does_not_block_ai_for_everyone_after_an_outage(code):
+    """Half open, the breaker lets one request through. A bad key's answer never reported back, so everyone
+    else was refused for two minutes."""
+    from google.genai import errors as genai_errors
+    analyzer, generate = _analyzer(f'key-{code}')
+    generate.side_effect = genai_errors.ClientError(code, {'error': {'code': code, 'message': 'no', 'status': 'X'}})
+    with patch('utils.gemini_utils.gemini_circuit_breaker') as breaker:
+        breaker.allow_request.return_value = True
+        assert analyzer._make_gemini_request('hello') is None
+    breaker.release_probe.assert_called_once()
+    breaker.record_failure.assert_not_called()

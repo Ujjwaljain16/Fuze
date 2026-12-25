@@ -34,6 +34,3 @@ def test_per_key_ttl_and_hmac_hashing():
 
     with pytest.raises(ValueError):
         manager._hash_api_key(None)
-
-    # 5. Clear all without confirmation blocked
-    assert manager.clear_all_revocations(confirm=False) is False

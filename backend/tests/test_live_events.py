@@ -5,7 +5,7 @@ import os
 import pytest
 import redis
 
-from utils.event_bus import read_user_stream, valid_stream_id
+from utils.event_bus import latest_stream_id, read_user_stream, valid_stream_id
 
 REDIS_URL = os.getenv('LIVE_REDIS_URL', 'redis://localhost:56379/14')
 
@@ -51,3 +51,12 @@ def test_new_connection_waits_for_new_events_only(real_redis):
 @pytest.mark.parametrize('value,ok', [('1700000000000-0', True), ('5f3c-uuid', False), (None, False), ('', False)])
 def test_only_stream_ids_are_accepted_as_cursors(value, ok):
     assert valid_stream_id(value) is ok
+
+
+def test_reading_starts_after_the_newest_entry(real_redis):
+    assert latest_stream_id(real_redis, 42) == '0-0'
+    _publish(real_redis, 'old')
+    cursor = latest_stream_id(real_redis, 42)
+    assert read_user_stream(real_redis, 42, cursor, block_ms=100) == []
+    _publish(real_redis, 'new')  # arrives while nobody is reading
+    assert len(read_user_stream(real_redis, 42, cursor, block_ms=100)) == 1

@@ -9,7 +9,8 @@ never runs the work twice.
 
   scrape PENDING for a while          -> enqueue the fetch again
   scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up
-  fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed)
+  fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed),
+                                         backing off to once a day while it keeps failing
   embedded, analysis PENDING/FAILED   -> enqueue the analysis, backing off 1h, 6h, 24h between
                                          tries, only while the user has Gemini allowance left
 
@@ -32,6 +33,9 @@ INTERVAL_SECONDS = 300
 STALE_AFTER = timedelta(minutes=15)
 FETCH_RETRY_BACKOFF = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]
 BATCH_LIMIT = 200
+# Rows read per step. Larger than BATCH_LIMIT so that rows still waiting out a backoff can't fill the
+# window and hide work that is due behind them.
+CANDIDATE_WINDOW = 2000
 _LOCK_KEY = "fuze:pipeline_reconciler:lock"
 _ATTEMPTS_KEY = "fuze:pipeline_reconciler:fetch_attempts:{}"
 DEFAULT_EVENT_RETENTION_DAYS = 30
@@ -44,6 +48,9 @@ ANALYSIS_BATCH_LIMIT = 20  # Gemini calls are slow and metered; the rest wait fo
 ANALYSIS_PER_USER_LIMIT = 5  # one user's backlog doesn't take the whole pass
 _ANALYSIS_ATTEMPTS_KEY = "fuze:pipeline_reconciler:analysis_attempts:{}"
 _ANALYSIS_LAST_TRY_KEY = "fuze:pipeline_reconciler:analysis_last_try:{}"
+# Never given up on: a bookmark without an embedding can't be found by search.
+EMBEDDING_RETRY_BACKOFF = [timedelta(minutes=30), timedelta(hours=2), timedelta(hours=8), timedelta(hours=24)]
+_EMBEDDING_TRIES_KEY = "fuze:pipeline_reconciler:embedding_tries:{}"
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -111,10 +118,10 @@ def _count_fetch_attempt(redis_conn, bookmark_id: int) -> None:
     redis_conn.expire(key, int(timedelta(days=30).total_seconds()))
 
 
-def reconcile(now: datetime = None) -> Dict[str, int]:
+def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     """One pass. Safe to run from several processes: a Redis lock lets only one pass run at a time."""
     from models import SavedContent, db
-    from services.pipeline_orchestrator import PipelineOrchestrator
+    from services.pipeline_orchestrator import PipelineOrchestrator, embedding_job_id
     from services.task_queue import bookmark_job_id, enqueue_bookmark_processing, is_job_active
 
     now = now or datetime.utcnow()
@@ -142,13 +149,17 @@ def reconcile(now: datetime = None) -> Dict[str, int]:
                       SavedContent.scrape_status == 'FAILED_FETCH',
                   ))
                   .order_by(SavedContent.saved_at)
-                  .limit(BATCH_LIMIT).all())
+                  .limit(CANDIDATE_WINDOW).all())
     attempts_by_id = _fetch_attempts_many(redis_conn, [c[0] for c in candidates])
+    handled = 0
     for bookmark_id, url, user_id, status, scraped_at in candidates:
         attempts = attempts_by_id.get(bookmark_id, 0)
         if (attempts < len(FETCH_RETRY_BACKOFF) and status == 'FAILED_FETCH' and scraped_at
                 and _naive_utc(scraped_at) > now - FETCH_RETRY_BACKOFF[attempts]):
             continue  # still inside its wait: decided from data already in hand, no Redis command
+        if handled >= BATCH_LIMIT:
+            break
+        handled += 1
         if is_job_active(bookmark_job_id(bookmark_id), redis_conn):
             # Still waiting its turn (or running, or waiting for its own retry): not lost. Without
             # this a long queue was counted as failed tries and bookmarks at the back of a big
@@ -173,10 +184,16 @@ def reconcile(now: datetime = None) -> Dict[str, int]:
                                   SavedContent.embedding_status != 'SUCCESS',
                                   or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale))
                           .order_by(SavedContent.saved_at)
-                          .limit(BATCH_LIMIT).all())
+                          .limit(CANDIDATE_WINDOW).all())
+    tries = _embedding_tries_many(redis_conn, [c[0] for c in missing_embeddings])
+    due = [(bookmark_id, user_id) for bookmark_id, user_id in missing_embeddings
+           if _embedding_due(tries.get(bookmark_id), now)]
     orchestrator = PipelineOrchestrator()
-    for bookmark_id, user_id in missing_embeddings:
+    for bookmark_id, user_id in due[:BATCH_LIMIT]:
+        if is_job_active(embedding_job_id(bookmark_id), redis_conn):
+            continue  # already queued or running: waiting is not a failed try
         if orchestrator.request_embedding(bookmark_id, user_id):
+            _count_embedding_try(redis_conn, bookmark_id, tries.get(bookmark_id), now)
             counts["embedding_requeued"] += 1
         else:
             counts["deferred"] += 1
@@ -188,6 +205,36 @@ def reconcile(now: datetime = None) -> Dict[str, int]:
     if any(counts.values()):
         logger.info("pipeline_reconciled", extra=counts)
     return counts
+
+
+def _embedding_tries_many(redis_conn, bookmark_ids) -> Dict[int, tuple]:
+    """(tries, last try) of the bookmarks that have any, in ONE Redis command."""
+    ids = list(bookmark_ids)
+    if not ids:
+        return {}
+    try:
+        values = redis_conn.mget([_EMBEDDING_TRIES_KEY.format(i) for i in ids])
+    except Exception:
+        return {}
+    tries = {}
+    for bookmark_id, value in zip(ids, values):
+        if value:
+            count, last_try = (value.decode() if isinstance(value, bytes) else value).split("|")
+            tries[bookmark_id] = int(count), datetime.fromisoformat(last_try)
+    return tries
+
+
+def _embedding_due(tried: Optional[tuple], now: datetime) -> bool:
+    if tried is None:
+        return True
+    count, last_try = tried
+    return last_try <= _naive_utc(now) - EMBEDDING_RETRY_BACKOFF[min(count, len(EMBEDDING_RETRY_BACKOFF)) - 1]
+
+
+def _count_embedding_try(redis_conn, bookmark_id: int, tried: Optional[tuple], now: datetime) -> None:
+    count = (tried[0] if tried else 0) + 1
+    redis_conn.set(_EMBEDDING_TRIES_KEY.format(bookmark_id), f"{count}|{_naive_utc(now).isoformat()}",
+                   ex=int(timedelta(days=30).total_seconds()))
 
 
 def analysis_job_id(bookmark_id: int) -> str:
@@ -255,15 +302,15 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
                   .order_by(SavedContent.saved_at.desc())
-                  .limit(BATCH_LIMIT).all())
+                  .limit(CANDIDATE_WINDOW).all())
     if not candidates:
         return
     queue = get_queue()
     try:
-        backed_up = queue is None or len(queue) >= MAX_QUEUE_BACKLOG
+        backed_up = queue is not None and len(queue) >= MAX_QUEUE_BACKLOG
     except Exception:
         backed_up = False
-    if backed_up:
+    if queue is None or backed_up:
         counts["deferred"] += len(candidates)
         return
 
@@ -308,7 +355,7 @@ def event_retention_days() -> int:
         return DEFAULT_EVENT_RETENTION_DAYS
 
 
-def prune_bookmark_events(now: datetime = None, batch_size: int = EVENT_RETENTION_BATCH) -> Optional[int]:
+def prune_bookmark_events(now: Optional[datetime] = None, batch_size: int = EVENT_RETENTION_BATCH) -> Optional[int]:
     """
     Delete bookmark_events older than the retention window, batch_size rows per statement so no
     single transaction holds locks on a large slice of the table. Runs at most once per UTC day

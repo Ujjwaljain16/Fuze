@@ -187,3 +187,44 @@ def test_the_key_test_says_so_when_no_key_is_saved(app, client, auth_headers, te
         res = client.post('/api/user/api-key/test', headers=auth_headers)
     assert res.json['valid'] is False and 'No API key saved' in res.json['message']
     assert _FakeAnalyzer.tested == []  # the provider's key is never sent to Google
+
+
+def test_removing_a_key_never_revokes_the_servers_own_key(app, client, auth_headers, test_user, provider_on):
+    """With LLM_PROVIDER on, the key looked up for revocation was the provider's, shared by everybody."""
+    from models import db
+    _save_own_key(app, test_user['id'])
+    db.session.expire_all()  # the fixture's session, which the request reuses, still holds the user without a key
+    with patch('services.api_key_revocation_manager.APIKeyRevocationManager.revoke_api_key') as revoke:
+        assert client.delete('/api/user/api-key', headers=auth_headers).status_code == 200
+    assert [call.args[0] for call in revoke.call_args_list] == [OWN_KEY]
+
+
+def test_a_key_replaced_by_another_process_is_noticed(app, test_user, monkeypatch):
+    import time
+    from services import multi_user_api_manager as manager
+    here, elsewhere = manager.MultiUserAPIManager(), manager.MultiUserAPIManager()
+    new_key = OWN_KEY + '_new'
+    with app.app_context():
+        assert here.add_user_api_key(test_user['id'], OWN_KEY)
+        assert elsewhere.add_user_api_key(test_user['id'], new_key)
+        assert here.get_user_api_key(test_user['id']) == OWN_KEY
+        later = time.monotonic() + manager.KEY_CACHE_SECONDS + 1
+        monkeypatch.setattr(manager.time, 'monotonic', lambda: later)
+        assert here.get_user_api_key(test_user['id']) == new_key
+
+
+def test_a_key_that_could_not_be_saved_is_not_used(app, monkeypatch):
+    from services.multi_user_api_manager import MultiUserAPIManager
+    manager = MultiUserAPIManager()
+    with app.app_context():
+        assert manager.add_user_api_key(987654321, OWN_KEY) is False   # no such user
+    assert 987654321 not in manager.user_api_keys
+
+
+def test_a_lookup_failure_does_not_hand_out_the_shared_key_uncounted(app, monkeypatch):
+    from services.multi_user_api_manager import MultiUserAPIManager
+    monkeypatch.setenv('GEMINI_API_KEY', 'shared-key')
+    manager = MultiUserAPIManager()
+    monkeypatch.setattr(manager, '_own_key', lambda user_id: 1 / 0)
+    with app.app_context():
+        assert manager.get_user_api_key(1) == ''

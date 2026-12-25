@@ -21,20 +21,6 @@ def test_extract_json_from_response_handles_arrays_and_dicts():
         assert res_dict["relevance_score"] == 90
 
 
-@pytest.mark.unit
-def test_filter_bad_recommendations():
-    with patch.object(GeminiAnalyzer, '__init__', return_value=None):
-        analyzer = GeminiAnalyzer()
-        recs = [
-            {'title': 'Valid Title', 'reason': 'Great match', 'score': 85},
-            {'title': '1 + 1 problem description', 'reason': 'junk', 'score': 10},
-            {'title': 'Empty Reason', 'reason': '', 'score': 50}
-        ]
-        filtered = analyzer.filter_bad_recommendations(recs)
-        assert len(filtered) == 1
-        assert filtered[0]['title'] == 'Valid Title'
-
-
 def _fake_client_factory(calls):
     """genai.Client stand-in that records which key served each request."""
     def make(api_key, http_options=None):
@@ -99,3 +85,25 @@ def test_job_timeout_is_not_swallowed_by_retries():
         client_cls.return_value.models.generate_content.side_effect = JobTimeoutException('timeout')
         with pytest.raises(JobTimeoutException):
             GeminiAnalyzer(api_key='k')._make_gemini_request('hi')
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('{"a": {"b": 1}, "c": [1, 2]}', {'a': {'b': 1}, 'c': [1, 2]}),
+    ('Here you go:\n```json\n{"a": {"b": "}"}}\n```\nDone.', {'a': {'b': '}'}}),
+    ('As in [1], the answer is {"a": [{"b": 2}]}', {'a': [{'b': 2}]}),
+    ('no json here [oops', None),
+])
+def test_extracting_nested_json_from_prose(text, expected):
+    """The patterns stopped at the first closing bracket, so any nested answer was lost."""
+    from utils.gemini_utils import GeminiAnalyzer
+    analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
+    assert analyzer._extract_json_from_response(text) == expected
+
+
+def test_a_key_is_valid_when_the_call_works_even_with_an_empty_answer():
+    analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
+    analyzer.client, analyzer.active_model_name, analyzer._compat = MagicMock(), 'gemini-2.5-flash', None
+    analyzer.client.models.generate_content.return_value = MagicMock(text=None)  # all tokens went into thinking
+    assert analyzer.validate_key() is True
+    analyzer.client.models.generate_content.side_effect = RuntimeError('API key not valid')
+    assert analyzer.validate_key() is False

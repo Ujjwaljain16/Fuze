@@ -4,7 +4,7 @@ Thanks for helping. This guide covers how to run the project, what CI checks, an
 
 ## Set up
 
-Prerequisites: Python 3.11, Node.js 20, PostgreSQL 15+ with the `pgvector` extension, Redis.
+Prerequisites: Python 3.11, Node.js 22.12+ (or 20.19+), PostgreSQL 15+ with the `pgvector` extension, Redis.
 The [README quick start](README.md#-quick-start) has the full steps; in short:
 
 ```bash

@@ -54,7 +54,7 @@ def _create_redis_connection(socket_timeout: Optional[float] = 5) -> Optional[Re
                     conn_params['ssl_cert_reqs'] = ssl.CERT_REQUIRED
                     conn_params['ssl_check_hostname'] = True
 
-            client = Redis.from_url(redis_url, **conn_params)
+            client: Any = Redis.from_url(redis_url, **conn_params)
             client.ping()
             logger.info("rq_redis_connection_established")
             return client
@@ -78,7 +78,7 @@ def _create_redis_connection(socket_timeout: Optional[float] = 5) -> Optional[Re
     if not use_ssl and any(provider in redis_host for provider in ['upstash.io', 'redislabs.com', 'redis.cache']):
         use_ssl = True
 
-    connection_params = {
+    connection_params: Dict[str, Any] = {
         'host': redis_host,
         'port': redis_port,
         'db': redis_db,
@@ -242,39 +242,6 @@ def enqueue_bookmarks_bulk(items) -> int:
     return len(jobs)
 
 
-def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Get status of a job safely without exposing sensitive stack trace info or massive payloads.
-    """
-    conn = get_redis_connection()
-    if not conn or not job_id:
-        return None
-
-    try:
-        job = Job.fetch(job_id, connection=conn)
-        failed_reason = None
-        if job.is_failed and job.exc_info:
-            lines = str(job.exc_info).strip().splitlines()
-            failed_reason = lines[-1] if lines else "Task execution failed"
-
-        result_summary = None
-        if job.result:
-            result_summary = str(job.result)[:200]
-
-        return {
-            'id': job.id,
-            'status': job.get_status(),
-            'created_at': job.created_at.isoformat() if job.created_at else None,
-            'started_at': job.started_at.isoformat() if job.started_at else None,
-            'ended_at': job.ended_at.isoformat() if job.ended_at else None,
-            'result_summary': result_summary,
-            'failed_reason': failed_reason
-        }
-    except Exception as e:
-        logger.error("rq_job_status_fetch_failed", extra={"job_id": job_id, "error": str(e)})
-        return None
-
-
 def enqueue_project_ml_job(
     project_id: int,
     user_id: int,
@@ -405,3 +372,15 @@ def get_queue_stats(queue_name: str = 'default') -> Dict[str, Any]:
     except Exception as e:
         logger.error("rq_queue_stats_failed", extra={"error": str(e)})
         return {'status': 'error', 'error': str(e), 'depth': 0, 'failed_count': 0, 'active_workers': 0}
+
+
+def process_bookmark_content_async(bookmark_id: int, url: str, user_id: int) -> bool:
+    """
+    Enqueue bookmark processing. Called after the bookmark is committed, so it never raises:
+    the save already succeeded, and raising here turned a saved bookmark into a 500. When the
+    queue is unreachable the bookmark stays PENDING and the pipeline reconciler enqueues it.
+    """
+    if not is_rq_available() or not enqueue_bookmark_processing(bookmark_id, url, user_id):
+        logger.warning(f"Bookmark {bookmark_id} not enqueued now; the reconciler will pick it up")
+        return False
+    return True

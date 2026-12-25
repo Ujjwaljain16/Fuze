@@ -45,7 +45,6 @@ CASES = [
     # events
     ('events-stream-no-ticket', 'GET', '/api/realtime/stream', None, False, 401, 'authorization_required'),
     # profile
-    ('profile-other-user', 'PUT', '/api/users/987654321', {'username': 'x'}, True, 403, 'forbidden'),
     ('profile-bad-username', 'PUT', '/api/profile', {'username': '!'}, True, 400, 'invalid_username'),
     # projects
     ('projects-missing', 'GET', '/api/projects/987654321', None, True, 404, 'project_not_found'),
@@ -53,7 +52,7 @@ CASES = [
     # recommendations
     ('recommendations-feedback-no-body', 'POST', '/api/recommendations/feedback', None, True, 400, 'missing_body'),
     # search
-    ('search-semantic-empty', 'POST', '/api/search/semantic', {}, True, 400, 'query_required'),
+    ('search-semantic-empty', 'POST', '/api/search/supabase-semantic', {}, True, 400, 'query_required'),
     # tasks
     ('tasks-create-empty', 'POST', '/api/tasks', {}, True, 400, 'missing_fields'),
     ('tasks-update-missing', 'PUT', '/api/tasks/987654321', {'title': 'x'}, True, 404, 'task_not_found'),
@@ -137,13 +136,11 @@ def test_unhandled_exception_is_500_envelope(client, auth_headers, monkeypatch):
 
 
 def test_uncaught_exception_reaches_global_handler(client, auth_headers, monkeypatch):
-    import uow.unit_of_work as unit_of_work
-
     def boom():
         raise RuntimeError('secret detail')
 
     # The bookmark lookup has no try/except of its own, so the error reaches the global handler.
-    monkeypatch.setattr(unit_of_work, 'UnitOfWork', boom)
+    monkeypatch.setattr('blueprints.bookmarks.UnitOfWork', boom)
     body = assert_envelope(client.get('/api/bookmarks/lookup?url=https://e.com/x', headers=auth_headers),
                            500, 'internal_error')
     assert 'secret' not in body['message']

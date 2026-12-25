@@ -1,4 +1,6 @@
 """Duplicate detection must treat query params that identify a resource as part of its identity."""
+from unittest.mock import patch
+
 import pytest
 
 
@@ -39,10 +41,70 @@ def test_variants_of_the_same_resource_are_duplicates(client, auth_headers, test
 
 
 def test_saving_a_different_video_creates_a_new_bookmark(client, auth_headers, test_user, app):
-    from unittest.mock import patch
     _save(app, test_user['id'], 'https://www.youtube.com/watch?v=AAA')
-    with patch('blueprints.bookmarks.process_bookmark_content_async'):
+    with patch('services.task_queue.process_bookmark_content_async'):
         response = client.post('/api/bookmarks', json={'url': 'https://www.youtube.com/watch?v=BBB', 'title': 'B'},
                                headers=auth_headers)
     assert response.status_code == 201
     assert response.json['bookmark']['url'] == 'https://www.youtube.com/watch?v=BBB'
+
+
+SAVE_ROUTES = ['/api/bookmarks', '/api/bookmarks/quick-save']
+
+
+@pytest.mark.parametrize('route', SAVE_ROUTES)
+def test_saving_a_page_again_updates_it_and_keeps_titles_storable(client, auth_headers, test_user, app, route):
+    """Postgres refuses a title over 200 characters; only new bookmarks used to be shortened."""
+    from models import SavedContent
+    url = 'https://example.com/again'
+    with patch('services.task_queue.process_bookmark_content_async') as fetch:
+        first = client.post(route, json={'url': url, 'title': 'First', 'description': 'note'}, headers=auth_headers)
+        fetch.reset_mock()
+        again = client.post(route, json={'url': url + '/?utm_source=x', 'title': 'word ' * 60}, headers=auth_headers)
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json['wasDuplicate'] is True and again.json['duplicateType'] == 'normalized'
+    assert again.json['bookmark'] == first.json['bookmark']
+    assert fetch.called == route.endswith('quick-save')
+    with app.app_context():
+        row = SavedContent.query.filter_by(user_id=test_user['id'], url=url).one()
+        assert len(row.title) <= 200 and row.title.startswith('word word')
+        assert row.notes == 'note'  # nothing sent, nothing lost
+
+
+@pytest.mark.parametrize('route', SAVE_ROUTES)
+def test_a_failed_insert_is_not_reported_as_saved(client, auth_headers, route):
+    """quick-save answered 200 with a null id."""
+    from sqlalchemy.exc import IntegrityError
+    from services.bookmark_service import BookmarkService
+    with patch.object(BookmarkService, 'create_bookmark', side_effect=IntegrityError('insert', {}, Exception())):
+        response = client.post(route, json={'url': 'https://example.com/fails', 'title': 'x'}, headers=auth_headers)
+    assert response.status_code == 500 and response.json['error'] == 'insert_conflict_unresolved'
+
+
+@pytest.mark.parametrize('route', SAVE_ROUTES)
+def test_losing_the_race_returns_the_winners_bookmark(client, auth_headers, test_user, app, route):
+    from sqlalchemy.exc import IntegrityError
+    from services.bookmark_service import BookmarkService
+    url = 'https://example.com/raced'
+    _save(app, test_user['id'], url)
+    with patch.object(BookmarkService, 'find_saved_page', return_value=(None, None)), \
+         patch.object(BookmarkService, 'create_bookmark', side_effect=IntegrityError('insert', {}, Exception())):
+        response = client.post(route, json={'url': url, 'title': 'x'}, headers=auth_headers)
+    assert response.status_code == 200 and response.json['wasDuplicate'] is True
+    assert response.json['bookmark']['url'] == url
+    assert response.json['bookmark']['id']
+
+
+def test_tags_change_only_when_they_are_sent(client, auth_headers, test_user, app):
+    from models import SavedContent
+    url = 'https://example.com/tagged'
+
+    def tags_after(**fields):
+        client.post('/api/bookmarks', json={'url': url, 'title': 'T', **fields}, headers=auth_headers)
+        with app.app_context():
+            return SavedContent.query.filter_by(user_id=test_user['id'], url=url).one().tags
+
+    with patch('services.task_queue.process_bookmark_content_async'):
+        assert tags_after(tags=['a', ' b ']) == 'a,b'
+        assert tags_after() == 'a,b'
+        assert tags_after(tags=[]) == ''

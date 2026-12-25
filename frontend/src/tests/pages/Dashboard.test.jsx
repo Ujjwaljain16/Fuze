@@ -10,7 +10,6 @@ import { ToastProvider } from '../../contexts/ToastContext'
 import api from '../../services/api'
 
 
-// Mock initializeCSRF to prevent real HTTP requests
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal()
   return {
@@ -28,7 +27,6 @@ vi.mock('../../services/api', async (importOriginal) => {
         response: { use: vi.fn() }
       }
     },
-    initializeCSRF: vi.fn(() => Promise.resolve())
   }
 })
 

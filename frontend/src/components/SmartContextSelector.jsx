@@ -2,72 +2,12 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { CheckSquare, ChevronRight, FolderOpen, Search } from 'lucide-react'
 import api from '../services/api'
+import { readContextCache, writeContextCache } from '../services/contextCache'
 import { Button } from './ui/Button'
 import { cx, focusRing } from './ui/classes'
 import { Dialog } from './ui/Dialog'
 import { TextField } from './ui/Field'
 import { SkeletonRows } from './ui/States'
-
-// Context caching utility
-const CONTEXT_CACHE_KEY = 'fuze_context_data'
-const CACHE_DURATION = 10 * 60 * 1000 // 10 minutes in milliseconds
-
-const getCachedContextData = () => {
-  try {
-    const cached = localStorage.getItem(CONTEXT_CACHE_KEY)
-    if (!cached) return null
-
-    const data = JSON.parse(cached)
-    const now = Date.now()
-
-    // Check if cache is expired
-    if (now - data.timestamp > CACHE_DURATION) {
-      localStorage.removeItem(CONTEXT_CACHE_KEY)
-      return null
-    }
-
-    return data.contextData
-  } catch (error) {
-    console.warn('Error reading context cache:', error)
-    localStorage.removeItem(CONTEXT_CACHE_KEY)
-    return null
-  }
-}
-
-const setCachedContextData = (contextData) => {
-  try {
-    const cacheData = {
-      contextData,
-      timestamp: Date.now()
-    }
-    localStorage.setItem(CONTEXT_CACHE_KEY, JSON.stringify(cacheData))
-  } catch (error) {
-    console.warn('Error caching context data:', error)
-  }
-}
-
-const clearContextCache = () => {
-  localStorage.removeItem(CONTEXT_CACHE_KEY)
-}
-
-// Make cache clearing available globally for cache invalidation
-window.clearContextCache = clearContextCache
-
-// Add a global function to clear ALL recommendation caches (both client and server)
-window.clearAllRecommendationCaches = async () => {
-  try {
-    // Clear client-side cache
-    clearContextCache()
-
-    // Clear server-side caches (this will clear both Redis recommendation and context caches)
-    const response = await api.post('/api/recommendations/cache/clear-all-recommendations')
-    return response.data
-  } catch (error) {
-    console.error('Failed to clear all recommendation caches:', error)
-    throw error
-  }
-}
-
 
 const ROW = 'flex w-full items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-rail'
 
@@ -97,7 +37,7 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
     try {
       setLoading(true)
 
-      const cachedData = getCachedContextData()
+      const cachedData = readContextCache()
       if (cachedData) {
         setSuggestedContexts(cachedData.suggestedContexts || [])
         setRecentItems(cachedData.recentItems || [])
@@ -129,7 +69,7 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
       fetchedProjects = projectsRes.data.projects || []
       setAllProjects(fetchedProjects)
 
-      setCachedContextData({
+      writeContextCache({
         suggestedContexts: fetchedSuggestedContexts,
         recentItems: fetchedRecentItems,
         allProjects: fetchedProjects,

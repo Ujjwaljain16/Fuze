@@ -21,14 +21,14 @@ def test_removed_analysis_endpoints_are_gone(client, auth_headers):
 
 def _oauth_user(app, password_set=False):
     from models import db, User
-    from blueprints.auth import hash_password
+    from services.auth_service import AuthService
     with app.app_context():
         meta = {'supabase_user_id': 'google-1'}
         if password_set:
             meta['password_set'] = True
         tag = uuid.uuid4().hex   # the clock has coarse resolution on Windows: two users could collide on email
         user = User(username=f'g_{tag}', email=f'g{tag}@example.com',
-                    password_hash=hash_password('random-unknown-pw-1'), provider_name='google',
+                    password_hash=AuthService(None).hash_password('random-unknown-pw-1'), provider_name='google',
                     provider_user_id='google-1', user_metadata=meta)
         db.session.add(user)
         db.session.commit()

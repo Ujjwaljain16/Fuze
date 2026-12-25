@@ -23,10 +23,10 @@ export const ToastProvider = ({ children }) => {
     setToasts(prev => prev.filter(toast => toast.id !== id))
   }, [])
 
-  const addToast = useCallback(({ type = 'info', message, duration = 5000 }) => {
+  const addToast = useCallback(({ type = 'info', message, duration = 5000, action }) => {
     nextId.current += 1
     const id = nextId.current
-    const newToast = { id, type, message, duration }
+    const newToast = { id, type, message, duration, action }
 
     // The same failure is often reported by more than one caller at once (and twice in development,
     // where effects run twice); one toast per message is enough.
@@ -66,7 +66,18 @@ export const ToastProvider = ({ children }) => {
             className="pointer-events-auto flex items-start gap-3 rounded-lg border border-rule bg-field p-3 pl-4 text-body text-ink shadow-float"
           >
             <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${TONES[toast.type] || 'text-muted'}`} />
-            <span className="min-w-0 flex-1">{toast.message}</span>
+            <span className="min-w-0 flex-1">
+              {toast.message}
+              {toast.action && (
+                <button
+                  type="button"
+                  onClick={toast.action.onClick}
+                  className="ml-2 font-semibold text-accent underline focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  {toast.action.label}
+                </button>
+              )}
+            </span>
             <button
               type="button"
               aria-label="Dismiss"

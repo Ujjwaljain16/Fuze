@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ChevronLeft, ChevronRight, Plus, RotateCw, Search, Trash2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -61,7 +61,12 @@ const Bookmarks = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, page, debouncedSearchTerm, filter])
 
+  // Answers can arrive out of order (page 1 after page 2): only the latest request may fill the list.
+  const latestList = useRef(0)
+  const latestSearch = useRef(0)
+
   const fetchBookmarks = async () => {
+    const request = ++latestList.current
     try {
       setLoading(true)
       setLoadError(false)
@@ -72,15 +77,17 @@ const Bookmarks = () => {
         ...(filter !== 'all' && { category: filter }),
       }
       const response = await api.get('/api/bookmarks', { params })
+      if (request !== latestList.current) return
       const list = response.data.bookmarks || []
       setBookmarks(list)
       setTotal(response.data.total ?? list.length)
       setTotalPages(response.data.pages || 1)
     } catch (error) {
+      if (request !== latestList.current) return
       console.error('Error fetching bookmarks:', error)
       setLoadError(true)
     } finally {
-      setLoading(false)
+      if (request === latestList.current) setLoading(false)
     }
   }
 
@@ -88,6 +95,7 @@ const Bookmarks = () => {
     e.preventDefault()
     const query = semanticQuery.trim()
     if (!query) return
+    const request = ++latestSearch.current
     setSemanticLoading(true)
     setSemanticError('')
     setSemanticNotice('')
@@ -95,19 +103,23 @@ const Bookmarks = () => {
     setSearchedQuery(query)
     try {
       const response = await api.post('/api/search/supabase-semantic', { query: semanticQuery, limit: 8 })
+      if (request !== latestSearch.current) return
       setSemanticResults(response.data.results || [])
       if (response.data.source === 'fallback') {
         setSemanticNotice(response.data.message || 'Search by meaning is unavailable, so these results match words instead.')
       }
     } catch {
+      if (request !== latestSearch.current) return
       setSemanticError("Search by meaning didn't work. Try again.")
       setSemanticResults([])
     } finally {
-      setSemanticLoading(false)
+      if (request === latestSearch.current) setSemanticLoading(false)
     }
   }
 
   const clearSemantic = () => {
+    latestSearch.current += 1
+    setSemanticLoading(false)
     setSemanticQuery('')
     setSearchedQuery('')
     setSemanticResults([])

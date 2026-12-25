@@ -21,7 +21,6 @@ class UnitOfWork:
         self._project_repo = None
         self._recommendation_repo = None
         self._bookmark_repo = None
-        self._analysis_repo = None
         self._token_families = None
 
     @property
@@ -56,13 +55,6 @@ class UnitOfWork:
             from repositories.bookmark_repository import BookmarkRepository
             self._bookmark_repo = BookmarkRepository(self.session)
         return self._bookmark_repo
-
-    @property
-    def analyses(self):
-        if self._analysis_repo is None:
-            from repositories.analysis_repository import AnalysisRepository
-            self._analysis_repo = AnalysisRepository(self.session)
-        return self._analysis_repo
 
     @property
     def token_families(self):

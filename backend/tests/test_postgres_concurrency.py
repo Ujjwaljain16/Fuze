@@ -24,7 +24,7 @@ def _parallel(app, fn, n):
 def test_concurrent_saves_of_one_url_create_one_bookmark(app, test_user, auth_headers):
     from models import SavedContent
     url = 'https://example.com/raced-save'
-    with patch('blueprints.bookmarks.process_bookmark_content_async'):
+    with patch('services.task_queue.process_bookmark_content_async'):
         responses = _parallel(app, lambda c: c.post('/api/bookmarks', json={'url': url, 'title': 'Race'},
                                                     headers=auth_headers), 6)
     assert sorted({r.status_code for r in responses}) <= [200, 201], [r.get_json() for r in responses]

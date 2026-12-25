@@ -14,7 +14,7 @@ from utils import llm_provider
 logger = get_logger(__name__)
 
 
-def get_gemini_response(prompt: str, temperature: float = 0.3, user_id: Optional[int] = None) -> Optional[str]:
+def get_gemini_response(prompt: str, user_id: Optional[int] = None) -> Optional[str]:
     """
     Wrapper function for acquiring single Gemini API responses.
     """
@@ -28,6 +28,13 @@ def get_gemini_response(prompt: str, temperature: float = 0.3, user_id: Optional
                 logger.warning("user_api_key_lookup_failed", extra={"user_id": user_id, "error": str(e)})
 
         analyzer = GeminiAnalyzer(api_key=api_key)
+        # The call takes seconds: give the connection back to the pool first. Callers must not have
+        # unsaved changes, and nothing here needs the session again.
+        from models import db
+        if db.session.new or db.session.dirty or db.session.deleted:
+            logger.warning("llm_call_with_pending_changes")
+        else:
+            db.session.rollback()
         return analyzer._make_gemini_request(prompt)
     except Exception as e:
         logger.error("get_gemini_response_failed", extra={"error": str(e)})
@@ -119,21 +126,23 @@ class GeminiAnalyzer:
             return self._extract_json_from_response(raw)
 
     def validate_key(self) -> bool:
-        """One cheap call with no retries: does this key work at all?"""
+        """One cheap call with no retries: does this key work at all? An empty answer still means yes: a
+        thinking model can spend all of the few tokens allowed before it writes anything."""
         if not self.client or not self.active_model_name:
             return False
         if self._compat is not None:
             try:
-                return bool(self._compat.chat(self.active_model_name, 'Reply with OK.', max_tokens=5, temperature=0))
+                self._compat.chat(self.active_model_name, 'Reply with OK.', max_tokens=5, temperature=0)
+                return True
             except (llm_provider.ProviderClientError, llm_provider.ProviderServerError) as e:
                 logger.info("llm_provider_key_validation_failed", extra={"error": str(e)})
                 return False
         try:
-            response = self.client.models.generate_content(
+            self.client.models.generate_content(
                 model=self.active_model_name, contents='Reply with OK.',
                 config=genai_types.GenerateContentConfig(max_output_tokens=5),
             )
-            return bool(response and response.text)
+            return True
         except Exception as e:
             logger.info("gemini_key_validation_failed", extra={"error": str(e)})
             return False
@@ -199,6 +208,7 @@ class GeminiAnalyzer:
                 try:
                     text = self._generate(model_name, prompt, json_mode)
                 except JobTimeoutException:
+                    gemini_circuit_breaker.release_probe()
                     raise
                 except (genai_errors.ClientError, llm_provider.ProviderClientError) as e:
                     # 4xx (bad key, quota, balance, unknown model) will not succeed on retry. An
@@ -206,11 +216,13 @@ class GeminiAnalyzer:
                     logger.warning("gemini_client_error", extra={"model": model_name, "code": e.code, "error": str(e)})
                     if e.code == 404:
                         break
+                    # One user's bad or exhausted key says nothing about the service for everyone else.
+                    gemini_circuit_breaker.release_probe()
                     if e.code in (402, 429):
                         gemini_quota.mark_exhausted(getattr(self, '_key', None), str(e))
                         count("quota_exhausted")
                         self.last_failure = 'quota'
-                        return None  # not a service failure: leaves the circuit breaker alone
+                        return None
                     count("client_error")
                     return None
                 except Exception as e:
@@ -236,82 +248,22 @@ class GeminiAnalyzer:
         if not response_text or not isinstance(response_text, str):
             return None
 
-        json_patterns = [
-            r'```json\s*([\s\S]*?)```',
-            r'```\s*([\s\S]*?)```',
-            r'\{[\s\S]*?\}',
-            r'\[[\s\S]*?\]'
-        ]
-
-        for pattern in json_patterns:
-            matches = re.findall(pattern, response_text, re.DOTALL)
-            for match in matches:
-                try:
-                    cleaned = match.strip()
-                    if (cleaned.startswith('{') and cleaned.endswith('}')) or (cleaned.startswith('[') and cleaned.endswith(']')):
-                        return json.loads(cleaned)
-                except Exception:
-                    continue
-
-        try:
-            cleaned_response = re.sub(r'^```.*?\n', '', response_text, flags=re.MULTILINE)
-            cleaned_response = re.sub(r'\n```$', '', cleaned_response, flags=re.MULTILINE).strip()
-            if (cleaned_response.startswith('{') and cleaned_response.endswith('}')) or (cleaned_response.startswith('[') and cleaned_response.endswith(']')):
-                return json.loads(cleaned_response)
-        except Exception:
-            pass
-
-        logger.warning("json_extraction_from_gemini_response_failed")
-        return None
-
-    def filter_bad_recommendations(self, recommendations: list) -> list:
-        """Filter out recommendations with empty/junk titles or invalid scores."""
-        filtered = []
-        for rec in recommendations:
-            if not isinstance(rec, dict):
+        # The model may wrap its JSON in prose or a code fence. Decoding from each bracket (rather than matching
+        # brackets with a pattern) copes with nesting and with brackets inside strings; the longest value wins
+        # over something like a "[1]" in the surrounding text.
+        decoder = json.JSONDecoder()
+        opening = re.compile(r'[{[]')
+        best, best_length, position = None, 0, 0
+        while (match := opening.search(response_text, position)):
+            start = match.start()
+            try:
+                value, position = decoder.raw_decode(response_text, start)
+            except ValueError:
+                position = start + 1
                 continue
-            title = str(rec.get('title', '')).strip()
-            reason = str(rec.get('reason', '')).strip()
-            score = rec.get('score', 0)
+            if position - start > best_length:
+                best, best_length = value, position - start
 
-            if not title or title.lower().startswith('1 +') or 'problem description' in title.lower():
-                continue
-            if not reason or reason.lower() in {'n/a', 'none', 'junk', 'irrelevant'}:
-                continue
-            if not (0 <= score <= 100):
-                continue
-            filtered.append(rec)
-        return filtered
-
-    def analyze_bookmark_content(self, title: str, description: str, content: str, url: str = "") -> Optional[Dict]:
-        """Analyze bookmark content with Gemini. Returns None on failure so the caller records a
-        failed (retryable) analysis instead of storing a guess as if it came from the model."""
-        try:
-            content_preview = (content or "")[:3000]
-            prompt = f"""
-            Analyze technical content and provide structured insights.
-            Title: {title}
-            Description: {description}
-            URL: {url}
-            Content Preview: {content_preview}
-
-            Respond ONLY with valid JSON:
-            {{
-                "technologies": ["tech1", "tech2"],
-                "content_type": "article",
-                "difficulty": "intermediate",
-                "intent": "learning",
-                "key_concepts": ["concept1"],
-                "relevance_score": 85,
-                "summary": "Summary here"
-            }}
-            """
-            response_text = self._make_gemini_request(prompt)
-            if response_text:
-                result = self._extract_json_from_response(response_text)
-                if isinstance(result, dict):
-                    return result
-            return None
-        except Exception as e:
-            logger.error("analyze_bookmark_content_failed", extra={"title": title, "error": str(e)})
-            return None
+        if best is None:
+            logger.warning("json_extraction_from_gemini_response_failed")
+        return best

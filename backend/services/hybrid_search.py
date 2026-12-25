@@ -123,7 +123,7 @@ def _connection_covers(real, ef: int) -> bool:
     """Whether this connection already runs with iterative HNSW scan and ef_search >= ef.
 
     Migration 0015 sets both as database defaults, and each new connection records what it actually got
-    (run_production: `ann_defaults`), so a search spends no round trip on settings. Anything unexpected
+    (web/database.py: `ann_defaults`), so a search spends no round trip on settings. Anything unexpected
     (a database without the defaults, a different pooler mode, a mock) answers False and the settings
     are sent per transaction as before: slower, never wrong.
     """

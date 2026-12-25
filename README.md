@@ -382,7 +382,7 @@ before forking to avoid repeatedly initializing it for individual jobs.
 ### Prerequisites
 
 - Python 3.11+
-- Node.js 20+
+- Node.js 22.12+ (or 20.19+)
 - PostgreSQL 15+ with pgvector
 - Redis
 - A Gemini API key for Gemini-powered features

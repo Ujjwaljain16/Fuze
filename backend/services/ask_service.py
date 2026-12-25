@@ -141,7 +141,7 @@ def gather_passages(session, user_id: int, question: str, limit: int = DEFAULT_P
         .bindparams(bindparam("ids", expanding=True)),
         {"uid": user_id, "ids": list(per_bookmark)},
     )}
-    passages = []
+    passages: List[Passage] = []
     for c in chosen:
         doc = docs.get(c["content_id"])
         if doc is None:  # not this user's (cannot happen given the filters above, but never cite it)

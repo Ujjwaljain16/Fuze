@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 
 def test_request_id_is_echoed_and_bound_into_logs(client):
-    with patch('core.logging_config.bind_request_context') as bind:
+    with patch('web.request_hooks.bind_request_context') as bind:
         response = client.get('/health/liveness', headers={'X-Request-ID': 'abc-123'})
     assert response.headers['X-Request-ID'] == 'abc-123'
     assert bind.call_args.kwargs['correlation_id'] == 'abc-123'

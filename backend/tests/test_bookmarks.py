@@ -333,7 +333,7 @@ class TestBookmarks:
                             lambda user_id: [{'url': 'https://example.com/older', 'title': 'Older', 'id': 0}])
         progress = {}
         monkeypatch.setattr(redis_cache, 'set_cache', lambda key, data, ttl=3600: progress.__setitem__(key, data) or True)
-        monkeypatch.setattr('blueprints.bookmarks.process_bookmark_content_async', lambda *a, **k: None)
+        monkeypatch.setattr('services.task_queue.process_bookmark_content_async', lambda *a, **k: None)
 
         response = client.post('/api/bookmarks/import', json=[
             {'url': 'https://example.com/fresh-1', 'title': 'Fresh 1'},
@@ -394,7 +394,7 @@ class TestBookmarks:
 
     def test_url_normalization_case_preserves_path(self):
         """Test URL normalization lowercases scheme/netloc but preserves path case"""
-        from blueprints.bookmarks import normalize_url
+        from utils.urls import normalize_url
         url = "https://GitHub.com/OpenAI/GPT-4?utm_source=test"
         normalized = normalize_url(url)
         assert normalized.startswith("https://github.com/OpenAI/GPT-4")

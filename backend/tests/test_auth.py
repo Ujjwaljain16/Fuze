@@ -160,3 +160,29 @@ class TestSupabaseOAuthProviderErrors:
         assert response.status_code == 401
         assert response.json['message'] == 'Invalid Supabase token'
 
+
+
+@pytest.mark.parametrize('field, value, code', [
+    ('email', 'a' * 120 + '@example.com', 'invalid_email'),       # longer than its column: failed at commit
+    ('username', 'u' * 60, 'invalid_username'),                   # was cut to 50 and registered as another name
+    ('password', 'pass1' * 15, 'weak_password'),                  # bcrypt would ignore everything after 72 bytes
+])
+def test_registration_refuses_values_it_cannot_store(client, field, value, code):
+    body = {'username': 'someone_new', 'email': 'someone_new@example.com', 'password': 'Passw0rd!x', field: value}
+    response = client.post('/api/auth/register', json=body)
+    assert (response.status_code, response.get_json()['error']) == (400, code)
+
+
+def test_a_weak_new_password_is_refused_and_the_old_one_still_works(client, auth_headers, test_user):
+    response = client.post('/api/auth/set-password', headers=auth_headers,
+                           json={'current_password': test_user['password'], 'new_password': 'short'})
+    assert (response.status_code, response.get_json()['error']) == (400, 'weak_password')
+    login = client.post('/api/auth/login', json={'email': test_user['email'], 'password': test_user['password']})
+    assert login.status_code == 200
+
+
+def test_a_wrong_current_password_does_not_look_like_a_dead_session(client, auth_headers):
+    """A 401 made the app refresh the session and send the wrong password a second time."""
+    response = client.post('/api/auth/set-password', headers=auth_headers,
+                           json={'current_password': 'not-it', 'new_password': 'NewPassw0rd!'})
+    assert (response.status_code, response.get_json()['error']) == (403, 'invalid_password')
