@@ -4,8 +4,9 @@ Handles user profile fetching, updating, and password management.
 """
 
 import re
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -133,7 +134,7 @@ def update_profile():
     user = db.session.get(User, user_id)
     if not user:
         return error_response('user_not_found', 'User not found', 404)
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     return _execute_profile_update(user, data)
 
 
@@ -150,7 +151,7 @@ def update_user(user_id):
     if not user:
         return error_response('user_not_found', 'User not found', 404)
 
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     return _execute_profile_update(user, data)
 
 
@@ -169,7 +170,7 @@ def change_password(user_id):
     if not user:
         return error_response('user_not_found', 'User not found', 404)
 
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     current_password = data.get('current_password')
     new_password = data.get('new_password')
 

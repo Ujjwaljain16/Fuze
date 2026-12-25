@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object, not_text_error
 import json
 import os
 import time
@@ -74,7 +75,9 @@ def validate_email(email: str) -> bool:
 def check_username():
     """Fast username availability check endpoint"""
     try:
-        data = request.get_json() or {}
+        data = json_object()
+        if (invalid := not_text_error(data, 'username')):
+            return invalid
         username = (data.get('username') or '').strip()
 
         if not username:
@@ -118,7 +121,7 @@ def check_username():
 def register():
     """Production-grade registration endpoint with validation and rate limiting"""
     try:
-        data = request.get_json()
+        data = json_object()
         if not data:
             return error_response('missing_body', 'Request body is required', 400)
 
@@ -126,6 +129,8 @@ def register():
         email    = data.get('email')
         password = data.get('password')
 
+        if (invalid := not_text_error(data, 'username', 'email', 'password')):
+            return invalid
         if not username or not email or not password:
             return error_response('missing_fields', 'Username, email, and password are required', 400)
 
@@ -202,10 +207,12 @@ def login():
     start_time = time.time()
 
     try:
-        data = request.get_json()
+        data = json_object()
         if not data:
             return error_response('missing_body', 'Request body is required', 400)
 
+        if (invalid := not_text_error(data, 'username', 'email', 'password')):
+            return invalid
         identifier = data.get('username') or data.get('email')
         password   = data.get('password')
 
@@ -317,7 +324,9 @@ def set_password():
     """Allow logged-in users to set or change their password."""
     try:
         user_id = int(get_jwt_identity())
-        data = request.get_json() or {}
+        data = json_object()
+        if (invalid := not_text_error(data, 'new_password', 'current_password')):
+            return invalid
         new_password = data.get('new_password')
         current_password = data.get('current_password')
 
@@ -590,7 +599,7 @@ def _fetch_supabase_user(access_token):
     Only a rejected token is a 401. A Supabase outage (5xx, rate limit, timeout, connection
     error) is a 503, so the client retries instead of treating a valid sign-in as a bad token.
     """
-    if not access_token:
+    if not access_token or not isinstance(access_token, str):
         return None, error_response('access_token_required', 'access_token is required', 400)
     supabase_url = os.environ.get('SUPABASE_URL')
     if not supabase_url:
@@ -624,7 +633,7 @@ def supabase_oauth():
     if request.method == 'OPTIONS':
         return '', 204
     try:
-        supa_user, error = _fetch_supabase_user((request.get_json(silent=True) or {}).get('access_token'))
+        supa_user, error = _fetch_supabase_user(json_object().get('access_token'))
         if error:
             return error
 
@@ -655,7 +664,7 @@ def supabase_oauth():
 def link_oauth():
     """Connect a Google identity to the signed-in account (the only way to join an existing account)."""
     try:
-        supa_user, error = _fetch_supabase_user((request.get_json(silent=True) or {}).get('access_token'))
+        supa_user, error = _fetch_supabase_user(json_object().get('access_token'))
         if error:
             return error
         with UnitOfWork() as uow:

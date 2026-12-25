@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models import db, SavedContent, Project, processed_bookmark_clause
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -147,7 +148,7 @@ def quick_save_bookmark():
     Returns immediately so user can return to previous app.
     """
     user_id = int(get_jwt_identity())
-    data = request.get_json()
+    data = json_object()
     
     url = sanitize_string(data.get('url')) if data.get('url') else None
     title = sanitize_string(data.get('title', ''))
@@ -272,7 +273,7 @@ def quick_save_bookmark():
 )
 def save_bookmark():
     user_id = int(get_jwt_identity())
-    data = request.get_json()
+    data = json_object()
     
     # PRODUCTION OPTIMIZATION: Sanitize input
     url = sanitize_string(data.get('url')) if data.get('url') else None
@@ -282,7 +283,7 @@ def save_bookmark():
     category = sanitize_string(data.get('category', 'other'))
     tags = data.get('tags', [])
     if isinstance(tags, list):
-        tags = [sanitize_string(tag) if isinstance(tag, str) else tag for tag in tags]
+        tags = [tag for tag in map(sanitize_string, tags) if tag]
     
     if (invalid := url_error(url)):
         return invalid
@@ -442,11 +443,11 @@ def _insert_import_rows(rows, skip_reasons):
 def bulk_import_bookmarks():
     """Bulk import bookmarks from Chrome extension (optimized with Redis and progress tracking)"""
     user_id = int(get_jwt_identity())
-    logger.info(f"[IMPORT] Starting bulk import for user {user_id} - received {len(request.get_json()) if isinstance(request.get_json(), list) else 0} bookmarks")
-    data = request.get_json()
+    data = request.get_json(silent=True)
 
     if not isinstance(data, list):
         return error_response('invalid_import_payload', 'Expected array of bookmarks', 400)
+    logger.info(f"[IMPORT] Starting bulk import for user {user_id} - received {len(data)} bookmarks")
     if len(data) > MAX_IMPORT_ITEMS:
         return error_response('import_too_large', f'Import at most {MAX_IMPORT_ITEMS} bookmarks per request', 413)
 
@@ -502,9 +503,14 @@ def bulk_import_bookmarks():
                 skipped_count += 1
                 continue
 
+            if any(not isinstance(bm_data.get(key), (str, type(None))) for key in ('url', 'title', 'category')):
+                skipped_count += 1
+                skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
+                continue
+
             url = (bm_data.get('url') or '').strip()
             title = (bm_data.get('title') or '').strip() or 'Untitled Bookmark'
-            category = bm_data.get('category', 'other')
+            category = bm_data.get('category') or 'other'
 
             if not url:
                 skipped_count += 1
@@ -742,7 +748,7 @@ def lookup_bookmark_by_url():
 def check_duplicate():
     """Check if a URL is already bookmarked by the user"""
     user_id = int(get_jwt_identity())
-    data = request.get_json()
+    data = json_object()
     url = data.get('url')
     
     if (invalid := url_error(url)):
@@ -919,7 +925,7 @@ def get_dashboard_stats():
 @jwt_required()
 def extract_url_content():
     """Extract content from a URL for preview purposes"""
-    data = request.get_json()
+    data = json_object()
     url = data.get('url')
     
     if (invalid := url_error(url)):

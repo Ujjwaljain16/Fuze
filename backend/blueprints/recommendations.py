@@ -10,6 +10,7 @@ from datetime import datetime
 
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object, not_text_error
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from middleware.rate_limiting import limiter
 from core.logging_config import get_logger
@@ -87,9 +88,11 @@ def get_unified_orchestrator_recommendations():
     # Inline decorator application inside route handlers is unsupported and ineffective.
     try:
         user_id = get_jwt_identity()
-        data = request.get_json()
+        data = json_object()
         if not data:
             return error_response('missing_body', 'No data provided', 400)
+        if (invalid := not_text_error(data, 'title', 'description', 'technologies', 'user_interests')):
+            return invalid
         
         # Input validation
         title = data.get('title', '')
@@ -160,9 +163,9 @@ def generate_personalized_context():
     """Gemini explanation of how one of the user's items helps with their current context."""
     try:
         user_id = int(get_jwt_identity())
-        data = request.get_json(silent=True) or {}
-        recommendation = data.get('recommendation') or {}
-        context = data.get('context') or {}
+        data = json_object()
+        recommendation, context = (value if isinstance(value, dict) else {}
+                                   for value in (data.get('recommendation'), data.get('context')))
         content_id = data.get('recommendation_id') or recommendation.get('id')
         try:
             content_id = int(content_id)
@@ -335,7 +338,7 @@ def clear_all_recommendation_caches():
 def record_recommendation_feedback():
     """Record feedback for recommendations. Routes through RecommendationService for cache invalidation."""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True)
+    data = json_object()
     if not data:
         return error_response('missing_body', 'JSON body required', 400)
 
@@ -345,6 +348,12 @@ def record_recommendation_feedback():
 
     if not recommendation_id or not feedback_type:
         return error_response('missing_fields', 'Missing recommendation_id or feedback_type', 400)
+    if (invalid := not_text_error(data, 'feedback_type')):
+        return invalid
+    try:
+        content_id = int(recommendation_id)
+    except (TypeError, ValueError):
+        return error_response('invalid_input', 'recommendation_id must be a number', 400)
 
     # Map incoming types to canonical UserFeedback model types
     FEEDBACK_TYPE_MAP = {
@@ -354,22 +363,8 @@ def record_recommendation_feedback():
     }
     mapped_feedback_type = FEEDBACK_TYPE_MAP.get(feedback_type, feedback_type)
 
+    from services.recommendation_service import ContentNotFound, RecommendationService
     try:
-        from uow.unit_of_work import UnitOfWork
-        from services.recommendation_service import RecommendationService
-        from models import SavedContent
-
-        # Resolve content_id from recommendation_id (best-effort; may be the same value)
-        content_id = recommendation_id
-        try:
-            content = SavedContent.query.filter_by(id=recommendation_id).first()
-            if content:
-                content_id = content.id
-            else:
-                logger.warning("feedback_content_not_found", extra={"recommendation_id": recommendation_id})
-        except Exception:
-            logger.warning("feedback_content_lookup_failed", extra={"recommendation_id": recommendation_id})
-
         from sqlalchemy.exc import IntegrityError
         for attempt in (1, 2):
             try:
@@ -379,7 +374,7 @@ def record_recommendation_feedback():
                         user_id=user_id,
                         content_id=content_id,
                         feedback_type=mapped_feedback_type,
-                        recommendation_id=recommendation_id,
+                        recommendation_id=content_id,
                         feedback_data=feedback_data,
                     )
                     uow.flush()  # Obtain feedback.id before commit
@@ -391,10 +386,14 @@ def record_recommendation_feedback():
                 if attempt == 2:
                     raise
 
-
-        logger.info("recommendation_feedback_recorded", extra={"user_id": user_id, "recommendation_id": recommendation_id, "feedback_type": mapped_feedback_type})
+        logger.info("recommendation_feedback_recorded", extra={"user_id": user_id, "recommendation_id": content_id, "feedback_type": mapped_feedback_type})
         return jsonify({'message': 'Feedback recorded successfully', 'feedback_id': feedback_id})
 
+    except (ContentNotFound, PermissionError):
+        # The same answer for both, so ids of other people's bookmarks can't be probed.
+        return error_response('bookmark_not_found', 'Bookmark not found', 404)
+    except ValueError as e:
+        return error_response('invalid_feedback', str(e), 400)
     except Exception:
         logger.exception("record_recommendation_feedback_failed", extra={"user_id": user_id})
         return error_response('internal_error', 'Internal server error', 500)

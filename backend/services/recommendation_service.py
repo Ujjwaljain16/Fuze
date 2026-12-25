@@ -13,6 +13,10 @@ DEFAULT_LEARNING_STYLE = "adaptive"
 FEEDBACK_DATA_KEYS = {"source", "timestamp", "project_id", "task_id", "query", "position", "score"}
 
 
+class ContentNotFound(LookupError):
+    """The bookmark a judgment is about does not exist."""
+
+
 class RecommendationService:
     """
     Service for managing recommendation persistence and feedback loops.
@@ -45,7 +49,7 @@ class RecommendationService:
         # Ownership and existence verification
         content = self.uow.bookmarks.get_by_id(content_id)
         if not content:
-            raise ValueError(f"Content {content_id} not found")
+            raise ContentNotFound(f"Content {content_id} not found")
 
         if content.user_id != user_id:
             raise PermissionError(f"Content {content_id} does not belong to user {user_id}")

@@ -1,8 +1,9 @@
 import json
 import secrets
 from typing import Optional, Tuple
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.orm import joinedload
 
@@ -27,7 +28,9 @@ MAX_AI_TASKS = 20
 
 def get_user_project(project_id: int, user_id: int) -> Optional[Project]:
     """Fetch project and verify ownership"""
-    project = db.session.get(Project, project_id)
+    if not isinstance(project_id, (int, str)) or not str(project_id).isdecimal():
+        return None
+    project = db.session.get(Project, int(project_id))
     if not project or project.user_id != user_id:
         return None
     return project
@@ -61,7 +64,7 @@ def get_user_subtask(subtask_id: int, user_id: int) -> Tuple[Optional[Subtask], 
 @jwt_required()
 def create_task():
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
 
     project_id = data.get('project_id')
     raw_title = str(data.get('title', '')).strip()
@@ -81,7 +84,7 @@ def create_task():
         return error_response('project_not_found', 'Project not found or unauthorized', 404)
 
     new_task = Task(
-        project_id=project_id,
+        project_id=project.id,
         title=raw_title,
         description=raw_description
     )
@@ -186,7 +189,7 @@ def _parse_breakdown(text: str, default_difficulty: str) -> list:
 def ai_task_breakdown():
     """Generate tasks for a project from its description."""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     project_id = data.get('project_id')
     skill_level = str(data.get('skill_level') or 'intermediate').strip()[:50]
 
@@ -241,7 +244,7 @@ def ai_task_breakdown():
 def update_task(task_id):
     """Update a task"""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
 
     task, project = get_user_task(task_id, user_id)
     if not task:
@@ -313,7 +316,7 @@ def delete_task(task_id):
 def create_subtask(task_id):
     """Create a new subtask for a task"""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
 
     task, project = get_user_task(task_id, user_id)
     if not task:
@@ -394,7 +397,7 @@ def get_subtasks(task_id):
 def update_subtask(subtask_id):
     """Update a subtask"""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
 
     subtask, task, project = get_user_subtask(subtask_id, user_id)
     if not subtask:

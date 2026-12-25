@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from uow.unit_of_work import UnitOfWork
 from services.search_service import SearchService, MAX_QUERY_LENGTH, MAX_SEARCH_LIMIT
@@ -18,7 +19,7 @@ search_bp = Blueprint('search', __name__, url_prefix='/api/search')
 def semantic_search():
     """Vector-based semantic search endpoint with robust fallback."""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     query = str(data.get('query', '')).strip()
 
     try:
@@ -91,7 +92,7 @@ def text_search():
 def supabase_semantic_search():
     """Semantic search (passages, with document-level fallback). Name kept for the frontend."""
     user_id = int(get_jwt_identity())
-    data = request.get_json(silent=True) or {}
+    data = json_object()
     query = str(data.get('query', '')).strip()
 
     try:

@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import MagicMock
 from models import SavedContent
-from services.recommendation_service import RecommendationService
+from services.recommendation_service import ContentNotFound, RecommendationService
 
 
 @pytest.mark.unit
@@ -14,9 +14,9 @@ def test_recommendation_service_feedback_validation():
         service.record_feedback(user_id=1, content_id=10, feedback_type="invalid_type")
     assert "Invalid feedback_type" in str(exc_info.value)
 
-    # 2. Non-existent content raises ValueError
+    # 2. Non-existent content raises ContentNotFound
     mock_uow.bookmarks.get_by_id.return_value = None
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(ContentNotFound) as exc_info:
         service.record_feedback(user_id=1, content_id=999, feedback_type="helpful")
     assert "Content 999 not found" in str(exc_info.value)
 

@@ -11,6 +11,7 @@ from functools import wraps
 from typing import Tuple, Dict, Any, Optional, List
 from flask import request, g
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_jwt_extended.exceptions import JWTExtendedException
 from core.logging_config import get_logger
@@ -120,7 +121,7 @@ def validate_request_data(required_fields: Optional[List[str]] = None, field_rul
         @wraps(func)
         def wrapper(*args, **kwargs):
             if request.method in ['POST', 'PUT', 'PATCH']:
-                data = request.get_json(silent=True) or {}
+                data = json_object()
 
                 if required_fields:
                     missing_fields = [field for field in required_fields if field not in data or data[field] is None]
@@ -132,11 +133,10 @@ def validate_request_data(required_fields: Optional[List[str]] = None, field_rul
                 if not is_valid:
                     return error_response('invalid_input', error, 400)
 
-                large_text_fields = {'extracted_text', 'content', 'description', 'notes', 'body', 'text'}
                 sanitized_data = {}
                 for key, value in data.items():
                     if isinstance(value, str):
-                        if key in large_text_fields:
+                        if key in LARGE_TEXT_FIELDS:
                             sanitized_data[key] = value.replace('\x00', '')
                         else:
                             sanitized_data[key] = sanitize_string(value)

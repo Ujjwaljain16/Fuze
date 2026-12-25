@@ -5,6 +5,7 @@ Handles project creation, reading, updating, deletion, and task aggregations.
 
 from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
+from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from uow.unit_of_work import UnitOfWork
 from services.project_service import ProjectService
@@ -112,7 +113,7 @@ def create_project():
     """Create a new project for the authenticated user."""
     try:
         user_id = int(get_jwt_identity())
-        data = request.get_json(silent=True) or {}
+        data = json_object()
 
         title = data.get('title')
         description = data.get('description')
@@ -241,7 +242,7 @@ def update_project(project_id: int):
     """Update a specific project by ID."""
     try:
         user_id = int(get_jwt_identity())
-        data = request.get_json(silent=True) or {}
+        data = json_object()
 
         with UnitOfWork() as uow:
             service = ProjectService(uow)
