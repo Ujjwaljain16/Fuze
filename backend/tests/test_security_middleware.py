@@ -1,6 +1,8 @@
+import pytest
 from flask import Response
 from middleware.security_middleware import (
     validate_input,
+    is_web_url,
     add_security_headers,
     validate_user_owns_resource
 )
@@ -16,16 +18,28 @@ def test_validate_input_natural_text_allowed():
     assert error == ""
 
 
-def test_validate_input_list_recursion():
-    """Verify recursive list validation catches malicious XSS inside nested arrays"""
-    is_valid, error = validate_input({
-        'tasks': [
-            {'title': 'Valid Task'},
-            {'title': '<script>alert("xss")</script>'}
-        ]
-    })
+@pytest.mark.parametrize('title', [
+    'How to execute a query', 'DROP TABLE explained', 'What does onclick= do', '<script> tags, explained',
+])
+def test_titles_about_sql_and_javascript_are_accepted(title):
+    assert validate_input({'title': title, 'tags': [title]}) == (True, "")
+
+
+def test_length_is_checked_inside_nested_values():
+    is_valid, error = validate_input({'tasks': [{'title': 'fine'}, {'title': 'x' * 10001}]})
     assert is_valid is False
-    assert 'xss' in error.lower() or 'invalid' in error.lower()
+    assert 'title' in error
+    assert validate_input({'tags': ['x' * 10001]})[0] is False
+
+
+@pytest.mark.parametrize('url,ok', [
+    ('https://example.com/a?b=1', True), ('HTTP://example.com', True), ('http://localhost:3000/x', True),
+    ('javascript:alert(1)', False), ('java\tscript:alert(1)', False), ('data:text/html,x', False),
+    ('file:///etc/passwd', False), ('example.com', False), ('https://', False), ('http://[bad', False),
+    ('', False), (None, False), (5, False),
+])
+def test_is_web_url(url, ok):
+    assert is_web_url(url) is ok
 
 
 def test_add_security_headers():

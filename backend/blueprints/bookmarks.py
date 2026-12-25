@@ -7,7 +7,7 @@ from services.bookmark_processing_service import scrape_url_summary
 from urllib.parse import urlparse, urlunparse
 from core import cache_keys
 from utils.redis_utils import redis_cache
-from middleware.security_middleware import validate_request_data, sanitize_string
+from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
 import re
 import traceback
@@ -31,6 +31,17 @@ MAX_PER_PAGE = 100
 
 def url_too_long(url: str) -> bool:
     return len(url.encode('utf-8')) > MAX_URL_BYTES
+
+
+def url_error(url):
+    """The 400 response for a URL that can't be bookmarked, or None when it is fine."""
+    if not url:
+        return error_response('url_required', 'URL is required', 400)
+    if not is_web_url(url):
+        return error_response('invalid_url', 'Enter a full web address starting with http:// or https://', 400)
+    if url_too_long(url):
+        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    return None
 
 
 def normalize_url(url):
@@ -86,12 +97,11 @@ def process_bookmark_content_async(bookmark_id: int, url: str, user_id: int) -> 
     return True
 
 
-# Rules for the fields of `captured` (page content sent by the extension). Page text and HTML
-# legitimately contain SQL keywords and script tags; they are only parsed, never executed or served.
+# Rules for the fields of `captured` (page content sent by the extension), which has its own size
+# limits. Page text and HTML are only parsed, never executed or served.
 CAPTURE_FIELD_RULES = {
-    'text': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},
-    'html': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},
-    'canonical_url': {'check_sql_injection': False},
+    'text': {'max_string_length': None},
+    'html': {'max_string_length': None},
 }
 
 
@@ -128,12 +138,7 @@ def _request_embedding(bookmark_id: int, user_id: int) -> None:
 @jwt_required()
 @validate_request_data(
     required_fields=['url'],
-    field_rules={
-        'url': {'check_sql_injection': False},
-        'title': {'check_sql_injection': False},
-        'description': {'check_sql_injection': False},
-        **CAPTURE_FIELD_RULES,
-    }
+    field_rules=CAPTURE_FIELD_RULES
 )
 def quick_save_bookmark():
     """
@@ -148,10 +153,8 @@ def quick_save_bookmark():
     title = sanitize_string(data.get('title', ''))
     description = sanitize_string(data.get('description', ''))
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
 
     captured_doc, error = _captured_document(data, url.strip(), title)
     if error:
@@ -265,12 +268,7 @@ def quick_save_bookmark():
 @jwt_required()
 @validate_request_data(
     required_fields=['url'],
-    field_rules={
-        'url': {'check_sql_injection': False},  # URLs can contain SQL keywords legitimately
-        'extracted_text': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},  # No limits for extracted text
-        'content': {'max_string_length': None, 'check_sql_injection': False, 'check_xss': False},  # No limits for content
-        **CAPTURE_FIELD_RULES,
-    }
+    field_rules=CAPTURE_FIELD_RULES
 )
 def save_bookmark():
     user_id = int(get_jwt_identity())
@@ -286,10 +284,8 @@ def save_bookmark():
     if isinstance(tags, list):
         tags = [sanitize_string(tag) if isinstance(tag, str) else tag for tag in tags]
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
     
     from uow.unit_of_work import UnitOfWork
     from services.bookmark_service import BookmarkService
@@ -519,21 +515,10 @@ def bulk_import_bookmarks():
                 skip_reasons['url_too_long'] = skip_reasons.get('url_too_long', 0) + 1
                 continue
 
-            invalid_schemes = ['javascript:', 'chrome://', 'chrome-extension://', 'file://', 'about:', 'data:', 'mailto:', 'tel:']
-            if any(url.lower().startswith(s) for s in invalid_schemes):
+            if not is_web_url(url):
                 skipped_count += 1
-                skip_reasons['invalid_scheme'] = skip_reasons.get('invalid_scheme', 0) + 1
-                continue
-
-            try:
-                parsed = urlparse(url)
-                if not parsed.scheme or not parsed.netloc:
-                    skipped_count += 1
-                    skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
-                    continue
-            except Exception:
-                skipped_count += 1
-                skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
+                reason = 'invalid_scheme' if re.match(r'[a-z][a-z0-9+.-]*:', url, re.I) else 'invalid_format'
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
                 continue
 
             norm_url = normalize_url(url)
@@ -760,10 +745,8 @@ def check_duplicate():
     data = request.get_json()
     url = data.get('url')
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
     
     from uow.unit_of_work import UnitOfWork
     from services.bookmark_service import BookmarkService
@@ -939,10 +922,8 @@ def extract_url_content():
     data = request.get_json()
     url = data.get('url')
     
-    if not url:
-        return error_response('url_required', 'URL is required', 400)
-    if url_too_long(url):
-        return error_response('url_too_long', f'URL is longer than {MAX_URL_BYTES} bytes', 400)
+    if (invalid := url_error(url)):
+        return invalid
     
     try:
         scraped = scrape_url_summary(url)

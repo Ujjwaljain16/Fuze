@@ -6,7 +6,7 @@ Implements user data isolation checks, input validation, and security headers:
 - Adds modern HTTP security headers (HSTS, CSP, COOP, CORP, Nosniff)
 """
 
-import re
+from urllib.parse import urlsplit
 from functools import wraps
 from typing import Tuple, Dict, Any, Optional, List
 from flask import request, g
@@ -60,83 +60,42 @@ def validate_user_owns_resource(user_id: int, resource_user_id: int) -> bool:
 # INPUT SANITIZATION AND VALIDATION
 # ============================================================================
 
-DANGEROUS_SQL_PATTERNS = [
-    r"(\bUNION\s+SELECT\b)",
-    r"(\b';?\s*(--|#|/\*))",
-    r"(\bOR\s+1\s*=\s*1\b)",
-    r"(\bAND\s+1\s*=\s*1\b)",
-    r"(\b(DROP|TRUNCATE|ALTER)\s+TABLE\b)",
-    r"(\bEXEC\s*\(|\bEXECUTE\s+)",
-]
+LARGE_TEXT_FIELDS = {'extracted_text', 'content', 'description', 'notes', 'body', 'text'}
 
-XSS_PATTERNS = [
-    r"(<script[^>]*>.*?</script>)",
-    r"(javascript:)",
-    r"(vbscript:)",
-    r"(onload\s*=)",
-    r"(onerror\s*=)",
-    r"(onclick\s*=)",
-    r"(onmouseover\s*=)",
-    r"(<iframe[^>]*>)",
-    r"(<object[^>]*>)",
-    r"(<embed[^>]*>)",
-]
+
+def is_web_url(url: Any) -> bool:
+    """An absolute http(s) address, with no control characters a browser would drop before reading the scheme."""
+    if not isinstance(url, str) or any(ord(c) < 32 for c in url):
+        return False
+    try:
+        parts = urlsplit(url.strip())
+        return parts.scheme.lower() in ('http', 'https') and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 def validate_input(data: Any, field_rules: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
-    """
-    Recursively validate input dictionaries and lists against length bounds, SQL structural injection, and XSS patterns.
+    """Bound the length of every string in a payload.
+
+    Text is not searched for SQL or HTML: queries are parameterized and React escapes output, so a
+    pattern match stops no attack and only rejects bookmarks about SQL or JavaScript.
     """
     if isinstance(data, list):
-        for item in data:
-            if isinstance(item, (dict, list)):
-                is_valid, error = validate_input(item, field_rules)
-                if not is_valid:
-                    return False, error
+        items = [(None, item) for item in data]
+    elif isinstance(data, dict):
+        items = list(data.items())
+    else:
         return True, ""
 
-    if not isinstance(data, dict):
-        return True, ""
-
-    default_rules = {
-        'max_string_length': 10000,
-        'check_sql_injection': True,
-        'check_xss': True
-    }
-
-    large_text_fields = {'extracted_text', 'content', 'description', 'notes', 'body', 'text'}
-
-    for key, value in data.items():
+    for key, value in items:
         if isinstance(value, str):
-            field_specific_rules = {}
-            if field_rules and key in field_rules:
-                field_specific_rules = field_rules[key]
-
-            rules = {**default_rules, **field_specific_rules}
-
-            max_length = rules.get('max_string_length')
-            if max_length is not None and key not in large_text_fields and len(value) > max_length:
+            limit = (field_rules or {}).get(key, {}).get('max_string_length', 10000)
+            if limit is not None and key not in LARGE_TEXT_FIELDS and len(value) > limit:
                 return False, f"Field {key} exceeds maximum length"
-
-            # Check structural SQL injection
-            if rules.get('check_sql_injection', True):
-                for pattern in DANGEROUS_SQL_PATTERNS:
-                    if re.search(pattern, value, re.IGNORECASE):
-                        logger.warning("security_sql_injection_detected", extra={"field": key})
-                        return False, f"Invalid characters in field {key}"
-
-            # Check XSS
-            if rules.get('check_xss', True) and key not in {'extracted_text', 'content', 'body', 'text'}:
-                for pattern in XSS_PATTERNS:
-                    if re.search(pattern, value, re.IGNORECASE):
-                        logger.warning("security_xss_detected", extra={"field": key})
-                        return False, f"Invalid content in field {key}"
-
         elif isinstance(value, (dict, list)):
             is_valid, error = validate_input(value, field_rules)
             if not is_valid:
                 return False, error
-
     return True, ""
 
 

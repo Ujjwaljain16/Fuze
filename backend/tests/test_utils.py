@@ -61,29 +61,6 @@ class TestRedisUtils:
 class TestSecurityMiddleware:
     """Test security middleware"""
     
-    def test_validate_input_sql_injection(self):
-        """Test SQL injection detection"""
-        from middleware.security_middleware import validate_input
-        
-        is_valid, error = validate_input({
-            'query': "'; DROP TABLE users; --"
-        })
-        
-        assert is_valid == False
-        assert 'sql' in error.lower() or 'invalid' in error.lower()
-    
-    def test_validate_input_xss(self):
-        """Test XSS detection"""
-        from middleware.security_middleware import validate_input
-        
-        # Use a field name that will be checked for XSS (not 'content', 'body', 'text', or 'extracted_text')
-        is_valid, error = validate_input({
-            'title': '<script>alert("xss")</script>'
-        })
-        
-        assert is_valid == False
-        assert 'xss' in error.lower() or 'invalid' in error.lower()
-    
     def test_sanitize_string(self):
         """Test string sanitization"""
         from middleware.security_middleware import sanitize_string
