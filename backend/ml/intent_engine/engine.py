@@ -199,16 +199,12 @@ def _load_items(session, user_id: int, ids: List[int]) -> Dict[int, Dict[str, An
     if not ids:
         return {}
     from models import ContentAnalysis, SavedContent
-    q = (session.query(SavedContent, ContentAnalysis)
+    q = (session.query(SavedContent.id, SavedContent.title, SavedContent.url, SavedContent.quality_score,
+                       SavedContent.embedding, ContentAnalysis.analysis_data)
          .outerjoin(ContentAnalysis, ContentAnalysis.content_id == SavedContent.id)
          .filter(SavedContent.user_id == user_id, SavedContent.id.in_(ids)))
-    out = {}
-    for item, analysis in q:
-        out[item.id] = {
-            "id": item.id, "title": item.title, "url": item.url, "quality_score": item.quality_score,
-            "emb": item.embedding, "analysis_data": analysis.analysis_data if analysis else None,
-        }
-    return out
+    return {row.id: {"id": row.id, "title": row.title, "url": row.url, "quality_score": row.quality_score,
+                     "emb": row.embedding, "analysis_data": row.analysis_data} for row in q}
 
 
 def _build_result(c: Dict[str, Any], r: Dict[str, Any], lead: str = "Matches what you're working on") -> Dict[str, Any]:
