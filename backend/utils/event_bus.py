@@ -156,11 +156,7 @@ def valid_stream_id(value: Optional[str]) -> bool:
 
 def latest_stream_id(client, user_id: int) -> str:
     """The id of the user's newest entry, to read what comes after it."""
-    try:
-        newest = client.xrevrange(f"fuze:events:stream:{user_id}", count=1)
-    except Exception as e:
-        logger.warning(f"redis_stream_latest_failed: {e}", extra={"user_id": user_id})
-        newest = None
+    newest = client.xrevrange(f"fuze:events:stream:{user_id}", count=1)
     if not newest:
         return '0-0'
     return newest[0][0].decode('utf-8')

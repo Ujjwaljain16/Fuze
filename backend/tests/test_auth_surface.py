@@ -55,6 +55,27 @@ def test_the_live_stream_accepts_an_access_token_or_a_single_use_ticket(client, 
     consume.assert_called_once_with('t-123')
 
 
+def test_a_redis_error_while_a_stream_opens_does_not_replay_old_events(client, app, test_user):
+    from unittest.mock import MagicMock, patch
+    redis_client, reads = MagicMock(), []
+    redis_client.xrevrange.side_effect = [ConnectionError('pool is full'), [(b'5-1', {})]]
+
+    def xread(streams, count, block):
+        reads.append(list(streams.values())[0])
+        raise GeneratorExit
+    redis_client.xread.side_effect = xread
+    with app.app_context():
+        access = create_access_token(identity=str(test_user['id']))
+    with patch('utils.redis_utils.get_pubsub_client', return_value=redis_client):
+        response = client.get('/api/realtime/stream', headers={'Authorization': f'Bearer {access}'}, buffered=False)
+        chunks = iter(response.response)
+        assert b'id: 0-0' not in next(chunks)
+        with pytest.raises((GeneratorExit, StopIteration, RuntimeError)):
+            next(chunks)
+        response.close()
+    assert reads == ['5-1']
+
+
 def test_a_token_with_accents_is_refused_not_an_error(client, monkeypatch):
     monkeypatch.setenv('INTERNAL_HEALTH_TOKEN', 'right')
     monkeypatch.setenv('METRICS_AUTH_TOKEN', 'right')

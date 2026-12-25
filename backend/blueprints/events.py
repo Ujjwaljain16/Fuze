@@ -84,8 +84,14 @@ def stream_realtime_events():
 
         # Start from a real entry id, not '$': '$' means "from now" again on every read, so an event arriving
         # between two reads was lost. The browser gets it too, and can resume before any event has come.
-        cursor = last_event_id if valid_stream_id(last_event_id) else latest_stream_id(client, user_id_int)
-        yield f"id: {cursor}\nevent: system.connected\ndata: {connected}\n\n"
+        cursor = last_event_id if valid_stream_id(last_event_id) else None
+        try:
+            cursor = cursor or latest_stream_id(client, user_id_int)
+        except Exception as e:
+            # The loop below asks again. Starting from 0-0 instead would replay a day of old events as new.
+            logger.warning(f"redis_stream_latest_failed: {e}", extra={"user_id": user_id_int})
+        event_id = f"id: {cursor}\n" if cursor else ""
+        yield f"{event_id}event: system.connected\ndata: {connected}\n\n"
         last_ping = time.time()
         consecutive_errors = 0
         stream_started = time.time()
@@ -94,6 +100,7 @@ def stream_realtime_events():
 
         while time.time() - stream_started <= MAX_STREAM_SECONDS:
             try:
+                cursor = cursor or latest_stream_id(client, user_id_int)
                 entries = read_user_stream(client, user_id_int, cursor)
                 consecutive_errors = 0
             except Exception as loop_err:

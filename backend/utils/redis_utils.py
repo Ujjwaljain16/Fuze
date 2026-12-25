@@ -407,7 +407,7 @@ def get_pubsub_client() -> Optional[redis.Redis]:
                     'decode_responses': False,
                     'socket_connect_timeout': 5,
                     'socket_timeout': 35,  # longer than read_user_stream blocks
-                    'max_connections': 15,
+                    'max_connections': 40,  # one per open tab, plus closed ones until their read returns
                     'socket_keepalive': True,
                     'health_check_interval': 15,
                     'retry_on_timeout': True,
