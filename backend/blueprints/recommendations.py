@@ -399,17 +399,11 @@ def record_recommendation_feedback():
         logger.exception("record_recommendation_feedback_failed", extra={"user_id": user_id})
         return error_response('internal_error', 'Internal server error', 500)
 
-@recommendations_bp.route('/suggested-contexts', methods=['GET', 'OPTIONS'])
+@recommendations_bp.route('/suggested-contexts', methods=['GET'])
+@jwt_required()
 def get_suggested_contexts():
     """Get smart suggestions based on user activity"""
-    # Handle OPTIONS preflight requests - no JWT needed
-    if request.method == 'OPTIONS':
-        return '', 200
-
-    # For actual requests, require JWT
     try:
-        from flask_jwt_extended import verify_jwt_in_request
-        verify_jwt_in_request()
         user_id = int(get_jwt_identity())
 
         if not MODELS_AVAILABLE:
@@ -501,17 +495,11 @@ def get_suggested_contexts():
         logger.error(f"Error getting suggested contexts: {e}")
         return error_response('internal_error', 'Internal server error', 500)
 
-@recommendations_bp.route('/recent-contexts', methods=['GET', 'OPTIONS'])
+@recommendations_bp.route('/recent-contexts', methods=['GET'])
+@jwt_required()
 def get_recent_contexts():
     """Get recent projects and tasks"""
-    # Handle OPTIONS preflight requests - no JWT needed
-    if request.method == 'OPTIONS':
-        return '', 200
-
-    # For actual requests, require JWT
     try:
-        from flask_jwt_extended import verify_jwt_in_request
-        verify_jwt_in_request()
         user_id = int(get_jwt_identity())
 
         if not MODELS_AVAILABLE:

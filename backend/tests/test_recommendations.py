@@ -118,3 +118,11 @@ def test_interests_that_are_not_a_list_fall_back_to_the_text_request(client, aut
     by_interest.assert_not_called()
     assert single.call_args.kwargs['query'] == 'Go'      # a string is not a list of interests: ignored
 
+
+
+@pytest.mark.parametrize('path', ['suggested-contexts', 'recent-contexts'])
+def test_context_lists_need_a_valid_login(client, path):
+    """These answered 500 to a missing or expired token, so the app never refreshed the session."""
+    assert client.get(f'/api/recommendations/{path}').status_code == 401
+    bad = client.get(f'/api/recommendations/{path}', headers={'Authorization': 'Bearer not.a.token'})
+    assert bad.status_code in (401, 422)
