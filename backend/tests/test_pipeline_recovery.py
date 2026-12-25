@@ -628,3 +628,48 @@ def test_due_retries_go_back_on_their_queue_and_waiting_ones_stay():
     with patch('rq.Queue', return_value=queue):
         assert pipeline_reconciler.move_due_retries(connection, queue_names=('default',)) == 0
     queue._enqueue_job.assert_not_called()
+
+
+def test_an_embedding_that_keeps_failing_is_retried_less_and_less_often(app, test_user):
+    """It was enqueued again on every pass, 288 times a day for each bookmark the model can't embed."""
+    from models import db, SavedContent
+    from services import pipeline_reconciler
+    now = datetime.utcnow()
+    with app.app_context():
+        row = SavedContent(user_id=test_user['id'], url='https://e.com/unembeddable', title='u',
+                           scrape_status='SUCCESS', embedding_status='FAILED',
+                           saved_at=now - timedelta(hours=1), scraped_at=now - timedelta(hours=1))
+        db.session.add(row)
+        db.session.commit()
+        row_id, fake, tried_at = row.id, _FakeRedis(), []
+        with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
+             patch('services.task_queue.enqueue_bookmark_processing'), \
+             patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding', return_value=True) as embed:
+            for minutes in range(0, 3 * 24 * 60, 15):
+                fake.data.pop(pipeline_reconciler._LOCK_KEY, None)
+                embed.reset_mock()
+                pipeline_reconciler.reconcile(now + timedelta(minutes=minutes))
+                if any(call.args[0] == row_id for call in embed.call_args_list):
+                    tried_at.append(minutes / 60)
+    assert tried_at == [0, 0.5, 2.5, 10.5, 34.5, 58.5]
+
+
+def test_waiting_rows_do_not_hide_due_work_behind_them(app, test_user, monkeypatch):
+    from models import db, SavedContent
+    from services import pipeline_reconciler
+    now = datetime.utcnow()
+    monkeypatch.setattr(pipeline_reconciler, 'BATCH_LIMIT', 3)
+    with app.app_context():
+        db.session.add_all([SavedContent(user_id=test_user['id'], url=f'https://e.com/wait-{i}', title='w',
+                                         scrape_status='FAILED_FETCH', saved_at=now - timedelta(days=2),
+                                         scraped_at=now - timedelta(minutes=20), embedding_status='SUCCESS')
+                            for i in range(5)])
+        due = SavedContent(user_id=test_user['id'], url='https://e.com/behind', title='b', scrape_status='PENDING',
+                           saved_at=now - timedelta(hours=1), embedding_status='SUCCESS')
+        db.session.add(due)
+        db.session.commit()
+        due_id = due.id
+        with patch.object(pipeline_reconciler, '_redis', return_value=_FakeRedis()), \
+             patch('services.task_queue.enqueue_bookmark_processing', return_value=MagicMock()) as enqueue_fetch:
+            pipeline_reconciler.reconcile(now)
+        assert due_id in {call.args[0] for call in enqueue_fetch.call_args_list}
