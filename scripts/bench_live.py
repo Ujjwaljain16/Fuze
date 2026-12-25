@@ -179,8 +179,8 @@ def main():
         "text", "GET", lambda i: "/api/search/text?q=" + requests.utils.quote(QUERIES[i % len(QUERIES)]) + "&limit=10",
         args.samples, 0.5))
     # semantic search is limited to 30/minute: one request every 2.3 s stays under it
-    record("POST /api/search/semantic", bench.measure(
-        "semantic", "POST", "/api/search/semantic", args.samples, 2.3,
+    record("POST /api/search/supabase-semantic", bench.measure(
+        "semantic", "POST", "/api/search/supabase-semantic", args.samples, 2.3,
         make_kwargs=lambda i: {"json": {"query": QUERIES[i % len(QUERIES)], "limit": 10}}))
 
     if args.ask > 0:

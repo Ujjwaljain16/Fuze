@@ -80,7 +80,7 @@ def main():
           f"header was {r.headers.get('Access-Control-Allow-Origin')!r}")
 
     print(f"\n=== 4. Save a bookmark and wait for REAL background processing ===")
-    bookmark_url = f"https://example.com/e2e-test-article-{run_id}"
+    bookmark_url = f"https://example.com/?run={run_id}"
     r = requests.post(f"{base}/api/bookmarks/quick-save", json={
         "url": bookmark_url, "title": "E2E Test Article"
     }, headers=headers, timeout=15)
@@ -114,7 +114,7 @@ def main():
     r = requests.get(f"{base}/api/search/text", params={"q": "test", "limit": 5}, headers=headers, timeout=10)
     check("text search returns 200", r.status_code == 200, f"got {r.status_code}: {r.text[:300]}")
 
-    r = requests.post(f"{base}/api/search/semantic", json={"query": "an article about testing", "limit": 5},
+    r = requests.post(f"{base}/api/search/supabase-semantic", json={"query": "an article about testing", "limit": 5},
                        headers=headers, timeout=20)
     check("semantic search returns 200", r.status_code == 200, f"got {r.status_code}: {r.text[:300]}")
 
