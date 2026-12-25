@@ -81,3 +81,10 @@ def test_feedback_errors_say_what_is_wrong(client, auth_headers, app, test_user)
     assert send(mine_id, 'positive').status_code == 200
     assert send(mine_id, 'nonsense').status_code == 400
     assert send(99999999, 'positive').status_code == 404
+
+
+def test_nul_characters_are_dropped(app):
+    """SQLite stores them; Postgres refuses the whole row."""
+    from core.request_body import json_object
+    with app.test_request_context(json={'title': 'a\x00b', 'tags': ['\x00c'], 'nested': {'d': '\x00'}, 'n': 1}):
+        assert json_object() == {'title': 'ab', 'tags': ['c'], 'nested': {'d': ''}, 'n': 1}

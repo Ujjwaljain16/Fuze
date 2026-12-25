@@ -7,7 +7,18 @@ from core.http_errors import error_response
 def json_object() -> dict:
     """The JSON object in the request body, or {} when the body is missing, malformed or not an object."""
     data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
+    return _without_nul(data) if isinstance(data, dict) else {}
+
+
+def _without_nul(value):
+    """Postgres can't store the NUL character in text, so a pasted one made the whole save fail."""
+    if isinstance(value, str):
+        return value.replace('\x00', '')
+    if isinstance(value, list):
+        return [_without_nul(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _without_nul(item) for key, item in value.items()}
+    return value
 
 
 def not_text_error(data: dict, *fields: str):
