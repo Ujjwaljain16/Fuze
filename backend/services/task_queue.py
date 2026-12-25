@@ -372,3 +372,15 @@ def get_queue_stats(queue_name: str = 'default') -> Dict[str, Any]:
     except Exception as e:
         logger.error("rq_queue_stats_failed", extra={"error": str(e)})
         return {'status': 'error', 'error': str(e), 'depth': 0, 'failed_count': 0, 'active_workers': 0}
+
+
+def process_bookmark_content_async(bookmark_id: int, url: str, user_id: int) -> bool:
+    """
+    Enqueue bookmark processing. Called after the bookmark is committed, so it never raises:
+    the save already succeeded, and raising here turned a saved bookmark into a 500. When the
+    queue is unreachable the bookmark stays PENDING and the pipeline reconciler enqueues it.
+    """
+    if not is_rq_available() or not enqueue_bookmark_processing(bookmark_id, url, user_id):
+        logger.warning(f"Bookmark {bookmark_id} not enqueued now; the reconciler will pick it up")
+        return False
+    return True

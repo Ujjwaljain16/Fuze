@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
+from urllib.parse import urlparse
+
 from models import SavedContent
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
+from utils.urls import normalize_url
 
 
 class BookmarkService:
@@ -26,6 +29,22 @@ class BookmarkService:
         if not user_id or not url:
             return None
         return self.uow.bookmarks.get_by_url(user_id, url.strip())
+
+    def find_saved_page(self, user_id: int, url: str) -> Tuple[Optional[SavedContent], Optional[str]]:
+        """The bookmark of this page and how it matched ('exact' or 'normalized'), or (None, None)."""
+        exact = self.get_bookmark_by_url(user_id, url)
+        if exact:
+            return exact, 'exact'
+
+        # Stored URLs are kept as the user saved them, so gather the bookmarks on the same
+        # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
+        normalized_url = normalize_url(url)
+        parsed = urlparse(normalized_url)
+        page = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        for bookmark in self.uow.bookmarks.get_variants_of_page(user_id, page):
+            if normalize_url(bookmark.url) == normalized_url:
+                return bookmark, 'normalized'
+        return None, None
 
     def search_bookmarks(self, user_id: int, query: str, limit: int = 10) -> List[SavedContent]:
         """Search bookmarks"""

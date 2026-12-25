@@ -103,7 +103,7 @@ def test_html_that_lost_the_text_falls_back_to_the_rendered_text():
 
 @pytest.fixture
 def no_queue():
-    with patch('blueprints.bookmarks.process_bookmark_content_async') as fetch, \
+    with patch('services.task_queue.process_bookmark_content_async') as fetch, \
          patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding', return_value=True) as embed:
         yield fetch, embed
 

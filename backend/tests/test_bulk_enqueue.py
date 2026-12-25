@@ -10,7 +10,7 @@ def _import(client, auth_headers, n=3):
 def test_import_enqueues_all_new_bookmarks_in_one_call(client, auth_headers):
     with patch('services.task_queue.is_rq_available', return_value=True), \
          patch('services.task_queue.enqueue_bookmarks_bulk', return_value=3) as bulk, \
-         patch('blueprints.bookmarks.process_bookmark_content_async') as one_by_one:
+         patch('services.task_queue.process_bookmark_content_async') as one_by_one:
         resp = _import(client, auth_headers)
     assert resp.status_code == 200 and resp.json['added'] == 3
     assert bulk.call_count == 1
@@ -21,7 +21,7 @@ def test_import_enqueues_all_new_bookmarks_in_one_call(client, auth_headers):
 def test_import_falls_back_to_one_at_a_time_when_the_batch_fails(client, auth_headers):
     with patch('services.task_queue.is_rq_available', return_value=True), \
          patch('services.task_queue.enqueue_bookmarks_bulk', return_value=0), \
-         patch('blueprints.bookmarks.process_bookmark_content_async') as one_by_one:
+         patch('services.task_queue.process_bookmark_content_async') as one_by_one:
         resp = _import(client, auth_headers)
     assert resp.status_code == 200 and resp.json['added'] == 3
     assert one_by_one.call_count == 3
