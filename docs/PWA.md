@@ -112,13 +112,13 @@ Other details:
   each build, and the service worker deletes caches from other versions on activate and
   then claims clients.
 - **Registration** (`src/main.jsx`): on window load the app checks that `/sw.js` is
-  reachable, registers it, checks for an update every 60 seconds, and reloads the page
-  when a new worker finishes installing while an old one controls the page.
+  reachable, registers it, checks for an update every 60 seconds, and shows a message
+  offering to reload when a new worker finishes installing while an old one controls the page. It never
+  reloads by itself: that would throw away whatever the user was typing.
 - **Headers** (`vercel.json`): `/sw.js` is served as JavaScript with
-  `Cache-Control: public, max-age=0, must-revalidate` and `Service-Worker-Allowed: /`. Vercel applies every
-  matching rule and a later one overrides an earlier one, so the `/sw.js` and `/manifest.json` rules must stay
-  **after** the generic `*.js` and `*.json` rules; with them first, the "`*.js` is immutable for a year" rule won and
-  the worker was served as immutable. `src/tests/pwa.test.js` pins the order.
+  `Cache-Control: public, max-age=0, must-revalidate` and `Service-Worker-Allowed: /`. Only
+  hashed files under `/assets/` are immutable. Vercel applies every matching rule and a later one overrides an
+  earlier one, so keep `/sw.js` and `/manifest.json` out of any long-lived rule. `src/tests/pwa.test.js` checks this.
 
 ### Share Handler
 
@@ -245,8 +245,8 @@ Data that was not already on screen is not available, because API responses are 
 
 ### Stale Assets After a Deploy
 
-- Each build gets a new cache version, and an update check runs every 60 seconds; the page
-  reloads when the new worker installs. If a build did not replace `__BUILD_HASH__`
+- Each build gets a new cache version, and an update check runs every 60 seconds; the
+  app offers a reload when the new worker installs. If a build did not replace `__BUILD_HASH__`
   (see the build log line "Service worker version injected"), the old caches are kept
 - Unregister the worker in DevTools and reload
 

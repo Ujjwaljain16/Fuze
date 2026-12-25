@@ -308,8 +308,7 @@ proxies may collapse the `//` of the scheme in a path. Returns
 |--------|----------|------|-------------|
 | `POST` | `/api/recommendations/unified-orchestrator` | ✅ | **Primary** - Intent × content engine (query or `project_id`/`task_id`/`subtask_id`) |
 | `POST` | `/api/recommendations/generate-context` | ✅ | Gemini explanation of how one item helps with the current context |
-| `GET` | `/api/recommendations/status` | ❌ | Get engine status |
-| `POST` | `/api/recommendations/cache/clear` | ✅ | Clear recommendation cache |
+| `GET` | `/api/recommendations/status` | ✅ | Get engine status |
 | `POST` | `/api/recommendations/cache/clear-context` | ✅ | Clear context cache |
 | `POST` | `/api/recommendations/feedback` | ✅ | Submit recommendation feedback (`feedback_data` keys are whitelisted; references to other users' projects/tasks are dropped) |
 | `GET` | `/api/recommendations/suggested-contexts` | ✅ | Suggested contexts (only the caller's own projects) |
@@ -403,7 +402,7 @@ Response: `{"message": "Feedback recorded successfully", "feedback_id": 1}`.
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | `GET` | `/api/search/text` | ✅ | Text search (keyword-based) |
-| `POST` | `/api/search/supabase-semantic` | ✅ | Same search as `/semantic`; the name is kept for the web app |
+| `POST` | `/api/search/supabase-semantic` | ✅ | Search by meaning; the name is kept for the web app |
 
 Semantic search ranks passages, and merges in bookmarks that have no chunks yet by
 their document embedding, so nothing still processing drops out. It only compares
