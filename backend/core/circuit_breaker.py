@@ -32,6 +32,9 @@ class RedisCircuitBreaker:
         self.state_key = f"fuze:circuit:{name}:state"
         self.failures_key = f"fuze:circuit:{name}:failures"
         self.opened_at_key = f"fuze:circuit:{name}:opened_at"
+        self.probe_key = f"fuze:circuit:{name}:probe"
+        # There is a breaker per scraped domain, so their keys must not stay forever.
+        self.key_ttl = recovery_timeout * 10
 
     def get_state(self) -> str:
         """Get current state of circuit breaker."""
@@ -50,7 +53,7 @@ class RedisCircuitBreaker:
                 if opened_at_bytes:
                     opened_at = float(opened_at_bytes.decode('utf-8') if isinstance(opened_at_bytes, bytes) else opened_at_bytes)
                     if time.time() - opened_at >= self.recovery_timeout:
-                        redis_cache.redis_client.set(self.state_key, CircuitState.HALF_OPEN)
+                        redis_cache.redis_client.set(self.state_key, CircuitState.HALF_OPEN, ex=self.key_ttl)
                         logger.info("circuit_breaker_transition_half_open", extra={"name": self.name})
                         return CircuitState.HALF_OPEN
             return state
@@ -67,9 +70,7 @@ class RedisCircuitBreaker:
             state = self.get_state()
             if state != CircuitState.CLOSED:
                 pipe = redis_cache.redis_client.pipeline()
-                pipe.set(self.state_key, CircuitState.CLOSED)
-                pipe.delete(self.failures_key)
-                pipe.delete(self.opened_at_key)
+                pipe.delete(self.state_key, self.failures_key, self.opened_at_key, self.probe_key)
                 pipe.execute()
                 logger.info("circuit_breaker_reset_closed", extra={"name": self.name})
             else:
@@ -91,8 +92,9 @@ class RedisCircuitBreaker:
             if state == CircuitState.HALF_OPEN or failures >= self.failure_threshold:
                 now = time.time()
                 pipe = redis_cache.redis_client.pipeline()
-                pipe.set(self.state_key, CircuitState.OPEN)
-                pipe.set(self.opened_at_key, str(now))
+                pipe.set(self.state_key, CircuitState.OPEN, ex=self.key_ttl)
+                pipe.set(self.opened_at_key, str(now), ex=self.key_ttl)
+                pipe.delete(self.probe_key)
                 pipe.execute()
                 logger.warning("circuit_breaker_tripped_open", extra={
                     "name": self.name,
@@ -105,10 +107,19 @@ class RedisCircuitBreaker:
     def allow_request(self) -> bool:
         """Check whether outbound API request is permitted."""
         state = self.get_state()
-        if state in (CircuitState.CLOSED, CircuitState.HALF_OPEN):
+        if state == CircuitState.CLOSED or (state == CircuitState.HALF_OPEN and self._claim_probe()):
             return True
         logger.warning("circuit_breaker_request_blocked", extra={"name": self.name, "state": state})
         return False
+
+    def _claim_probe(self) -> bool:
+        """While half open, one request at a time finds out whether the service is back. The claim expires in
+        case that request never reports an outcome."""
+        try:
+            return bool(redis_cache.redis_client.set(self.probe_key, 1, nx=True, ex=self.recovery_timeout))
+        except Exception as e:
+            logger.error("circuit_breaker_probe_failed", extra={"name": self.name, "error": str(e)})
+            return True
 
 
 gemini_circuit_breaker = RedisCircuitBreaker(name="gemini")

@@ -52,3 +52,23 @@ def test_circuit_breaker_transitions_to_half_open_after_timeout():
         cb = RedisCircuitBreaker(name="test_half_open", recovery_timeout=120)
         assert cb.get_state() == CircuitState.HALF_OPEN
         assert cb.allow_request() is True
+
+
+def test_only_one_request_probes_a_service_that_may_be_back():
+    store = {"fuze:circuit:p:state": b"HALF_OPEN"}
+
+    def set_(key, value, nx=False, ex=None):
+        assert ex  # there is a breaker per domain, so every key has to expire
+        if nx and key in store:
+            return None
+        store[key] = value
+        return True
+    with patch('core.circuit_breaker.redis_cache') as mock_redis:
+        mock_redis.connected = True
+        mock_redis.redis_client.get.side_effect = store.get
+        mock_redis.redis_client.set.side_effect = set_
+        cb = RedisCircuitBreaker(name="p")
+        assert [cb.allow_request() for _ in range(3)] == [True, False, False]
+        cb.record_success()
+        deleted = mock_redis.redis_client.pipeline().delete.call_args.args
+        assert set(deleted) >= {cb.state_key, cb.probe_key}

@@ -434,7 +434,7 @@ def get_pubsub_client() -> Optional[redis.Redis]:
                 pool_kwargs = {
                     'decode_responses': False,
                     'socket_connect_timeout': 5,
-                    'socket_timeout': 10,
+                    'socket_timeout': 35,  # longer than read_user_stream blocks
                     'max_connections': 15,
                     'socket_keepalive': True,
                     'health_check_interval': 15,

@@ -92,7 +92,7 @@ def stream_realtime_events():
 
         while time.time() - stream_started <= MAX_STREAM_SECONDS:
             try:
-                entries = read_user_stream(client, user_id_int, cursor, block_ms=5000)
+                entries = read_user_stream(client, user_id_int, cursor)
                 consecutive_errors = 0
             except Exception as loop_err:
                 consecutive_errors += 1
