@@ -82,7 +82,7 @@ _LATENCY_BUCKETS = (0.005, 0.010, 0.025, 0.050, 0.075, 0.100, 0.150, 0.200,
                     0.300, 0.500, 0.750, 1.0, 2.0, 5.0)
 
 if PROMETHEUS_AVAILABLE and METRICS_ENABLED:
-    # HTTP request latency — instrumented in run_production.py after_request
+    # HTTP request latency — recorded in web/request_hooks.py
     http_request_duration = Histogram(
         "fuze_http_request_duration_seconds",
         "HTTP request duration in seconds",

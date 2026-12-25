@@ -10,7 +10,6 @@ from flask import Blueprint, Response, request, jsonify, stream_with_context
 from core.http_errors import error_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from core.logging_config import get_logger
-from utils.cors_utils import is_allowed_origin
 from utils.stream_tickets import mint_stream_ticket, consume_stream_ticket
 
 logger = get_logger(__name__)
@@ -121,10 +120,6 @@ def stream_realtime_events():
         'Connection': 'keep-alive',
         'X-Accel-Buffering': 'no',
     }
-    origin = request.headers.get('Origin')
-    if is_allowed_origin(origin):
-        sse_headers['Access-Control-Allow-Origin'] = origin
-        sse_headers['Access-Control-Allow-Credentials'] = 'true'
 
     return Response(
         generate_sse_stream(),

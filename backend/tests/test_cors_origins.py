@@ -56,3 +56,24 @@ def test_api_responses_carry_security_headers(client):
     assert headers['Content-Security-Policy'].startswith("default-src 'none'")
     assert 'max-age' in headers['Strict-Transport-Security']
     assert headers['X-Content-Type-Options'] == 'nosniff'
+
+
+def test_preflight_is_answered_for_our_site_only(client):
+    ours = {'Origin': 'https://itsfuze.vercel.app', 'Access-Control-Request-Method': 'PUT',
+            'Access-Control-Request-Headers': 'authorization,x-anything'}
+    response = client.options('/api/projects/1', headers=ours)
+    assert response.status_code == 204
+    assert response.headers['Access-Control-Allow-Origin'] == 'https://itsfuze.vercel.app'
+    assert response.headers['Access-Control-Allow-Credentials'] == 'true'
+    assert 'PUT' in response.headers['Access-Control-Allow-Methods']
+    assert response.headers['Access-Control-Allow-Headers'] == 'authorization,x-anything'
+
+    other = client.options('/api/projects/1', headers={**ours, 'Origin': 'https://evil.example'})
+    assert not [h for h, _ in other.headers if h.startswith('Access-Control')]
+
+
+def test_every_answer_varies_by_origin_even_errors(client):
+    for path in ('/', '/api/nowhere', '/api/projects'):
+        response = client.get(path, headers={'Origin': 'https://itsfuze.vercel.app'})
+        assert 'Origin' in response.headers['Vary'], path
+        assert response.headers.getlist('Access-Control-Allow-Origin') == ['https://itsfuze.vercel.app'], path

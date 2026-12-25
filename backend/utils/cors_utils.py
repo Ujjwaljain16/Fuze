@@ -2,10 +2,8 @@
 Shared CORS origin allowlist and validation.
 
 Single source of truth for "which origins may receive credentialed
-cross-origin responses". Anything that manually sets
-Access-Control-Allow-Origin (outside of flask-cors itself) MUST validate
-against get_allowed_cors_origins() via is_allowed_origin() rather than
-echoing the request's Origin header verbatim -- doing that with
+cross-origin responses". web/cors.py sets the headers and must ask
+is_allowed_origin() rather than echoing the request's Origin header verbatim -- doing that with
 Access-Control-Allow-Credentials: true lets ANY website read authenticated
 responses on behalf of a logged-in user.
 """
@@ -34,8 +32,8 @@ _cached_origins: Optional[List[Union[str, "re.Pattern"]]] = None
 
 
 def _configured_origins() -> List[str]:
-    """Exact origins from CORS_ORIGINS. flask-cors treats anything with '*' as a regex
-    ('chrome-extension://*' matched every extension), so wildcard entries are ignored."""
+    """Exact origins from CORS_ORIGINS. Only whole origins count: a wildcard
+    ('chrome-extension://*') would let in every extension, so such entries are ignored."""
     origins = []
     for origin in os.getenv('CORS_ORIGINS', '').split(','):
         origin = origin.strip().rstrip('/')

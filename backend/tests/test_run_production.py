@@ -1,5 +1,6 @@
 import pytest
-from run_production import sanitize_headers, create_app
+from run_production import create_app
+from web.errors import sanitize_headers
 
 
 @pytest.mark.unit

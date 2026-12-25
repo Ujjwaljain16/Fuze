@@ -10,7 +10,7 @@ The application used to send both settings before every search: a network round 
 215 ms between a Hugging Face Space and a Supabase project in another region.
 
 Setting them as database defaults means every connection starts with them, through any pooler mode. Each
-connection records what it actually received (run_production: `ann_defaults`) and the search code only
+connection records what it actually received (web/database.py: `ann_defaults`) and the search code only
 sends the settings itself when that is not enough, so a database without this migration still works.
 
 ALTER DATABASE needs ownership; where it is not allowed (a managed role without it) this logs a notice and

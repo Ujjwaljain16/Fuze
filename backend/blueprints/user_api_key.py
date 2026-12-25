@@ -340,7 +340,3 @@ def get_api_usage():
     except Exception:
         logger.exception("get_api_usage_failed", extra={"user_id": user_id})
         return error_response('internal_error', 'Internal server error', 500)
-
-
-def init_app(app):
-    app.register_blueprint(user_api_key_bp)
