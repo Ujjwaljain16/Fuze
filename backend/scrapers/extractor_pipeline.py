@@ -3,7 +3,11 @@ Extractor Pipeline Module
 Orchestrates execution of pluggable extraction plugins across RawFetchResult HTML.
 """
 
-from typing import List, Optional
+import codecs
+import re
+from typing import Dict, List, Optional
+
+from bs4.dammit import EncodingDetector, UnicodeDammit
 from scrapers.extractors.base import ExtractorPlugin
 from scrapers.extractors.registry import ExtractorRegistry
 import scrapers.extractors.opengraph_plugin
@@ -20,6 +24,26 @@ from core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+def _decode_html(raw: bytes, headers: Optional[Dict[str, str]]) -> str:
+    """The page as text: UTF-8 when it is valid UTF-8, else the charset the server or the page names."""
+    try:
+        # Incremental, so a page cut off in the middle of a character still counts as UTF-8.
+        return codecs.getincrementaldecoder('utf-8')().decode(raw)
+    except UnicodeDecodeError:
+        pass
+    content_type = next((v for k, v in (headers or {}).items() if k.lower() == 'content-type'), '') or ''
+    named = re.search(r'charset=["\']?([\w.:-]+)', content_type, re.I)
+    charset = named.group(1) if named else EncodingDetector.find_declared_encoding(raw, is_html=True)
+    if charset:
+        if charset.lower() in ('iso-8859-1', 'latin-1', 'latin1', 'us-ascii', 'ascii'):
+            charset = 'cp1252'  # what these labels mean on the web
+        try:
+            return raw.decode(charset, errors='replace')
+        except LookupError:
+            pass
+    return UnicodeDammit(raw, is_html=True).unicode_markup or raw.decode('utf-8', errors='replace')
+
+
 class ExtractorPipeline:
     """
     Executes a sequence of ExtractorPlugins dynamically loaded from ExtractorRegistry.
@@ -30,10 +54,7 @@ class ExtractorPipeline:
     def process(self, fetch_result: RawFetchResult) -> ParsedDocument:
         html_str = ""
         if fetch_result.raw_content:
-            try:
-                html_str = fetch_result.raw_content.decode('utf-8', errors='replace')
-            except Exception:
-                html_str = str(fetch_result.raw_content)
+            html_str = _decode_html(fetch_result.raw_content, fetch_result.headers)
 
         plugin_results: List[ExtractionResult] = []
         parsed_title: Optional[str] = None

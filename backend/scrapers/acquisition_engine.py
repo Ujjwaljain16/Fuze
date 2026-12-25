@@ -170,11 +170,16 @@ class ContentAcquisitionEngine:
 
         try:
             raw_result = fetcher.fetch(url)
-            if raw_result and raw_result.http_status < 400:
+            status = raw_result.http_status if raw_result else None
+            # A 404 or 403 is an answer about one page. Counting it as the site being down stopped fetches of
+            # every other page there after a few dead links.
+            if status is None or status == 429 or status >= 500:
+                circuit_breaker.record_failure()
+            else:
                 circuit_breaker.record_success()
+            if status is not None and status < 400:
                 self.fetch_policy.record_success(url, strategy)
             else:
-                circuit_breaker.record_failure()
                 self.fetch_policy.record_failure(url, strategy)
         except JobTimeoutException:
             raise

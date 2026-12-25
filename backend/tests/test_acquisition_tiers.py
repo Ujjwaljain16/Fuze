@@ -420,3 +420,35 @@ def test_a_private_address_is_still_blocked_not_retried():
     from scrapers.url_safety import is_unresolved_host
     with patch("scrapers.safe_http.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.5", 0))]):
         assert not is_unresolved_host("https://internal.example/")
+
+
+# --- what counts against a site -------------------------------------------------------------
+
+@pytest.mark.parametrize("status, counts_as_down", [(404, False), (403, False), (410, False), (429, True), (500, True)])
+def test_only_trouble_with_the_site_itself_trips_its_breaker(status, counts_as_down):
+    """Five dead links on one site used to stop fetches of every other page there."""
+    with ExitStack() as stack:
+        engine, _ = _engine(stack, _page(b"<html><title>x</title></html>", status=status))
+        failure = stack.enter_context(patch("core.circuit_breaker.RedisCircuitBreaker.record_failure"))
+        engine.acquire_and_normalize("https://example.com/post")
+        assert failure.called is counts_as_down
+
+
+# --- page encodings -------------------------------------------------------------------------
+
+def _title_of(body: bytes, content_type: str = "text/html") -> str:
+    from scrapers.extractor_pipeline import _decode_html
+    return _decode_html(body, {"content-type": content_type})
+
+
+@pytest.mark.parametrize("body, content_type, expected", [
+    ("Привет".encode("windows-1251"), "text/html; charset=windows-1251", "Привет"),
+    ('<meta charset="shift_jis">日本語'.encode("shift_jis"), "text/html", '<meta charset="shift_jis">日本語'),
+    ("naïve “quotes”".encode("cp1252"), "text/html; charset=ISO-8859-1", "naïve “quotes”"),
+    ("héllo ✓".encode("utf-8"), "text/html; charset=ISO-8859-1", "héllo ✓"),
+    ("ok ✓".encode("utf-8")[:-1], "text/html", "ok "),                       # cut off mid-character
+    ("ab".encode() + b"\xff" + "✓".encode("utf-8"), "text/html; charset=utf-8", "ab\ufffd✓"),
+    ("ab".encode() + b"\xe9!", "text/html; charset=no-such-charset", "abé!"),
+])
+def test_pages_are_read_in_the_charset_they_use(body, content_type, expected):
+    assert _title_of(body, content_type) == expected
