@@ -148,6 +148,12 @@ describe('stripMarkdown', () => {
       .toBe('Mode · Writes · WAL · append · Rollback · in place')
   })
 
+  it('turns part of a table, cut off before its separator row, into readable cells', () => {
+    expect(stripMarkdown('solutions | Some | Many | Most | | Review Additional system design interview questions | Some | Many | Most | How to approach'))
+      .toBe('solutions · Some · Many · Most · Review Additional system design interview questions · Some · Many · Most · How to approach')
+    expect(stripMarkdown('Choose a | b when both work.')).toBe('Choose a | b when both work.')
+  })
+
   it('leaves real content alone', () => {
     for (const plain of ['C# and F# compile to IL.', 'Ticket #1 is fixed.', 'Use snake_case names.', 'It is 2 * 3 = 6.',
       'The fast - but risky - path.', 'Okapi BM25 ']) {

@@ -54,6 +54,18 @@ describe('SaveContent page', () => {
     expect(screen.getByLabelText('URL')).toHaveValue('')
   })
 
+  it('fills in only the title from the page, leaving the notes to the user', async () => {
+    api.post.mockImplementation((url) => Promise.resolve({ data: url === '/api/bookmarks/extract-url'
+      ? { title: '12.3. Controlling Text Search', description: 'To implement full text searching there must be a function' }
+      : { isDuplicate: false } }))
+    renderPage()
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://www.postgresql.org/docs/current/textsearch-controls.html' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in from page' }))
+
+    expect(await screen.findByDisplayValue('12.3. Controlling Text Search')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Notes/)).toHaveValue('')
+  })
+
   it('says when the page is already in the library', async () => {
     api.post.mockResolvedValue({ data: { isDuplicate: true, existingBookmark: { url: 'https://example.com/a', title: 'Old copy' } } })
     renderPage()

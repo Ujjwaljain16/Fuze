@@ -51,7 +51,8 @@ const SENTENCE_END = /[.!?:;,]$/
 /**
  * Markdown syntax taken out of a stored passage so it reads as plain text: code fences and backticks (the code
  * itself stays), headings, list markers, bold, link and image syntax (the text stays, also for a link cut in
- * half at either edge of the passage), horizontal rules, and tables when a separator row shows there is one.
+ * half at either edge of the passage), horizontal rules, and tables: a separator row, or at least four spaced cell
+ * pipes (outside code) when the passage starts or ends inside a table.
  * Each rule needs the syntax in its usual place, so "C#", "#1", "snake_case", "2 * 3" and a pipe inside code
  * are left alone. Text with no markdown is returned unchanged.
  */
@@ -65,7 +66,10 @@ export function stripMarkdown(text) {
     .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')                     // reference links
     .replace(/\]\([^)\s]*\)?/g, '')                               // the tail of a link cut off at the start
     .replace(/\[(?=[^\]]*$)/g, '')                                // the head of a link cut off at the end
-  if (/\|\s*:?-{3,}:?\s*\|/.test(s)) {                            // a table: separator row, then the cell pipes
+  // A passage that starts or ends inside a code block can be all shell pipes, so counting pipes only
+  // decides when there is no fence.
+  const pipes = /```|~~~/.test(raw) ? 0 : (s.match(/\s\|(?=\s)/g) || []).length
+  if (/\|\s*:?-{3,}:?\s*\|/.test(s) || pipes >= 4) {           // a table, then its cell pipes
     s = s.replace(/\|?(\s*:?-{3,}:?\s*\|)+/g, ' ').replace(/\s*\|(\s*\|)*\s*/g, ' · ')
       .replace(/^\s*·\s*|\s*·\s*$/g, '')
   }
