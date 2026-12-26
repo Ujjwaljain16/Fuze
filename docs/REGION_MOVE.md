@@ -11,9 +11,10 @@ listed as a known limitation in the README.
 | Supabase project (`ap-southeast-1`, Singapore) | **213-228 ms** |
 | Upstash Redis (replicated near the Space) | 2-3.5 ms |
 
-Every SQL statement, plus `BEGIN`/`ROLLBACK`, pays that 215 ms. A semantic search made about 10 of them
-(3.0 s p50 measured on the live Space); after the round-trip reduction in `hybrid_search.py` and
-`db_pool.py` it makes **one** (1.7 s p50, `docs/perf/`). In the same region a round trip would cost about 2 ms.
+Every SQL statement, plus `BEGIN`/`ROLLBACK` and a connection ping, pays that 215 ms. A semantic search sent 7
+SQL statements plus a ping, `BEGIN` and `ROLLBACK` (3.0 s p50 measured on the live Space); after the round-trip
+reduction in `hybrid_search.py` and `db_pool.py` it sends **one** SQL statement and pings only idle connections
+(1.7 s p50, `docs/perf/`). In the same region a round trip would cost about 2 ms.
 The code has removed what it can; moving the database removes the distance. Note that one statement still costs
 about 1.1 s on the Space against about 2 ms of Postgres time, so more than one round trip is being paid and the
 gain from moving is not yet predictable.

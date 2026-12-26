@@ -31,7 +31,7 @@ Measurements are in [docs/perf/](docs/perf/README.md) and [backend/eval/results/
 ### Performance
 
 - Semantic search: p50 3026 to 1661 ms (-45%) and p95 -47% on the live Space (1663 / 1962 ms again on the deployed
-  build, `docs/perf/` run 8); SQL statements per search about 10 to 1. HNSW settings are database/role defaults (migrations 0015-0018), related details are joined into the
+  build, `docs/perf/` run 8); SQL statements per search 7 to 1 (the connection ping, which came on top, now runs only on idle connections). HNSW settings are database/role defaults (migrations 0015-0018), related details are joined into the
   passage query, and pooled connections are pinged only after sitting idle.
 - Opt-in `X-Server-Timing: 1` header (total, embedding, database, statement count) and `scripts/bench_live.py`.
 - Redis use fits the free Upstash plan: no RQ scheduler, one `MGET` per reconciler pass, 30-minute worker
