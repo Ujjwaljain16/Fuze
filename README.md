@@ -282,7 +282,9 @@ Fuze's retrieval pipeline was evaluated against BEIR SciFact using
 300 queries and a PostgreSQL database with pgvector.
 
 The evaluation runs the application's retrieval code through
-[`eval_retrieval.py`](backend/scripts/eval_retrieval.py).
+[`eval_retrieval.py`](backend/scripts/eval_retrieval.py). The BM25 baseline comes from
+[`eval_bm25.py`](backend/scripts/eval_bm25.py) on the same corpora, with the same metric code; every
+result file is in [`backend/eval/results/`](backend/eval/results/).
 
 | Retrieval approach | nDCG@10 |
 |---|---:|
