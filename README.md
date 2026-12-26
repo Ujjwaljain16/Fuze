@@ -93,7 +93,7 @@ Search by meaning: the sentences of each result that share words with the query 
 
 Find saved resources even when you cannot remember their original wording.
 
-- Semantic, keyword, and hybrid search.
+- Search by meaning (passage-level embeddings) or by keyword (titles, notes and URLs), as two separate modes.
 - Passage-level embeddings for long documents.
 - Vector similarity search using PostgreSQL and pgvector.
 - Relevant passage snippets alongside search results.
