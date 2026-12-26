@@ -25,15 +25,15 @@ def test_a_busy_connection_is_not_pinged_again_and_an_idle_one_is(engine):
     clock = [1000.0]
     with patch('utils.db_pool.time.monotonic', side_effect=lambda: clock[0]), \
          patch.object(engine.dialect, 'do_ping', wraps=engine.dialect.do_ping) as ping:
-        _use(engine)                    # a connection used for the first time is checked
-        assert ping.call_count == 1
+        _use(engine)                    # just opened, so known to be alive: no ping
+        assert ping.call_count == 0
         for _ in range(5):              # used again straight away: trusted, no ping
             clock[0] += 1
             _use(engine)
-        assert ping.call_count == 1
+        assert ping.call_count == 0
         clock[0] += 60                  # unused for a minute: checked before use
         _use(engine)
-        assert ping.call_count == 2
+        assert ping.call_count == 1
 
 
 def test_a_connection_that_died_while_idle_is_replaced_not_handed_out(engine):
@@ -47,10 +47,10 @@ def test_a_connection_that_died_while_idle_is_replaced_not_handed_out(engine):
 
         def ping(dbapi_connection):
             calls.append(1)
-            return False if len(calls) == 1 else real(dbapi_connection)  # the idle one is dead, the new one is fine
+            return False if len(calls) == 1 else real(dbapi_connection)  # the idle one is dead
         with patch.object(engine.dialect, 'do_ping', side_effect=ping):
             _use(engine)                # must succeed on a fresh connection, not raise
-        assert len(calls) == 2
+        assert len(calls) == 1          # the replacement was just opened, so it is not pinged too
 
 
 def test_zero_idle_seconds_installs_nothing(engine):

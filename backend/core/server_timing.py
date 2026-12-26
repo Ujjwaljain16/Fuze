@@ -8,6 +8,8 @@ With `X-Server-Timing: 1` on the request, the response carries, for example:
   total  the whole request inside this process, in milliseconds
   embed  time spent turning the query into a vector (the embedding model)
   db     time the application waited for the database, as it sees it: network round trips included
+  dbconnect  time spent opening new database connections (TCP, TLS and login), not part of `db`
+  dbping     time spent checking that an idle pooled connection is still alive, not part of `db`
   dbn    how many SQL statements ran (each one is a round trip)
 
 Normal requests get no header, so nothing about the internals is exposed to ordinary clients.
@@ -50,7 +52,7 @@ def total_ms(request_started: float, first_statement_started, now: float) -> flo
 
 def header_value(timings: dict, total_ms: float) -> str:
     parts = [f"total;dur={total_ms:.1f}"]
-    for name in ("embed", "db"):
+    for name in ("embed", "db", "dbconnect", "dbping"):
         if name in timings:
             parts.append(f"{name};dur={timings[name]:.1f}")
     count = int(timings.get("db_statements", 0))
@@ -75,6 +77,16 @@ def install(app, engine) -> None:
         if starts:
             record("db", (time.perf_counter() - starts.pop()) * 1000)
             record("db_statements", 1)
+
+    @event.listens_for(engine, "do_connect")
+    def _connect_started(dialect, connection_record, cargs, cparams):
+        connection_record.info["connect_started"] = time.perf_counter()
+
+    @event.listens_for(engine, "connect")
+    def _connected(dbapi_connection, connection_record):
+        started = connection_record.info.pop("connect_started", None)
+        if started is not None:
+            record("dbconnect", (time.perf_counter() - started) * 1000)
 
     @app.before_request
     def _begin():
