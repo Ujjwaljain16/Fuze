@@ -259,8 +259,16 @@ apart, and three refusals pause all Instagram requests for 4 hours. `INSTAGRAM_P
 off. A refusal is never answered with a login, a proxy or a browser identity.
 
 - **What is stored** (`scrapers/instagram.py`): the caption, the author, the length and the hashtags as words
-  (`#LearnDocker` becomes "learn docker"; `#viral` and the like are dropped). What is said or shown in the video is
-  **not** read yet; `bookmark_metadata` records whether a video address was offered (`has_video_url`).
+  (`#LearnDocker` becomes "learn docker"; `#viral` and the like are dropped), then what the video says and shows.
+- **The video** (`services/video_reader.py`): when the page links to the video file, the job downloads it once from
+  Instagram's CDN (up to 50 MB and 10 minutes) and asks Gemini, on the user's own key when they have one, for the
+  speech, the text on screen and one sentence on what is seen. The video goes to Google for that and is not kept by
+  Fuze. It costs about 100 input tokens per second of video and counts as one of the user's requests. Not every Reel
+  comes with a video address. `bookmark_metadata` has `has_video_url` and `video_read` (`ok`, or why not: `quota`,
+  `no_key`, `no_video_address`, `download_failed`, ...); whatever happens, the caption is stored.
+- **Adding the video by hand:** the bookmark list has "Add the video" for Instagram posts
+  (`PUT /api/bookmarks/<id>/video`, the file as the request body). This is the way in when Instagram refuses the
+  server or the post has no public video address: download the Reel in Instagram, then pick the file.
 - **When it can't be read:** a private or deleted post is `BLOCKED` and not tried again. Anything else is
   `FAILED_FETCH`, which the reconciler tries again after 1, 6 and 24 hours. The log event is `instagram_read`, with
   `outcome` `ok`, `gone` or `blocked`.

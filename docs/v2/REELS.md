@@ -1,6 +1,6 @@
 # Reels: from a shared link to something Fuze can recommend
 
-Status: **P0 and P1 built** (2026-12-26), not yet checked from the Space; P2 to P4 are still plans (2026-12-22). Narrows [PLAN.md](PLAN.md) (on the `v2` branch) to the one route
+Status: **built** (2026-12-26), P2 to P4 in a different way than planned (see §4); not yet checked from the Space. Narrows [PLAN.md](PLAN.md) (on the `v2` branch) to the one route
 that is free, needs no login and fits the Hugging Face Space: reading a public Reel's embed page from the server.
 
 ## 1. The goal is recommendations, not a caption
@@ -121,6 +121,18 @@ change, small commits, CI green, then deploy.
 - The content type is left to the model, so a Reel that teaches something can be a tutorial.
 - The daily format check from GitHub Actions is not built: it would test another data centre's address. The
   `instagram_read` outcomes on the Space come first.
+
+**How P2, P3 and P4 were built instead:**
+
+- **One Gemini call reads the video** (speech and on-screen text together) in place of faster-whisper and RapidOCR. No
+  model is added to the image, no CPU minutes are spent on the Space, and it understands languages Whisper `base` is
+  weak in. Checked on 2026-12-26 with two real Reels and a made tutorial clip: the clip's 33 spoken words and all
+  three on-screen texts came back exactly, in 2 to 10 seconds. Once in three runs a song line was returned as speech.
+  Not measured: Hindi speech, and noisy real tutorials.
+- **It runs before the text is stored**, so a Reel is indexed and described once. If the key is out of quota, the
+  caption is stored alone and the video is not tried again; adding the video by hand is.
+- **P4 is a file picker in the bookmark list**, not a share target for files. That needs the service worker to catch a
+  POST, and would break plain link sharing wherever the worker is not running. The picker also works on iOS.
 
 ## 5. How we will know it works
 
