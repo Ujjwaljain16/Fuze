@@ -196,7 +196,8 @@ test('renders the login form', () => {
 
 ## Coverage Goals
 
-- **Backend:** CI fails under 74% total coverage (the floor sits a few points under the measured total)
+- **Backend:** CI fails under 74% total coverage. The measured total was 85% on 25 Dec 2026 (1,019 tests on the Postgres
+  lane), so the floor catches a large drop, not a small one
 - **Frontend:** no coverage threshold is configured; `npm run test:coverage` prints a report
 - **Smoke test:** the critical user journeys over HTTP
 

@@ -69,9 +69,9 @@ Search by meaning: the sentences of each result that share words with the query 
 |---|---|
 | Semantic retrieval | **0.718 nDCG@10** on BEIR SciFact across 300 queries |
 | BM25 baseline | 0.652 nDCG@10 on the same benchmark |
-| Long-document retrieval | **0.016 → 0.504 nDCG@10** using passage-level indexing |
-| Semantic search latency | **3.0 s → ~1.7 s** median on the reference deployment |
-| Database round trips | Reduced from approximately 10 to 1 per semantic search |
+| Long-document retrieval | **0.016 → 0.504 nDCG@10** using passage-level indexing (synthetic stress test; BM25 scores 0.5035) |
+| Semantic search latency | **3,026 → 1,661 ms (−45%)** median on the reference deployment |
+| SQL statements per semantic search | **7 → 1** (and the connection ping now runs only on idle connections) |
 | Embedding model | 384-dimensional vectors using BGE-small-en-v1.5 |
 
 [Retrieval benchmarks](#benchmarks) ·
@@ -93,7 +93,7 @@ Search by meaning: the sentences of each result that share words with the query 
 
 Find saved resources even when you cannot remember their original wording.
 
-- Semantic, keyword, and hybrid search.
+- Search by meaning (passage-level embeddings) or by keyword (titles, notes and URLs), as two separate modes.
 - Passage-level embeddings for long documents.
 - Vector similarity search using PostgreSQL and pgvector.
 - Relevant passage snippets alongside search results.
@@ -282,7 +282,9 @@ Fuze's retrieval pipeline was evaluated against BEIR SciFact using
 300 queries and a PostgreSQL database with pgvector.
 
 The evaluation runs the application's retrieval code through
-[`eval_retrieval.py`](backend/scripts/eval_retrieval.py).
+[`eval_retrieval.py`](backend/scripts/eval_retrieval.py). The BM25 baseline comes from
+[`eval_bm25.py`](backend/scripts/eval_bm25.py) on the same corpora, with the same metric code; every
+result file is in [`backend/eval/results/`](backend/eval/results/).
 
 | Retrieval approach | nDCG@10 |
 |---|---:|
@@ -327,14 +329,15 @@ A cross-encoder reranker was evaluated as an additional retrieval stage.
 
 | Metric | Before | After |
 |---|---:|---:|
-| Median semantic search latency | 3.0 s | ~1.7 s |
-| Database round trips per search | ~10 | 1 |
+| Median semantic search latency | 3,026 ms | 1,661 ms |
+| SQL statements per search | 7, plus a connection ping, `BEGIN` and `ROLLBACK` | 1 |
 
 The live measurements used 30 samples per endpoint from India against
 the reference deployment.
 
-Reducing database round trips improved median semantic search latency
-by approximately **43%**.
+Cutting the statements per search improved median semantic search latency by **45%**
+(30 samples per run; [docs/perf/README.md](docs/perf/README.md)). `BEGIN` and `ROLLBACK` still cost a round
+trip each, so the last row compares SQL statements, not every round trip.
 
 The deployment still incurs significant cross-region database latency.
 Moving the database closer to the backend remains an unverified

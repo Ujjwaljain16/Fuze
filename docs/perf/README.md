@@ -72,8 +72,8 @@ backend, which removes distance for every statement whatever the cause.
 ## Retrieval quality
 
 See `backend/eval/results/` (BEIR SciFact through the production search code): nDCG@10 0.718, p95 31 ms
-retrieval inside Postgres. A BM25 baseline (`rank_bm25`, same queries and metric code) scores 0.652 on the same
-corpus (published: 0.665).
+retrieval inside Postgres. A BM25 baseline (`backend/scripts/eval_bm25.py`, same queries and metric code) scores
+0.652 on the same corpus (published: 0.665).
 
 The "long" variant is a **synthetic stress test**, not a natural corpus: each relevant abstract is buried among 8
 unrelated ones and never placed first, so a model that reads only the start of a document cannot see it. There,
