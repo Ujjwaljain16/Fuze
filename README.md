@@ -70,7 +70,7 @@ Search by meaning: the sentences of each result that share words with the query 
 | Semantic retrieval | **0.718 nDCG@10** on BEIR SciFact across 300 queries |
 | BM25 baseline | 0.652 nDCG@10 on the same benchmark |
 | Long-document retrieval | **0.016 → 0.504 nDCG@10** using passage-level indexing (synthetic stress test; BM25 scores 0.5035) |
-| Semantic search latency | **3,026 → 1,661 ms (−45%)** median on the reference deployment |
+| Semantic search latency | **3,026 → 704 ms (−77%)** median on the reference deployment; server time 1,358 → 58 ms |
 | SQL statements per semantic search | **7 → 1** (and the connection ping now runs only on idle connections) |
 | Embedding model | 384-dimensional vectors using BGE-small-en-v1.5 |
 
@@ -330,20 +330,22 @@ A cross-encoder reranker was evaluated as an additional retrieval stage.
 
 | Metric | Before | After |
 |---|---:|---:|
-| Median semantic search latency | 3,026 ms | 1,661 ms |
+| Median semantic search latency | 3,026 ms | 704 ms |
+| Server time per semantic search | 1,358 ms | 58 ms |
 | SQL statements per search | 7, plus a connection ping, `BEGIN` and `ROLLBACK` | 1 |
 
 The live measurements used 30 samples per endpoint from India against
 the reference deployment.
 
-Cutting the statements per search improved median semantic search latency by **45%**
-(30 samples per run; [docs/perf/README.md](docs/perf/README.md)). `BEGIN` and `ROLLBACK` still cost a round
-trip each, so the last row compares SQL statements, not every round trip.
+Cutting the statements per search improved median semantic search latency by **45%** (3,026 → 1,661 ms).
+Moving the database next to the backend took it to **704 ms**, even though the network floor in that run was
+653 ms against 314 ms for the baseline (30 samples per run; [docs/perf/README.md](docs/perf/README.md)).
+`BEGIN` and `ROLLBACK` still cost a round trip each, so the statements row compares SQL statements, not every
+round trip.
 
 On 2026-12-26 the database moved to the backend's region (US East). The round trip measured from
-the backend fell from about 215 ms to about 4 ms. In single requests measured afterwards, the profile
-and project pages spent 17-49 ms in the server, and a warm semantic search 243 ms, most of it spent
-embedding the query. The 30-sample benchmark above has not been rerun since the move.
+the backend fell from about 215 ms to about 4 ms. A search now spends about 58 ms in the server, so
+nearly all of the remaining time is the network between the user and the Space.
 
 [Evaluation results](backend/eval/results/) ·
 [Live performance measurements](docs/perf/) ·
