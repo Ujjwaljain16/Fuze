@@ -21,11 +21,11 @@ const isInstagram = (host) => host === 'instagram.com' || host.endsWith('.instag
 
 // Reading failed for now (FAILED_FETCH, tried again within a day), for good, or the post is not public (BLOCKED).
 const INSTAGRAM = {
-  FAILED_FETCH: "Instagram didn't answer, so Fuze will try again later. Until then, a note with the caption or what it's about makes this findable.",
-  BLOCKED: "This post is private, deleted or can't be shown outside Instagram. Add a note with the caption or what it's about, and Fuze will use that.",
+  FAILED_FETCH: "Instagram didn't answer, so Fuze will try again later. Until then, add a note with the caption, or download the Reel in Instagram and add the video here.",
+  BLOCKED: "This post is private, deleted or can't be shown outside Instagram. Add a note with the caption or what it's about, or add the video if you have it.",
 }
 INSTAGRAM.FAILED = INSTAGRAM.DISALLOWED =
-  "Fuze couldn't read this from Instagram. Add a note with the caption or what it's about, and Fuze will use that."
+  "Fuze couldn't read this from Instagram. Add a note with the caption, or download the Reel in Instagram and add the video here."
 
 const WHAT_TO_DO = "Open the page and save it with the Fuze extension while you are looking at it, or paste the text into the notes."
 

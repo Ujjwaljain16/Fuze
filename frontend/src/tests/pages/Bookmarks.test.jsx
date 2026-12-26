@@ -220,6 +220,35 @@ describe('Bookmarks page', () => {
     expect(screen.queryByRole('button', { name: /Add why you saved it/ })).not.toBeInTheDocument()
   })
 
+  it('sends the video of a Reel that could not be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    api.get.mockResolvedValue(page([
+      bookmark(5, 'A reel', { url: 'https://www.instagram.com/reel/DT2e6CADS-D/', has_content: false, scrape_status: 'BLOCKED' }),
+    ]))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't read this page/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add the video' }))
+    const file = new File(['x'], 'reel.mp4', { type: 'video/mp4' })
+
+    api.put.mockRejectedValueOnce({ response: { status: 415 } })
+    fireEvent.change(screen.getByLabelText("The Reel's video"), { target: { files: [file] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent("isn't a video")
+
+    api.put.mockResolvedValueOnce({ data: {} })
+    fireEvent.change(screen.getByLabelText("The Reel's video"), { target: { files: [file] } })
+    expect(await screen.findByText(/Fuze is reading the video/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(api.put).toHaveBeenLastCalledWith('/api/bookmarks/5/video', file, expect.objectContaining({ headers: { 'Content-Type': 'video/mp4' } }))
+  })
+
+  it('offers to add a video only for Instagram posts', async () => {
+    api.get.mockResolvedValue(page([bookmark(6, 'A page', { has_content: false, scrape_status: 'FAILED' })]))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't read this page/ }))
+    expect(screen.queryByRole('button', { name: 'Add the video' })).not.toBeInTheDocument()
+  })
+
   it('keeps the typed note when saving it fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     api.get.mockResolvedValue(page([bookmark(5, 'A reel', { needs_note: true })]))

@@ -1,11 +1,12 @@
 import { useId, useState } from 'react'
-import { ChevronDown, Clock, ExternalLink, NotebookPen, Trash2 } from 'lucide-react'
+import { ChevronDown, Clock, Clapperboard, ExternalLink, NotebookPen, Trash2 } from 'lucide-react'
 import { getSafeHref } from '../../utils/urlSafety'
 import { unreadableNote } from '../../utils/unreadableBookmark'
 import { CATEGORIES } from '../../utils/categories'
 import { cx, focusRing, iconButtonClass } from '../ui/classes'
-import { formatSaved, hostOf, sourceOf } from './format'
+import { formatSaved, hostOf, isInstagramPost, sourceOf } from './format'
 import NoteEditor from './NoteEditor'
+import VideoUpload from './VideoUpload'
 import { ListRow } from '../ui/List'
 import { Menu } from '../ui/Menu'
 
@@ -22,6 +23,8 @@ export default function BookmarkRow({ bookmark, onDelete, onNoteSaved }) {
   const [showProblem, setShowProblem] = useState(false)
   const problemId = useId()
   const [editingNote, setEditingNote] = useState(false)
+  const [addingVideo, setAddingVideo] = useState(false)
+  const canAddVideo = isInstagramPost(bookmark.url)
   const noteAction = bookmark.description ? 'Edit note' : 'Add a note'
 
   return (
@@ -78,6 +81,11 @@ export default function BookmarkRow({ bookmark, onDelete, onNoteSaved }) {
                 {noteAction}
               </button>
             )}
+            {canAddVideo && !addingVideo && (
+              <button type="button" onClick={() => setAddingVideo(true)} className={cx('ml-4 mt-1 rounded-sm text-accent hover:underline', focusRing)}>
+                Add the video
+              </button>
+            )}
           </div>
         )}
         {editingNote && (
@@ -87,6 +95,7 @@ export default function BookmarkRow({ bookmark, onDelete, onNoteSaved }) {
             onCancel={() => setEditingNote(false)}
           />
         )}
+        {addingVideo && <VideoUpload bookmark={bookmark} onDone={() => setAddingVideo(false)} />}
       </div>
 
       <span className="hidden truncate text-small text-muted md:block">{bookmark.category ? categoryLabel(bookmark.category) : ''}</span>
@@ -111,6 +120,7 @@ export default function BookmarkRow({ bookmark, onDelete, onNoteSaved }) {
           items={[
             { label: 'Open', icon: ExternalLink, onSelect: () => window.open(href, '_blank', 'noopener,noreferrer') },
             { label: noteAction, icon: NotebookPen, onSelect: () => setEditingNote(true) },
+            ...(canAddVideo ? [{ label: 'Add the video', icon: Clapperboard, onSelect: () => setAddingVideo(true) }] : []),
             { label: 'Delete…', icon: Trash2, danger: true, onSelect: () => onDelete(bookmark) },
           ]}
         />
