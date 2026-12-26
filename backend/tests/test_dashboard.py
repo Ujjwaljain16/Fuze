@@ -108,3 +108,21 @@ def test_every_bookmark_is_in_exactly_one_stage_and_the_rate_is_done_over_total(
     assert stages == expected
     assert sum(stages.values()) == len(rows) == data['stats']['total_bookmarks']['value']
     assert data['stats']['success_rate']['value'] == round(stages['analyzed'] / len(rows) * 100, 1)
+
+
+def test_the_project_count_is_the_users_own_and_costs_no_extra_query(app, client, auth_headers, test_user):
+    """Every statement is a round trip to the database, which is far away in production."""
+    import re
+    from models import db, Project, User
+    with app.app_context():
+        other = User(username='someone_else', email='else@example.com', password_hash='x')
+        db.session.add(other)
+        db.session.flush()
+        db.session.add_all([Project(user_id=test_user['id'], title=f'mine {i}') for i in range(3)]
+                           + [Project(user_id=other.id, title='theirs')])
+        db.session.commit()
+    response = client.get('/api/dashboard/summary', headers={**auth_headers, 'X-Server-Timing': '1'})
+    assert response.json['stats']['active_projects']['value'] == response.json['totalProjects'] == 3
+    statements = int(re.search(r'dbn;desc="(\d+) statements"', response.headers['Server-Timing']).group(1))
+    print(f"\nDASHBOARD_STATEMENTS={statements}")
+    assert statements <= 4
