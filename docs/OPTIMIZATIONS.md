@@ -32,10 +32,11 @@ Measured on the deployed Space, 30 samples per endpoint, `POST /api/search/seman
 | `live-bench-20261013T184202Z.json` | 2 | 2167 / 4310 |
 | `live-bench-20261013T185807Z.json` | 1 | 1833 / 2302 |
 | `live-bench-20261013T191429Z.json` | 1 | 1661 / 2071 |
+| `live-bench-20261226T155547Z.json` (database moved next to the backend) | 1 | 704 / 1187 |
 
-Across the series p50 fell 45% (3026 to 1661 ms) and p95 47% (`perf/README.md`).
-At the time, the remaining time was mostly the database link; the database has since moved next to the backend
-([REGION_MOVE.md](REGION_MOVE.md)).
+The query changes alone cut p50 by 45% (3026 to 1661 ms) and p95 by 47%. The remaining time was mostly the
+database link; after the database moved next to the backend ([REGION_MOVE.md](REGION_MOVE.md)) p50 is 704 ms
+(-77%) and the server's own time per search 58 ms (`perf/README.md`, run 9).
 
 ## Connection pool
 
