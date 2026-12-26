@@ -7,7 +7,8 @@ reads the text on screen, so the image needs no speech or OCR model. About 100 i
 
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -23,6 +24,11 @@ MAX_VIDEO_SECONDS = 10 * 60
 MAX_SPEECH_CHARS = 20_000
 MAX_SCREEN_LINES = 60
 _GEMINI_TIMEOUT_SECONDS = 60
+# Outcomes worth another try. Waiting for quota is not a failed try; the others get as many as there are waits here.
+OUT_OF_QUOTA = ('quota', 'no_key', 'rate_limited')
+MAY_PASS = ('unavailable', 'download_failed', 'error')
+_QUOTA_WAIT = timedelta(hours=1)
+_RETRY_WAITS = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]
 _INSTAGRAM_VIDEO_HOSTS = ('.cdninstagram.com', '.fbcdn.net')
 
 _VIDEO_SECTION = re.compile(rf'\n\n(?:{VIDEO_SAID}|{VIDEO_TEXT}|{VIDEO_SEEN}) .*', re.S)
@@ -49,6 +55,24 @@ class VideoContent:
 def with_video(text: Optional[str], video: VideoContent) -> str:
     """The post's text with what its video says, in place of an earlier reading of the video."""
     return f"{_VIDEO_SECTION.sub('', text or 'Instagram Reel')}\n\n{video.as_text()}"
+
+
+def reading_record(outcome: str, earlier: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """What a bookmark's metadata keeps about the last try to read its video, for `retry_due`."""
+    failed = (earlier or {}).get('video_tries', 0) + (outcome in MAY_PASS)
+    return {'video_read': outcome, 'video_tries': failed, 'video_tried_at': datetime.utcnow().isoformat()}
+
+
+def retry_due(record: Dict[str, Any], now: datetime) -> bool:
+    """Whether a video that could not be read should be tried again now. The user's quota is the caller's to check."""
+    outcome, failed = record.get('video_read'), record.get('video_tries', 0)
+    if outcome in OUT_OF_QUOTA:
+        wait = _QUOTA_WAIT
+    elif outcome in MAY_PASS and 0 < failed <= len(_RETRY_WAITS):
+        wait = _RETRY_WAITS[failed - 1]
+    else:
+        return False
+    return datetime.fromisoformat(record['video_tried_at']) <= now - wait
 
 
 def video_mime(start: bytes) -> Optional[str]:

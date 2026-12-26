@@ -254,7 +254,7 @@ datacenter addresses differently, so on the hosted Space it may return nothing, 
 the user saves a Reel or a post, the Instagram adapter makes one GET of its embed page (`/p/<code>/embed/captioned/`,
 the page any website may show) with Fuze's own User-Agent, logged out and without cookies, and reads the post's data
 from it. If that page has no data, one GET of the public oEmbed answer gives the caption and author. Profiles,
-stories and hashtag pages are never requested. A post is read at most once a week, requests are at least 3 seconds
+stories and hashtag pages are never requested. A post is read at most once a week, except to try its video again; requests are at least 3 seconds
 apart, and three refusals pause all Instagram requests for 4 hours. `INSTAGRAM_PUBLIC_FETCH_ENABLED=false` turns it
 off. A refusal is never answered with a login, a proxy or a browser identity.
 
@@ -266,6 +266,10 @@ off. A refusal is never answered with a login, a proxy or a browser identity.
   Fuze. It costs about 100 input tokens per second of video and counts as one of the user's requests. Not every Reel
   comes with a video address. `bookmark_metadata` has `has_video_url` and `video_read` (`ok`, or why not: `quota`,
   `no_key`, `no_video_address`, `download_failed`, ...); whatever happens, the caption is stored.
+- **A video that could not be read yet** is tried again by the reconciler, for up to 30 days after the save. Out of
+  quota: an hour or more later, once the user has quota again, as often as it takes. Gemini or the download failed:
+  after 1, 6 and 24 hours, then no more. The address of the video expires within hours, so each try asks Instagram for
+  the post again, with the same spacing and pauses.
 - **Adding the video by hand:** the bookmark list has "Add the video" for Instagram posts
   (`PUT /api/bookmarks/<id>/video`, the file as the request body). This is the way in when Instagram refuses the
   server or the post has no public video address: download the Reel in Instagram, then pick the file.

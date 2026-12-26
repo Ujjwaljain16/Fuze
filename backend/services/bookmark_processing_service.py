@@ -20,7 +20,7 @@ from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.captured_content import fetch_beats_capture, has_captured_content
-from services.video_reader import read_instagram_video, read_video, with_video
+from services.video_reader import VideoContent, read_instagram_video, read_video, reading_record, with_video
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
 from core.logging_config import get_logger
@@ -250,7 +250,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 provider_raw_payload = dict(provider_raw_payload)
                 video_url = provider_raw_payload.pop('video_url', None)
                 video, outcome = read_instagram_video(video_url, provider_raw_payload.get('duration'), user_id)
-                provider_raw_payload.update(has_video_url=bool(video_url), video_read=outcome)
+                provider_raw_payload.update(has_video_url=bool(video_url), **reading_record(outcome))
                 if video:
                     extracted_text_raw = with_video(extracted_text_raw, video)
                     content_hash = compute_content_hash(extracted_text_raw)
@@ -409,19 +409,58 @@ def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark or bookmark.user_id != user_id:
             return
-        bookmark.extracted_text = with_video(bookmark.extracted_text, video)
-        bookmark.content_hash = compute_content_hash(bookmark.extracted_text)
+        _store_video(uow, bookmark, video)
         if needs_title(bookmark.title):
             words = (video.on_screen or [video.speech or video.shows])[0]
             bookmark.title = truncate_title(f"Instagram Reel: {words if len(words) <= 80 else words[:80].rsplit(' ', 1)[0] + '…'}")
         bookmark.strategy_used = INSTAGRAM
         bookmark.scrape_status = 'SUCCESS'
         bookmark.scraped_at = datetime.utcnow()
-        bookmark.embedding_status = 'PENDING'
-        bookmark.analysis_status = 'PENDING'
+    _index_with_video(bookmark_id, user_id)
+
+
+def _store_video(uow, bookmark, video: VideoContent) -> None:
+    from models import BookmarkMetadata
+    bookmark.extracted_text = with_video(bookmark.extracted_text, video)
+    bookmark.content_hash = compute_content_hash(bookmark.extracted_text)
+    bookmark.embedding_status = 'PENDING'
+    bookmark.analysis_status = 'PENDING'
+    meta = uow.session.get(BookmarkMetadata, bookmark.id)
+    if meta:
+        meta.jsonb_payload = {**meta.jsonb_payload, **reading_record('ok')}  # nothing left to retry
+
+
+def _index_with_video(bookmark_id: int, user_id: int) -> None:
     from services.cache_invalidation_service import cache_invalidator
     cache_invalidator.after_content_update(bookmark_id, user_id)
     PipelineOrchestrator().request_embedding(bookmark_id, user_id)
+
+
+def retry_reel_video_task(bookmark_id: int, user_id: int) -> None:
+    """RQ task: read the video of a Reel that was stored with its caption alone, then index and describe it again."""
+    from models import BookmarkMetadata
+    from scrapers.source_adapters import SourceUnavailable, fresh_instagram_video
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        if not bookmark or bookmark.user_id != user_id or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+            return
+        url, seconds = bookmark.url, meta.jsonb_payload.get('duration')
+    video = None
+    try:
+        video, outcome = read_instagram_video(fresh_instagram_video(url), seconds, user_id)
+    except SourceUnavailable as e:
+        outcome = 'gone' if e.gone else 'download_failed'
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        if not bookmark or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+            return  # deleted, or its owner added the video meanwhile
+        if video is None:
+            meta.jsonb_payload = {**meta.jsonb_payload, **reading_record(outcome, meta.jsonb_payload)}
+            return
+        _store_video(uow, bookmark, video)
+    _index_with_video(bookmark_id, user_id)
 
 
 def generate_embedding_task(bookmark_id: int, user_id: int):

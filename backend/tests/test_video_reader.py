@@ -212,3 +212,114 @@ def test_a_video_may_be_bigger_than_other_requests(app, client, auth_headers, te
         assert put_video(client, auth_headers, reel).status_code == 202
         assert client.put(f'/api/bookmarks/{reel}/notes', json={'notes': 'x' * 100}, headers=auth_headers).status_code == 413
     os.remove(enqueue.call_args.args[2])
+
+
+# ---------------------------------------------------------------- trying again later
+
+def waiting_reel(app, user_id, outcome, tries=0, hours_ago=2.0, **fields):
+    from datetime import datetime, timedelta
+    from models import BookmarkMetadata, db
+    bookmark_id = add_bookmark(app, user_id, **{
+        'extracted_text': 'Instagram Reel by @a\n\nGit tips', 'strategy_used': 'API:instagram',
+        'analysis_status': 'PENDING', **fields})
+    with app.app_context():
+        db.session.add(BookmarkMetadata(bookmark_id=bookmark_id, jsonb_payload={
+            'code': 'x', 'duration': 42, 'video_read': outcome, 'video_tries': tries,
+            'video_tried_at': (datetime.utcnow() - timedelta(hours=hours_ago)).isoformat()}))
+        db.session.commit()
+    return bookmark_id
+
+
+def reconcile(app, allowed=True):
+    """One pass; returns (the ids whose video was queued, the ids whose analysis was queued, the counts)."""
+    from services import pipeline_reconciler as pr
+    queued = []
+    with app.app_context(), patch.object(pr, '_redis') as redis, patch.object(pr, 'move_due_retries', return_value=0), \
+            patch('services.task_queue.get_queue') as queue, patch('services.task_queue.is_job_active', return_value=False), \
+            patch('services.task_queue.enqueue_unique', side_effect=lambda q, task, *a, **k: queued.append((task, k['kwargs']['bookmark_id'])) or True), \
+            patch('services.multi_user_api_manager.has_gemini_allowance', return_value=allowed):
+        redis.return_value.mget.side_effect = lambda keys: [None] * len(keys)
+        queue.return_value.__len__.return_value = 0
+        counts = pr.reconcile()
+    return [i for t, i in queued if t == pr.VIDEO_TASK], [i for t, i in queued if t == pr.ANALYSIS_TASK], counts
+
+
+def test_a_video_is_read_again_once_quota_is_back_and_described_only_then(app, test_user):
+    reel = waiting_reel(app, test_user['id'], 'quota')
+    videos, analyses, counts = reconcile(app, allowed=False)
+    assert videos == [] and counts['video_requeued'] == 0
+    videos, analyses, counts = reconcile(app)
+    assert (videos, analyses, counts['video_requeued']) == ([reel], [], 1)
+
+
+@pytest.mark.parametrize('outcome,tries,hours_ago,again', [
+    ('quota', 0, 0.5, False), ('quota', 0, 1.1, True), ('no_key', 0, 24 * 20, True), ('rate_limited', 9, 2, True),
+    ('unavailable', 1, 2, True), ('unavailable', 2, 2, False), ('download_failed', 3, 25, True), ('error', 4, 999, False),
+    ('ok', 0, 999, False), ('nothing_found', 0, 999, False), ('no_video_address', 0, 999, False), ('gone', 0, 999, False),
+])
+def test_which_videos_are_tried_again_and_when(app, test_user, outcome, tries, hours_ago, again):
+    waiting_reel(app, test_user['id'], outcome, tries, hours_ago)
+    assert bool(reconcile(app)[0]) is again
+
+
+def test_a_reel_saved_long_ago_is_left_alone(app, test_user):
+    from datetime import datetime, timedelta
+    waiting_reel(app, test_user['id'], 'quota', saved_at=datetime.utcnow() - timedelta(days=31))
+    assert reconcile(app)[0] == []
+
+
+def retry(app, bookmark_id, user_id):
+    from models import BookmarkMetadata, SavedContent, db
+    from services.bookmark_processing_service import retry_reel_video_task
+    with app.app_context(), patch('services.bookmark_processing_service.PipelineOrchestrator') as orchestrator:
+        retry_reel_video_task(bookmark_id, user_id)
+        db.session.expire_all()
+        row = db.session.get(SavedContent, bookmark_id)
+        return (row.extracted_text, row.embedding_status, db.session.get(BookmarkMetadata, bookmark_id).jsonb_payload,
+                orchestrator.return_value.request_embedding.called)
+
+
+def test_a_retry_asks_for_a_fresh_address_and_stores_what_the_video_says(app, test_user, fetch, gemini):  # noqa: F811
+    import scrapers.source_adapters as sa
+    old, new = (embed_page(media(video_url=f'{CDN}&v={v}')) for v in ('old', 'new'))
+    fetch.side_effect = [answer(text=old), answer(text=new)]
+    sa.fetch_from_source(URL)
+    reel = waiting_reel(app, test_user['id'], 'quota')
+    with patch.object(video_reader, 'safe_get', return_value=MagicMock(status_code=200, truncated=False, content=MP4)) as download:
+        text, embedding, payload, indexed = retry(app, reel, test_user['id'])
+    assert download.call_args.args[0].endswith('v=new')
+    assert text.startswith('Instagram Reel by @a\n\nGit tips\n\nSaid in the video: Use git switch')
+    assert (embedding, payload['video_read'], payload['code'], indexed) == ('PENDING', 'ok', 'x', True)
+
+
+@pytest.mark.parametrize('failure,outcome,tries', [('quota', 'quota', 1), ('unavailable', 'unavailable', 2)])
+def test_waiting_for_quota_is_not_counted_as_a_failed_try(app, test_user, gemini, failure, outcome, tries):
+    gemini.return_value, gemini.analyzer.last_failure = None, failure
+    reel = waiting_reel(app, test_user['id'], 'quota', tries=1)
+    with patch('scrapers.source_adapters.fresh_instagram_video', return_value=CDN), \
+            patch.object(video_reader, 'safe_get', return_value=MagicMock(status_code=200, truncated=False, content=MP4)):
+        text, embedding, payload, indexed = retry(app, reel, test_user['id'])
+    assert (payload['video_read'], payload['video_tries']) == (outcome, tries)
+    assert (text, embedding, indexed) == ('Instagram Reel by @a\n\nGit tips', 'SUCCESS', False)
+
+
+@pytest.mark.parametrize('gone,outcome', [(True, 'gone'), (False, 'download_failed')])
+def test_a_post_that_is_gone_by_then_keeps_its_caption(app, test_user, gone, outcome):
+    from scrapers.source_adapters import SourceUnavailable
+    reel = waiting_reel(app, test_user['id'], 'quota')
+    with patch('scrapers.source_adapters.fresh_instagram_video', side_effect=SourceUnavailable('x', gone=gone)):
+        text, _, payload, _ = retry(app, reel, test_user['id'])
+    assert payload['video_read'] == outcome and text.endswith('Git tips')
+
+
+def test_a_video_added_by_hand_ends_the_retries(app, test_user, gemini, tmp_path):
+    from services.bookmark_processing_service import read_uploaded_video_task
+    reel = waiting_reel(app, test_user['id'], 'quota')
+    path = tmp_path / 'v'
+    path.write_bytes(MP4)
+    with app.app_context(), patch('services.bookmark_processing_service.PipelineOrchestrator'):
+        read_uploaded_video_task(reel, test_user['id'], str(path))
+    assert reconcile(app)[0] == []
+    with patch('scrapers.source_adapters.fresh_instagram_video') as fresh:
+        retry(app, reel, test_user['id'])
+    fresh.assert_not_called()

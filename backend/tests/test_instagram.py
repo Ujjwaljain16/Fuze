@@ -164,6 +164,7 @@ def fetch(monkeypatch):
             patch('core.circuit_breaker.RedisCircuitBreaker', return_value=breaker):
         redis.get_cache.side_effect = lambda key: json.loads(cache[key]) if key in cache else None
         redis.set_cache.side_effect = lambda key, value, ttl: cache.__setitem__(key, json.dumps(value))
+        redis.delete_cache.side_effect = lambda key: cache.pop(key, None)
         get.breaker = breaker
         yield get
 

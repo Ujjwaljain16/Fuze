@@ -130,7 +130,7 @@ change, small commits, CI green, then deploy.
   three on-screen texts came back exactly, in 2 to 10 seconds. Once in three runs a song line was returned as speech.
   Not measured: Hindi speech, and noisy real tutorials.
 - **It runs before the text is stored**, so a Reel is indexed and described once. If the key is out of quota, the
-  caption is stored alone and the video is not tried again; adding the video by hand is.
+  caption is stored alone and the reconciler reads the video once there is quota again.
 - **P4 is a file picker in the bookmark list**, not a share target for files. That needs the service worker to catch a
   POST, and would break plain link sharing wherever the worker is not running. The picker also works on iOS.
 

@@ -596,6 +596,14 @@ def _read_instagram_post(code: str) -> InstagramPost:
     raise SourceUnavailable(f"refused: embed {page.status_code}, oembed {answer.status_code}")
 
 
+def fresh_instagram_video(url: str) -> Optional[str]:
+    """The current address of a post's video: the one stored with the cached post stops working within hours."""
+    from utils.redis_utils import redis_cache
+    redis_cache.delete_cache(f"instagram_post:{instagram_code(url)}")
+    content = instagram(url)
+    return content.raw.get("video_url") if content else None
+
+
 def instagram(url: str) -> Optional[SourceContent]:
     code = instagram_code(url)
     if code is None or not instagram_fetch_enabled():
