@@ -167,3 +167,16 @@ def test_no_analysis_is_paid_for_while_the_passages_could_not_be_saved(app):
         generate_embedding_task(bookmark_id=7, user_id=3)
     assert bookmark.embedding_status == 'FAILED'
     enqueue.assert_not_called()
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("LFX Mentorship dates are out. It&#39;s a paid mentorship", "LFX Mentorship dates are out. It's a paid mentorship"),
+    ("Tom &amp;amp; Jerry", "Tom &amp; Jerry"),  # one extra round only
+    ("(381) System Design Interview - YouTube", "System Design Interview - YouTube"),
+    ("(99+) Inbox - Gmail", "Inbox - Gmail"),
+    ("(2024) Year in review", "(2024) Year in review"),
+    ("(3)", "(3)"),
+    ("C++ (2nd edition)", "C++ (2nd edition)"),
+])
+def test_titles_are_decoded_and_lose_tab_counters(raw, expected):
+    assert truncate_title(raw) == expected

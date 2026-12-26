@@ -35,6 +35,18 @@ logger = get_logger(__name__)
 CHALLENGE_STATUSES = (403, 503)
 CHALLENGE_SNIFF_BYTES = 200_000
 
+# Responses the HTML extractors can read. Anything else (a PDF, an image, a zip) would be decoded
+# into binary noise and then indexed as if it were the page's text.
+_PAGE_TYPES = ("text/", "application/xhtml+xml", "application/xml")
+
+
+def _is_web_page(raw_result: RawFetchResult) -> bool:
+    if raw_result.raw_content[:5] == b"%PDF-":  # sent as octet-stream by some servers
+        return False
+    content_type = next((v for k, v in raw_result.headers.items() if k.lower() == "content-type"), "")
+    content_type = content_type.split(";")[0].strip().lower()
+    return not content_type or content_type.startswith(_PAGE_TYPES)
+
 
 @dataclass
 class _Attempt:
@@ -45,6 +57,7 @@ class _Attempt:
     http_status: Optional[int] = None  # the target page's status as the tier saw it; None: no answer
     challenge: bool = False  # an error status whose body is a bot challenge
     retryable: bool = False  # the tier failed for a reason that may pass (timeout, 5xx, 429)
+    not_a_page: bool = False  # the response was a document or file, not HTML
     plugin_versions: Dict[str, str] = field(default_factory=dict)
 
 
@@ -209,6 +222,11 @@ class ContentAcquisitionEngine:
             challenge = status in CHALLENGE_STATUSES and self._looks_like_challenge(raw_result.raw_content)
             return _Attempt(strategy, http_status=status, challenge=challenge,
                             retryable=status >= 500 or status == 429)
+
+        if not _is_web_page(raw_result):
+            logger.info("http_fetch_not_a_web_page", extra={"url": url, "content_type": next(
+                (v for k, v in raw_result.headers.items() if k.lower() == "content-type"), None)})
+            return _Attempt(strategy, http_status=status, not_a_page=True)
 
         # Stage 3: Extraction
         if bookmark_id:
@@ -411,7 +429,7 @@ class ContentAcquisitionEngine:
                 page_blocked = page_blocked or attempt.quality.challenge_detected
             else:
                 decision = self.decision_engine.evaluate_failure(attempt.http_status, attempt.challenge,
-                                                                 remaining, page_blocked)
+                                                                 remaining, page_blocked, attempt.not_a_page)
                 page_blocked = page_blocked or attempt.challenge or attempt.http_status in (401, 403)
 
             if decision.action == "ACCEPT":

@@ -74,17 +74,22 @@ class DecisionEngine:
                 or Decision(action="FAIL", reason="insufficient_content", next_strategy=None))
 
     def evaluate_failure(self, http_status: Optional[int], challenge: bool = False,
-                         remaining: Sequence[str] = (), page_blocked: bool = False) -> Decision:
+                         remaining: Sequence[str] = (), page_blocked: bool = False,
+                         not_a_page: bool = False) -> Decision:
         """
         Decide on a fetch that produced no usable page.
 
         `http_status` is the target page's status as the tier saw it (None: no answer at all,
         e.g. a timeout). `challenge`: the error page was a bot challenge. `page_blocked`: an
-        earlier tier already saw the page blocked.
+        earlier tier already saw the page blocked. `not_a_page`: the URL serves a document (a PDF)
+        rather than HTML; the reader converts documents to text.
 
         Server errors, rate limits and timeouts are not escalated: they are retried later, and
         the reader would usually hit the same wall.
         """
+        if not_a_page:
+            return self._escalate("not_a_web_page", remaining, READER) or Decision(
+                action="FAIL", reason="not_a_web_page", next_strategy=None)
         blocked = challenge or page_blocked or http_status in BLOCKED_STATUSES
         if blocked:
             escalation = self._escalate("blocked", remaining, READER, ARCHIVE)
