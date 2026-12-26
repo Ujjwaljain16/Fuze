@@ -337,6 +337,10 @@ class ContentAcquisitionEngine:
             # Opportunistic: a page that is gone stays gone, so archive trouble is not retried.
             return _Attempt(strategy)
         page = result.page
+        # Wayback serves an archived PDF as the PDF itself, which the extractors would index as noise.
+        if not _is_web_page(page):
+            logger.info("archive_snapshot_not_a_web_page", extra={"url": url})
+            return _Attempt(strategy, http_status=page.http_status, not_a_page=True)
         if bookmark_id:
             self.event_publisher.publish(FetchCompleted(bookmark_id=bookmark_id, strategy=strategy,
                                                         http_status=page.http_status,

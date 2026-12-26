@@ -501,6 +501,21 @@ def test_a_document_the_reader_cannot_read_is_a_failure_not_binary_text(tiers_on
     assert "endstream" not in doc.markdown_content
 
 
+@pytest.mark.parametrize("headers", [{"Content-Type": "application/pdf"}, {}])
+def test_an_archived_copy_of_a_document_is_a_failure_not_binary_text(archive_on, tiers_on, headers):
+    from dataclasses import replace
+    archived = _snapshot_page()
+    archived = replace(archived, page=replace(archived.page, raw_content=PDF_BYTES, headers=headers))
+    with ExitStack() as stack:
+        engine, _, archive = _engine_with_archive(
+            stack, _page(b"Forbidden", status=403), archived,
+            ReaderResult(ok=False, http_status=None, error="timeout"))
+        doc = engine.acquire_and_normalize("https://example.com/post")
+    archive.assert_called_once()
+    assert doc.outcome == "failed"
+    assert "endstream" not in doc.markdown_content
+
+
 def test_a_document_without_the_reader_is_a_failure_not_binary_text(monkeypatch):
     monkeypatch.setenv("ENABLE_READER_FALLBACK", "false")
     with ExitStack() as stack:
