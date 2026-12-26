@@ -90,9 +90,10 @@ class BookmarkRepository:
                     SavedContent.url.ilike(pattern, escape='\\'),
                 ]
                 if self._session.get_bind().dialect.name == 'postgresql':
-                    # Words anywhere in the page go through the indexed search_vector (migration 0014),
-                    # the same matching as /api/search/text; substrings still match the short fields,
-                    # so "kube" finds "Kubernetes" and "github.com" finds a link.
+                    # Words anywhere in the page match the stored search_vector (migration 0014), the same
+                    # matching as /api/search/text; substrings still match the short fields, so "kube" finds
+                    # "Kubernetes" and "github.com" finds a link. Notes and links have no substring index, so
+                    # this OR is checked row by row over the user's bookmarks rather than through the GIN index.
                     vector: ColumnElement = literal_column('saved_content.search_vector')
                     words = func.websearch_to_tsquery('english', search.strip()[:200])
                     query = query.filter(db.or_(vector.op('@@')(words), *substring_hits))

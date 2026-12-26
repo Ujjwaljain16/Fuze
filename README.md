@@ -93,8 +93,8 @@ Search by meaning: the sentences of each result that share words with the query 
 
 Find saved resources even when you cannot remember their original wording.
 
-- Search by meaning (passage-level embeddings) or by keyword (indexed full-text search over titles, notes and page
-  text, plus substrings of titles, notes and links), as two separate modes.
+- Search by meaning (passage-level embeddings) or by keyword (full-text search with stemmed word matching over
+  titles, notes and page text, plus substrings of titles, notes and links), as two separate modes.
 - Passage-level embeddings for long documents.
 - Vector similarity search using PostgreSQL and pgvector.
 - Relevant passage snippets alongside search results.
