@@ -61,7 +61,9 @@ class DatabaseConfig:
     pool_size: int = field(default_factory=lambda: _pool_setting(0))
     max_overflow: int = field(default_factory=lambda: _pool_setting(1))
     pool_timeout: int = field(default_factory=lambda: int(os.getenv('DB_POOL_TIMEOUT', '20')))
-    pool_recycle: int = field(default_factory=lambda: int(os.getenv('DB_POOL_RECYCLE', '300')))
+    # A new connection costs several network round trips (TCP, TLS, login), each slow across regions.
+    # Keepalives and the idle ping already replace dead connections, so recycling is only a backstop.
+    pool_recycle: int = field(default_factory=lambda: int(os.getenv('DB_POOL_RECYCLE', '3600')))
     pool_pre_ping: bool = field(default_factory=lambda: os.getenv('DB_POOL_PRE_PING', 'true').lower() == 'true')
     # With pre-ping on, ping a pooled connection only after it has been idle this many seconds (every
     # request otherwise pays a `SELECT 1` round trip). 0 pings on every checkout, as plain pre-ping does.

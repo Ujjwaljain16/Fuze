@@ -11,6 +11,8 @@ import time
 
 from sqlalchemy import event, exc
 
+from core import server_timing
+
 
 def install_idle_ping(engine, idle_seconds: float) -> None:
     """Replace per-checkout pre-ping on `engine` with a ping after `idle_seconds` of disuse.
@@ -19,6 +21,11 @@ def install_idle_ping(engine, idle_seconds: float) -> None:
     """
     if idle_seconds <= 0:
         return
+
+    @event.listens_for(engine, "connect")
+    def _trust_a_new_connection(dbapi_connection, connection_record):
+        # Opening it just proved it alive; pinging it now would be one more round trip for nothing.
+        connection_record.info["last_checkin"] = time.monotonic()
 
     @event.listens_for(engine, "checkin")
     def _remember_last_use(dbapi_connection, connection_record):
@@ -30,7 +37,8 @@ def install_idle_ping(engine, idle_seconds: float) -> None:
         if last is not None and time.monotonic() - last < idle_seconds:
             return
         try:
-            alive = engine.dialect.do_ping(dbapi_connection)
+            with server_timing.timed("dbping"):
+                alive = engine.dialect.do_ping(dbapi_connection)
         except Exception:
             alive = False
         if not alive:

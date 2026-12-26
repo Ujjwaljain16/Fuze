@@ -139,11 +139,12 @@ def get_dashboard_summary():
                 )
             ).label('bookmarks_last_week'),
             *[func.sum(case((stage == name, 1), else_=0)).label(f'{name}_count') for name in STAGES],
+            # In the same statement: each separate query is another round trip to the database.
+            db.session.query(func.count(Project.id)).filter(Project.user_id == user_id)
+            .scalar_subquery().label('active_projects'),
         ).filter(SavedContent.user_id == user_id).first()
 
-        active_projects = db.session.query(func.count(Project.id)).filter_by(
-            user_id=user_id
-        ).scalar() or 0
+        active_projects = int(stats_result.active_projects or 0)
 
         total_bookmarks = int(stats_result.total_bookmarks or 0)
         bookmarks_this_week = int(stats_result.bookmarks_this_week or 0)

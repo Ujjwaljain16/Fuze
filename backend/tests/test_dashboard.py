@@ -108,3 +108,30 @@ def test_every_bookmark_is_in_exactly_one_stage_and_the_rate_is_done_over_total(
     assert stages == expected
     assert sum(stages.values()) == len(rows) == data['stats']['total_bookmarks']['value']
     assert data['stats']['success_rate']['value'] == round(stages['analyzed'] / len(rows) * 100, 1)
+
+
+def test_the_project_count_is_the_users_own_and_costs_no_extra_query(app, client, auth_headers, test_user):
+    """Every statement is a round trip to the database, so the count rides along in the stats statement."""
+    import re
+    from sqlalchemy import event
+    from models import db, Project, User
+    with app.app_context():
+        other = User(username='someone_else', email='else@example.com', password_hash='x')
+        db.session.add(other)
+        db.session.flush()
+        db.session.add_all([Project(user_id=test_user['id'], title=f'mine {i}') for i in range(3)]
+                           + [Project(user_id=other.id, title='theirs')])
+        db.session.commit()
+        engine = db.engine
+    statements = []
+
+    def remember(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+    event.listen(engine, 'before_cursor_execute', remember)
+    try:
+        response = client.get('/api/dashboard/summary', headers=auth_headers)
+    finally:
+        event.remove(engine, 'before_cursor_execute', remember)
+    assert response.json['stats']['active_projects']['value'] == response.json['totalProjects'] == 3
+    assert not [s for s in statements if re.match(r'\s*SELECT count\(projects\.id\)', s, re.I)]
+    assert any('saved_content' in s and 'projects' in s for s in statements)
