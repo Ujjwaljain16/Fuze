@@ -168,3 +168,65 @@ def test_stop_word_only_query_does_not_error(app, test_user, postgres_only):
         # Too short for title substrings, but still a word match.
         item = _save(uid, 'Go generics', body='type parameters')
         assert _ids(_search('go', uid)) == [item]
+
+
+# --- The Bookmarks page's keyword filter (GET /api/bookmarks?search=) uses the same matching.
+
+def _filter(user_id, search, category=None, page=1, per_page=10):
+    from uow.unit_of_work import UnitOfWork
+    with UnitOfWork() as uow:
+        pagination = uow.bookmarks.list_bookmarks(user_id, search=search, category=category, page=page,
+                                                  per_page=per_page)
+        return [b.id for b in pagination.items], pagination.total
+
+
+def test_library_filter_finds_words_in_the_page_text(app, test_user):
+    with app.app_context():
+        uid = test_user['id']
+        body_only = _save(uid, 'Weekly notes', body='We tried kubernetes autoscaling last week.')
+        _save(uid, 'Unrelated', body='Sourdough starter feeding schedule.')
+
+        assert _filter(uid, 'autoscaling') == ([body_only], 1)
+
+
+def test_library_filter_puts_title_matches_first_and_keeps_link_substrings(app, test_user):
+    from models import SavedContent, db
+    with app.app_context():
+        uid = test_user['id']
+        body_only = _save(uid, 'Weekly notes', body='We tried kubernetes autoscaling last week.', age_days=0)
+        in_title = _save(uid, 'Kubernetes autoscaling guide', body='How the HPA scales pods.', age_days=30)
+        by_link = _save(uid, 'A repo', body='code')
+        db.session.get(SavedContent, by_link).url = 'https://github.com/someone/repo'
+        db.session.commit()
+
+        assert _filter(uid, 'kubernetes autoscaling')[0] == [in_title, body_only]
+        assert _filter(uid, 'github.com')[0] == [by_link]
+
+
+def test_library_filter_still_applies_the_category_and_pages(app, test_user):
+    from models import SavedContent, db
+    with app.app_context():
+        uid = test_user['id']
+        ids = [_save(uid, f'Redis note {i}', body='redis streams', age_days=i) for i in range(3)]
+        for item_id, category in zip(ids, ['database', 'database', 'tutorial']):
+            db.session.get(SavedContent, item_id).category = category
+        db.session.commit()
+
+        assert _filter(uid, 'redis', category='database') == ([ids[0], ids[1]], 2)
+        assert _filter(uid, 'redis', per_page=2, page=2) == ([ids[2]], 3)
+
+
+def test_library_filter_never_shows_another_users_bookmarks(app, test_user, other_user):
+    with app.app_context():
+        mine = _save(test_user['id'], 'Notes', body='GIN indexes for full text search.')
+        _save(other_user['id'], 'Notes', body='GIN indexes for full text search.')
+
+        assert _filter(test_user['id'], 'GIN indexes') == ([mine], 1)
+
+
+def test_library_filter_matches_words_by_stem(app, test_user, postgres_only):
+    with app.app_context():
+        uid = test_user['id']
+        item = _save(uid, 'Notes', body='How Postgres indexes speed up lookups.')
+
+        assert _filter(uid, 'indexing lookup') == ([item], 1)

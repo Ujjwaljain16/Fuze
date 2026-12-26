@@ -1,6 +1,7 @@
 from typing import List, Optional, Tuple
-from sqlalchemy import case, func
+from sqlalchemy import case, func, literal_column
 from sqlalchemy.orm import defer, undefer
+from sqlalchemy.sql.elements import ColumnElement
 from models import SavedContent, db
 from utils.query_sanitizer import sanitize_like_query
 
@@ -77,16 +78,31 @@ class BookmarkRepository:
             *_HEAVY_COLUMNS, undefer(SavedContent.has_extracted_text)
         ).filter_by(user_id=user_id)
 
+        order_by = [SavedContent.saved_at.desc(), SavedContent.id.desc()]
         if search:
             safe_search = sanitize_like_query(search)
             if safe_search:
-                query = query.filter(
-                    db.or_(
-                        SavedContent.title.ilike(f'%{safe_search}%', escape='\\'),
-                        SavedContent.notes.ilike(f'%{safe_search}%', escape='\\'),
-                        SavedContent.url.ilike(f'%{safe_search}%', escape='\\')
-                    )
-                )
+                pattern = f'%{safe_search}%'
+                title_hit = SavedContent.title.ilike(pattern, escape='\\')
+                substring_hits = [
+                    title_hit,
+                    SavedContent.notes.ilike(pattern, escape='\\'),
+                    SavedContent.url.ilike(pattern, escape='\\'),
+                ]
+                if self._session.get_bind().dialect.name == 'postgresql':
+                    # Words anywhere in the page go through the indexed search_vector (migration 0014),
+                    # the same matching as /api/search/text; substrings still match the short fields,
+                    # so "kube" finds "Kubernetes" and "github.com" finds a link.
+                    vector: ColumnElement = literal_column('saved_content.search_vector')
+                    words = func.websearch_to_tsquery('english', search.strip()[:200])
+                    query = query.filter(db.or_(vector.op('@@')(words), *substring_hits))
+                    # 1|32 maps the rank into [0, 1), so a title containing the query always comes first.
+                    rank = func.ts_rank_cd(vector, words, 33) + case((title_hit, 1), else_=0)
+                    order_by = [rank.desc(), *order_by]
+                else:
+                    # No tsvector on SQLite (tests, local dev): substring match on the page text too.
+                    query = query.filter(db.or_(*substring_hits, SavedContent.extracted_text.ilike(pattern, escape='\\')))
+                    order_by = [title_hit.desc(), *order_by]
 
         if category and category != 'all':
             if category.lower() in ('none', 'other', ''):
@@ -100,7 +116,7 @@ class BookmarkRepository:
             else:
                 query = query.filter(SavedContent.category == category)
 
-        return query.order_by(SavedContent.saved_at.desc()).paginate(page=page, per_page=per_page, error_out=False)
+        return query.order_by(*order_by).paginate(page=page, per_page=per_page, error_out=False)
 
     def get_url_index(self, user_id: int):
         """(id, url, title) rows for all of a user's bookmarks: enough for duplicate checks on import."""
