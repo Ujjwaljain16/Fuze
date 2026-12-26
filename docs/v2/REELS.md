@@ -1,6 +1,6 @@
 # Reels: from a shared link to something Fuze can recommend
 
-Status: **plan, no code yet** (2026-12-22). Narrows [PLAN.md](PLAN.md) (on the `v2` branch) to the one route
+Status: **P0 and P1 built** (2026-12-26), not yet checked from the Space; P2 to P4 are still plans (2026-12-22). Narrows [PLAN.md](PLAN.md) (on the `v2` branch) to the one route
 that is free, needs no login and fits the Hugging Face Space: reading a public Reel's embed page from the server.
 
 ## 1. The goal is recommendations, not a caption
@@ -106,6 +106,21 @@ change, small commits, CI green, then deploy.
 | **P2 Speech** (only if `video_url` arrives often enough on real saves, see §6) | In the same job: download `video_url` at once (it expires), size and duration caps (e.g. 50 MB, 3 min), faster-whisper `base` int8 on CPU with VAD, `condition_on_previous_text=False`, drop the result if language confidence < 0.5 or all segments are no-speech (music Reels otherwise produce invented sentences), job timeout ~120 s. Bake the model into the image. Re-run passages and profile with the transcript. | Talking Reels are findable by what is said in them; music-only Reels add no transcript |
 | **P3 On-screen text** | RapidOCR on a frame every 2 s, keep lines with confidence > 0.8, dedupe | Overlay-text Reels ("3 git commands you need") get those lines in the body |
 | **P4 Phone fallback** | PWA share target accepts a video file (`files` in `share_target`); a shared video attaches to the user's latest Reel without video, or asks once; same P2/P3 pipeline. iOS: a documented Apple Shortcut that POSTs the URL. | A Reel the server can't read (or a blocked Space) can still be transcribed from a file the user saved with Instagram's own Download |
+
+**What P0 and P1 do differently from the table above:**
+
+- The link is stored as it was shared, and duplicates are found by the post's code. The extension looks bookmarks up
+  by their exact address, which a rewritten one would break. YouTube links (`youtu.be`, Shorts, `?si=`) are matched
+  the same way.
+- A page with no `contextJSON` but with `EmbedBrokenMedia` is a missing post (checked 2026-12-26), not a refusal.
+- The thin-post threshold is 3 meaningful words, not 12: "How to negotiate your first salary" has 3. A note needs 2.
+- Music and mentions are not put in the text: they say little about the subject.
+- The share sheet's payload is not logged. The share page now shows the shared words as an editable note.
+- A post that was read is not fetched again when it is shared again: it may be deleted by then, and the failed fetch
+  would mark a good bookmark as unreadable.
+- The content type is left to the model, so a Reel that teaches something can be a tutorial.
+- The daily format check from GitHub Actions is not built: it would test another data centre's address. The
+  `instagram_read` outcomes on the Space come first.
 
 ## 5. How we will know it works
 
