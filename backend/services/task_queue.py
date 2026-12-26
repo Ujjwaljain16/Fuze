@@ -209,6 +209,19 @@ def enqueue_bookmark_processing(bookmark_id: int, url: str, user_id: int, queue_
         return None
 
 
+def enqueue_uploaded_video(bookmark_id: int, user_id: int, path: str) -> Optional[Job]:
+    """Read a video its owner added to a bookmark. Not retried: the job deletes the file when it has read it."""
+    queue = get_queue('default')
+    if not queue:
+        return None
+    from services.bookmark_processing_service import read_uploaded_video_task
+    try:
+        return queue.enqueue_call(read_uploaded_video_task, args=(bookmark_id, user_id, path), timeout=600)
+    except Exception as e:
+        logger.error("rq_job_enqueue_failed", extra={"bookmark_id": bookmark_id, "error": str(e)})
+        return None
+
+
 def enqueue_bookmarks_bulk(items) -> int:
     """Enqueue processing for freshly inserted bookmarks in one Redis transaction.
 

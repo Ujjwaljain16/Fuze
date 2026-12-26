@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import time
@@ -41,6 +42,11 @@ def get_gemini_response(prompt: str, user_id: Optional[int] = None) -> Optional[
         return None
 
 
+# A request may be 20 MB, and base64 makes a video a third larger; a bigger one goes through the Files API.
+MAX_INLINE_VIDEO_BYTES = 14 * 1024 * 1024
+VIDEO_PREPARE_SECONDS = 90
+
+
 class GeminiAnalyzer:
     """
     Gemini AI-powered content analyzer for recommendation engine enrichment.
@@ -51,10 +57,11 @@ class GeminiAnalyzer:
     """
 
     def __init__(self, api_key: Optional[str] = None, provider: Optional[str] = None,
-                 fallback_key: Optional[str] = None):
+                 fallback_key: Optional[str] = None, timeout: Optional[int] = None):
         """provider='gemini' forces Gemini (a user's own key is being checked or used as theirs);
         by default a deployment configured with LLM_PROVIDER=openai_compat routes everything to it.
-        fallback_key is the Gemini key to try when that provider fails (default: GEMINI_API_KEY)."""
+        fallback_key is the Gemini key to try when that provider fails (default: GEMINI_API_KEY).
+        timeout is in seconds, for one Gemini request (default: GEMINI_TIMEOUT)."""
         from utils.unified_config import get_config
         config = get_config()
 
@@ -86,7 +93,7 @@ class GeminiAnalyzer:
         try:
             self.client = genai.Client(
                 api_key=key,
-                http_options=genai_types.HttpOptions(timeout=config.ai.gemini_timeout * 1000),
+                http_options=genai_types.HttpOptions(timeout=(timeout or config.ai.gemini_timeout) * 1000),
             )
         except Exception as client_err:
             logger.warning("gemini_client_init_failed", extra={"error": str(client_err)})
@@ -117,7 +124,37 @@ class GeminiAnalyzer:
 
     def generate_json(self, prompt: str) -> Optional[Union[Dict, List]]:
         """Request a JSON response (Gemini JSON mode) and parse it; None on any failure."""
-        raw = self._make_gemini_request(prompt, json_mode=True)
+        return self._parse_json(self._make_gemini_request(prompt, json_mode=True))
+
+    def generate_json_from_video(self, prompt: str, video: bytes, mime: str) -> Optional[Union[Dict, List]]:
+        """generate_json about a video. Gemini only: build the analyzer with provider='gemini'."""
+        if self.client is None or self._compat is not None:
+            return None
+        if len(video) <= MAX_INLINE_VIDEO_BYTES:
+            return self._parse_json(self._request(prompt, True, genai_types.Part.from_bytes(data=video, mime_type=mime)))
+        uploaded = None
+        try:
+            uploaded = self.client.files.upload(file=io.BytesIO(video), config={'mime_type': mime})
+            deadline = time.monotonic() + VIDEO_PREPARE_SECONDS
+            while uploaded.state == genai_types.FileState.PROCESSING and time.monotonic() < deadline:
+                time.sleep(2)
+                uploaded = self.client.files.get(name=uploaded.name)
+            if uploaded.state != genai_types.FileState.ACTIVE:
+                logger.warning("gemini_video_not_ready", extra={"state": str(uploaded.state)})
+                self.last_failure = 'unavailable'
+                return None
+            return self._parse_json(self._request(
+                prompt, True, genai_types.Part.from_uri(file_uri=uploaded.uri, mime_type=mime)))
+        finally:
+            if uploaded is not None:
+                try:
+                    self.client.files.delete(name=uploaded.name)
+                except JobTimeoutException:
+                    raise
+                except Exception as e:  # Google deletes it after 48 hours anyway
+                    logger.info("gemini_video_not_deleted", extra={"error": str(e)})
+
+    def _parse_json(self, raw: Optional[str]) -> Optional[Union[Dict, List]]:
         if not raw:
             return None
         try:
@@ -147,7 +184,8 @@ class GeminiAnalyzer:
             logger.info("gemini_key_validation_failed", extra={"error": str(e)})
             return False
 
-    def _generate(self, model_name: str, prompt: str, json_mode: bool) -> Optional[str]:
+    def _generate(self, model_name: str, prompt: str, json_mode: bool,
+                  video: Optional[genai_types.Part] = None) -> Optional[str]:
         if self._compat is not None:
             return self._compat.chat(
                 model_name, prompt, json_mode=json_mode,
@@ -156,8 +194,13 @@ class GeminiAnalyzer:
         config = dict(self.generation_config)
         if json_mode:
             config['response_mime_type'] = 'application/json'
+        contents: Any = prompt
+        if video is not None:
+            contents = [video, prompt]
+            # Copying, not composing; and small frames are enough to read captions laid over a video.
+            config.update(temperature=0, media_resolution=genai_types.MediaResolution.MEDIA_RESOLUTION_LOW)
         response = self.client.models.generate_content(
-            model=model_name, contents=prompt, config=genai_types.GenerateContentConfig(**config))
+            model=model_name, contents=contents, config=genai_types.GenerateContentConfig(**config))
         text = (response.text or '').strip() if response else ''
         return text or None
 
@@ -176,7 +219,7 @@ class GeminiAnalyzer:
         self.last_failure = None if text else (fallback.last_failure or self.last_failure)
         return text
 
-    def _request(self, prompt: str, json_mode: bool) -> Optional[str]:
+    def _request(self, prompt: str, json_mode: bool, video: Optional[genai_types.Part] = None) -> Optional[str]:
         from core.metrics import gemini_calls_total
 
         def count(status):
@@ -206,7 +249,7 @@ class GeminiAnalyzer:
         for model_name in self.model_candidates:
             for attempt in range(self.max_retries + 1):
                 try:
-                    text = self._generate(model_name, prompt, json_mode)
+                    text = self._generate(model_name, prompt, json_mode, video)
                 except JobTimeoutException:
                     gemini_circuit_breaker.release_probe()
                     raise

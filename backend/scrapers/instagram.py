@@ -14,6 +14,8 @@ STRATEGY = "API:instagram"  # saved_content.strategy_used of a post read by the 
 MAX_TITLE = 90
 # Distinct meaningful words a post needs before it is worth describing, and that a note needs on its own.
 MIN_POST_WORDS = 3
+# How services/video_reader.py labels what a post's video says and shows, after the caption.
+VIDEO_SAID, VIDEO_TEXT, VIDEO_SEEN = "Said in the video:", "Text on screen:", "Seen in the video:"
 MIN_NOTE_WORDS = 2
 
 _CONTEXT = re.compile(r'"contextJSON":"((?:\\.|[^"\\])*)"')
@@ -60,7 +62,7 @@ class InstagramPost:
     verified: bool = False
     duration: Optional[int] = None  # seconds
     music: Optional[str] = None
-    has_video_url: bool = False
+    video_url: Optional[str] = None  # signed, stops working within hours
 
 
 def _plain(text: object) -> str:
@@ -93,7 +95,7 @@ def _post_from_media(media: dict) -> InstagramPost:
         verified=bool(owner.get("is_verified")),
         duration=round(media["video_duration"]) if media.get("video_duration") else None,
         music=music or None,
-        has_video_url=bool(media.get("video_url")),
+        video_url=media.get("video_url") or None,
     )
 
 
@@ -175,4 +177,6 @@ def enough_to_describe(text: Optional[str], note: Optional[str]) -> bool:
     """Whether a post read by the adapter, or its owner's note, says what it is about. Asked to describe
     "wait for it 😂", a model invents a subject, and the post is then recommended for it."""
     _, _, body = (text or "").partition("\n")
-    return note_says_enough(note) or len(_meaningful_words(re.sub(r"(?m)^Topics:", " ", body))) >= MIN_POST_WORDS
+    # "A woman dances in a kitchen" can be written about any video; it does not say why this one was saved.
+    said = re.sub(rf"(?m)^(?:Topics:|{VIDEO_SAID}|{VIDEO_TEXT})", " ", body.partition(VIDEO_SEEN)[0])
+    return note_says_enough(note) or len(_meaningful_words(said)) >= MIN_POST_WORDS

@@ -626,7 +626,7 @@ def instagram(url: str) -> Optional[SourceContent]:
         breaker.record_success()
         redis_cache.set_cache(cache_key, asdict(post), ttl=_INSTAGRAM_CACHE_SECONDS)
         logger.info("instagram_read", extra={"outcome": "ok", "kind": post.kind, "has_caption": bool(post.caption),
-                                             "has_video_url": post.has_video_url})
+                                             "has_video_url": bool(post.video_url)})
     return SourceContent(source="instagram", title=post_title(post), text=post_text(post), author=post.author,
                          description=post.caption[:300] or None, canonical_url=f"https://www.instagram.com/p/{code}/",
                          raw={"code": code, **asdict(post)})

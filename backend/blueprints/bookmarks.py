@@ -9,15 +9,18 @@ from services import task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
+from services.video_reader import video_mime
 from uow.unit_of_work import UnitOfWork
 from core import cache_keys
 from utils.redis_utils import redis_cache
 from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
+import os
 import re
+import tempfile
 from utils.timefmt import iso_utc
-from utils.urls import MAX_URL_BYTES, normalize_url, url_too_long
+from utils.urls import MAX_URL_BYTES, instagram_code, normalize_url, url_too_long
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +390,37 @@ def set_bookmark_notes(bookmark_id):
     if not update_notes(int(get_jwt_identity()), bookmark_id, notes):
         return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
     return jsonify({'message': 'Note saved', 'bookmark': {'id': bookmark_id, 'description': notes}}), 200
+
+
+@bookmarks_bp.route('/<int:bookmark_id>/video', methods=['PUT'])
+@limiter.limit("20 per hour")
+@jwt_required()
+def add_bookmark_video(bookmark_id):
+    """Take the video of an Instagram bookmark, as the request body, for when Fuze could not get it itself."""
+    user_id = int(get_jwt_identity())
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        if not bookmark or bookmark.user_id != user_id:
+            return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
+        if not instagram_code(bookmark.url):
+            return error_response('not_an_instagram_post', 'A video can only be added to an Instagram bookmark', 400)
+    start = request.stream.read(12)
+    if video_mime(start) is None:
+        return error_response('not_a_video', 'Send an MP4, MOV or WebM video', 415)
+    handle, path = tempfile.mkstemp(prefix='fuze_video_')
+    queued = False
+    try:
+        with os.fdopen(handle, 'wb') as file:
+            file.write(start)
+            while chunk := request.stream.read(256 * 1024):
+                file.write(chunk)
+        queued = task_queue.enqueue_uploaded_video(bookmark_id, user_id, path) is not None
+    finally:
+        if not queued:
+            os.remove(path)
+    if not queued:
+        return error_response('queue_unavailable', "The video can't be read right now. Try again later.", 503)
+    return jsonify({'message': 'Reading the video'}), 202
 
 
 @bookmarks_bp.route('/<int:bookmark_id>', methods=['DELETE'])

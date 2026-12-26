@@ -89,7 +89,7 @@ def test_two_reels_whose_codes_differ_only_in_case_are_two_bookmarks(client, aut
 def test_the_embed_page_gives_the_whole_post():
     post = parse_embed_page(embed_page(media()))
     assert post == InstagramPost(kind='Reel', author='devopsdaily', caption=CAPTION, verified=True, duration=42,
-                                 has_video_url=True)
+                                 video_url='https://cdn.example/v.mp4')
     assert post_title(post) == '@devopsdaily: Docker networking in 60 seconds 🐳'
     assert post_text(post) == ('Instagram Reel by @devopsdaily (0:42)\n\nDocker networking in 60 seconds 🐳\n\n'
                                'Bridge, host and overlay explained.\n\nTopics: docker, devops')
@@ -172,8 +172,7 @@ def test_a_reel_is_read_with_one_honest_request_and_then_from_the_cache(fetch):
     fetch.return_value = answer(text=embed_page(media()))
     content = sa.fetch_from_source(URL)
     assert (content.source, content.author) == ('instagram', 'devopsdaily')
-    assert 'Bridge, host and overlay explained.' in content.text and content.raw['has_video_url'] is True
-    assert 'cdn.example' not in json.dumps(content.raw)  # a signed address that expires within hours
+    assert 'Bridge, host and overlay explained.' in content.text
     assert sa.fetch_from_source(f'https://instagram.com/p/{CODE}/').text == content.text
     assert fetch.call_count == 1
     assert fetch.call_args.args[0] == f'https://www.instagram.com/p/{CODE}/embed/captioned/'

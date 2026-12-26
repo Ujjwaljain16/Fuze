@@ -5,6 +5,7 @@ using the decoupled 5-stage ContentAcquisitionEngine and PipelineOrchestrator.
 """
 
 import html
+import os
 import re
 import time
 from datetime import datetime
@@ -14,11 +15,12 @@ from typing import Optional, Dict, Any
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
-from scrapers.instagram import note_says_enough
+from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.captured_content import fetch_beats_capture, has_captured_content
+from services.video_reader import read_instagram_video, read_video, with_video
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
 from core.logging_config import get_logger
@@ -243,6 +245,15 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             scrapling_version = scraped.fetch_metadata.scrapling_version
             extractor_version = scraped.extractor_version
             provider_raw_payload = scraped.provider_raw_payload
+            if strategy_used == INSTAGRAM:
+                # Before anything is stored, so the text is indexed and described once, with the video in it.
+                provider_raw_payload = dict(provider_raw_payload)
+                video_url = provider_raw_payload.pop('video_url', None)
+                video, outcome = read_instagram_video(video_url, provider_raw_payload.get('duration'), user_id)
+                provider_raw_payload.update(has_video_url=bool(video_url), video_read=outcome)
+                if video:
+                    extracted_text_raw = with_video(extracted_text_raw, video)
+                    content_hash = compute_content_hash(extracted_text_raw)
         elif isinstance(scraped, dict):
             extracted_text_raw = scraped.get('content', '')
             scraped_title = scraped.get('title', '')
@@ -374,6 +385,43 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             if bookmark and not has_captured_content(bookmark):
                 bookmark.scrape_status = 'FAILED'
         raise
+
+
+def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
+    """RQ task: read the video its owner added to an Instagram bookmark, then index and describe it again.
+
+    The file is on the disk that the web and worker processes share, and is deleted whatever happens."""
+    try:
+        with open(path, 'rb') as file:
+            data = file.read()
+    except FileNotFoundError:
+        logger.warning("uploaded_video_missing", extra={"bookmark_id": bookmark_id})  # the container restarted
+        return
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    video, _ = read_video(data, user_id, source='upload')
+    if video is None:
+        return
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        if not bookmark or bookmark.user_id != user_id:
+            return
+        bookmark.extracted_text = with_video(bookmark.extracted_text, video)
+        bookmark.content_hash = compute_content_hash(bookmark.extracted_text)
+        if needs_title(bookmark.title):
+            words = (video.on_screen or [video.speech or video.shows])[0]
+            bookmark.title = truncate_title(f"Instagram Reel: {words if len(words) <= 80 else words[:80].rsplit(' ', 1)[0] + '…'}")
+        bookmark.strategy_used = INSTAGRAM
+        bookmark.scrape_status = 'SUCCESS'
+        bookmark.scraped_at = datetime.utcnow()
+        bookmark.embedding_status = 'PENDING'
+        bookmark.analysis_status = 'PENDING'
+    from services.cache_invalidation_service import cache_invalidator
+    cache_invalidator.after_content_update(bookmark_id, user_id)
+    PipelineOrchestrator().request_embedding(bookmark_id, user_id)
 
 
 def generate_embedding_task(bookmark_id: int, user_id: int):

@@ -45,8 +45,9 @@ If the content is empty or unreadable, base the profile on the title, URL and no
 
 
 _SOCIAL_POST_RULE = """
-This is a social media post. Only its caption and hashtags are known; what the video or picture shows is not.
-Describe only what they and the owner's note support. Never guess what is demonstrated or taught.
+This is a social media post. All that is known is the text below: its caption and hashtags and, when given, what is
+said and shown in its video. Describe only what that and the owner's note support. Never guess what is demonstrated
+or taught.
 """
 
 
