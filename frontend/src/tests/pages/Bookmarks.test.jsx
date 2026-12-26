@@ -18,6 +18,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     default: {
       get: vi.fn(),
       post: vi.fn(),
+      put: vi.fn(),
       delete: vi.fn(() => Promise.resolve({ data: {} })),
       defaults: { headers: { common: {} } },
       interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
@@ -199,6 +200,36 @@ describe('Bookmarks page', () => {
     expect(await screen.findByText('No bookmarks match')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'More bookmark actions' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Add bookmark' }).length).toBeGreaterThan(0)
+  })
+
+  it('asks for a note on a Reel that says too little, saves it and stops asking', async () => {
+    api.get.mockResolvedValue(page([
+      bookmark(5, '@someone: wait for it', { url: 'https://www.instagram.com/reel/DT2e6CADS-D/?igsh=x', needs_note: true }),
+    ]))
+    api.put.mockResolvedValue({ data: { bookmark: { id: 5, description: 'docker networking' } } })
+    renderPage()
+    expect(await screen.findByText('Instagram Reel')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add why you saved it/ }))
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: ' docker networking' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+
+    expect(await screen.findByTitle('docker networking')).toBeInTheDocument()
+    expect(api.put).toHaveBeenCalledWith('/api/bookmarks/5/notes', { notes: ' docker networking' })
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add why you saved it/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the typed note when saving it fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    api.get.mockResolvedValue(page([bookmark(5, 'A reel', { needs_note: true })]))
+    api.put.mockRejectedValue(new Error('offline'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Add why you saved it/ }))
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'docker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the note")
+    expect(screen.getByLabelText('Note')).toHaveValue('docker')
   })
 
   it('shows the reading status of a page that has not been read yet, and the note for one that could not be', async () => {

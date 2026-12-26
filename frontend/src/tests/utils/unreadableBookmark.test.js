@@ -34,6 +34,16 @@ describe('unreadableNote', () => {
       .toMatch(/^This site/)
   })
 
+  it('says what happened to an Instagram post, and asks for a note', () => {
+    const note = (scrape_status) =>
+      unreadableNote({ url: 'https://www.instagram.com/reel/DT2e6CADS-D/', has_content: false, scrape_status })
+    expect(note('BLOCKED')).toMatch(/private, deleted/)
+    expect(note('FAILED_FETCH')).toMatch(/try again later/)
+    expect(note('FAILED')).toMatch(/couldn't read this from Instagram/)
+    for (const status of ['BLOCKED', 'FAILED_FETCH', 'FAILED', 'DISALLOWED']) expect(note(status)).toMatch(/note with the caption/)
+    expect(note('PENDING')).toBeNull()
+  })
+
   it('copes with a URL that does not parse', () => {
     expect(unreadableNote({ url: 'not a url', has_content: false, scrape_status: 'DISALLOWED' })).toMatch(/^This site/)
   })

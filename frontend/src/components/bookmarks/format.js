@@ -6,6 +6,14 @@ export const hostOf = (url) => {
   }
 }
 
+/** Where a bookmark is from, in the words people use for it: "Instagram Reel", else the host. */
+export const sourceOf = (url) => {
+  const host = hostOf(url)
+  if (/^(m\.)?instagram\.com$/.test(host) && /\/reels?\/[\w-]{9,}/.test(url)) return 'Instagram Reel'
+  if (/^(m\.)?youtube\.com$/.test(host) && /\/shorts\//.test(url)) return 'YouTube Short'
+  return host
+}
+
 export const formatSaved = (iso, now = new Date()) => {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''

@@ -8,7 +8,8 @@ import { Button } from '../components/ui/Button'
 import { cx, focusRing } from '../components/ui/classes'
 import { Skeleton } from '../components/ui/States'
 import Loader from '../components/Loader'
-import { extractUrl, loginPathForShare, usableTitle } from '../utils/shareRedirect'
+import { FormField, TextAreaField } from '../components/ui/Field'
+import { extractUrl, loginPathForShare, textWithoutUrl, usableTitle } from '../utils/shareRedirect'
 
 const ShareHandler = () => {
   const [searchParams] = useSearchParams()
@@ -18,6 +19,7 @@ const ShareHandler = () => {
   const [sharedUrl, setSharedUrl] = useState('')
   const [sharedTitle, setSharedTitle] = useState('')
   const [sharedText, setSharedText] = useState('')
+  const [note, setNote] = useState('')
   const [paramsRead, setParamsRead] = useState(false) // the shared title/text/url have been read from the address
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState(false)
@@ -37,6 +39,7 @@ const ShareHandler = () => {
     setSharedUrl(url)
     setSharedTitle(title)
     setSharedText(text)
+    setNote(textWithoutUrl(text))
 
     // Set basic preview immediately
     if (url) {
@@ -138,8 +141,10 @@ const ShareHandler = () => {
     try {
       const bookmarkData = {
         url: sharedUrl,
-        title: previewData?.title || sharedTitle || '',
-        description: previewData?.description || sharedText || ''
+        // Nothing usable is sent as nothing, so the server names the bookmark once it has read the page.
+        title: usableTitle(previewData?.title) || usableTitle(sharedTitle),
+        // Only the user's own words: the page's text is stored by the server when it reads the page.
+        description: note.trim()
       }
 
       // Use quick-save endpoint for immediate response
@@ -233,6 +238,13 @@ const ShareHandler = () => {
           )}
         </div>
 
+        {!success && (
+          <FormField label="Why are you saving this?" optional htmlFor="share-note" className="mt-5"
+            hint="A few words help Fuze bring it back when you need it.">
+            <TextAreaField id="share-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          </FormField>
+        )}
+
         {success && (
           <div className="mt-5 flex items-start gap-2 text-body text-ink" role="status">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
@@ -248,7 +260,7 @@ const ShareHandler = () => {
           <div className="mt-6 flex flex-col gap-2 sm:flex-row">
             <Button
               onClick={handleSave}
-              disabled={saving || extracting || !sharedUrl}
+              disabled={saving || !sharedUrl}
               variant="primary"
             >
               {saving && <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}
