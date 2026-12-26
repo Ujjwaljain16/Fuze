@@ -105,7 +105,7 @@ describe('Bookmarks page', () => {
   it('filters by words after the user stops typing', async () => {
     renderPage()
     await screen.findByText('Write-ahead logging')
-    fireEvent.change(screen.getByRole('searchbox', { name: /filter bookmarks/i }), { target: { value: 'wal' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: /search bookmarks by words/i }), { target: { value: 'wal' } })
     await waitFor(
       () => expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10, search: 'wal' } }),
       { timeout: 2000 },

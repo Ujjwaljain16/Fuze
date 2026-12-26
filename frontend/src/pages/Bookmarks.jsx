@@ -208,8 +208,8 @@ const Bookmarks = () => {
               key="words"
               icon={Search}
               type="search"
-              aria-label="Filter bookmarks by title, notes or link"
-              placeholder="Filter by title, notes or link"
+              aria-label="Search bookmarks by words in the title, notes, link or page"
+              placeholder="Words in the title, notes, link or page"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               onClear={() => setSearchTerm('')}
@@ -344,7 +344,7 @@ function SemanticSection({ query, loading, error, notice, results }) {
         <SearchResults results={results} query={query} />
       ) : (
         <EmptyState title="Nothing found">
-          No saved page is close to &ldquo;{query}&rdquo;. Try describing it differently, or switch to Words to filter by title, notes or link.
+          No saved page is close to &ldquo;{query}&rdquo;. Try describing it differently, or switch to Words to find the exact words.
         </EmptyState>
       )}
     </>
