@@ -34,8 +34,15 @@ Principles:
 2. **Stateless web workers.** No sessions and no per-worker copies of user data; state lives in Redis and
    Postgres.
 3. **Shared caching.** Redis holds per-user caches; per-process caches hold only the embedding model, feature
-   flags and decrypted API keys.
-4. **Background processing.** Fetching, embedding and analysis run in RQ jobs, not in requests.
+   flags and users' API keys, still encrypted (decrypted on each use).
+4. **Background processing.** Fetching, embedding and analysing saved pages run in RQ jobs, so saving never waits
+   for them. Work the user asks to see right away still runs in the request, for example:
+   - the save form's page preview (`POST /api/bookmarks/extract-url`) fetches the page;
+   - searches, Ask and uncached recommendations embed the query; recommendations then score their picks with the
+     cross-encoder (the weak-match check, on by default);
+   - Ask, the AI task breakdown (`POST /api/tasks/ai-breakdown`), "Explain how this fits"
+     (`POST /api/recommendations/generate-context`) and the API key test (`POST /api/user/api-key/test`) call the
+     LLM.
 5. **Bounded resources.** Pooled database connections, per-user and per-IP rate limits, fail-fast timeouts.
 6. **Graceful degradation.** Redis is optional on the request path; failed work is retried or re-enqueued by a
    reconciler.
@@ -189,8 +196,9 @@ graph LR
     PG --> Store[Store in Redis] --> Response
 ```
 
-- **In process:** the embedding model instance (a singleton), feature flags (5 s TTL) and decrypted user API
-  keys. User data is never cached per worker.
+- **In process:** the embedding model instance (a singleton), feature flags (5 s TTL) and users' API keys, kept
+  encrypted and decrypted on each use (`_own_key` in `services/multi_user_api_manager.py`). User data is never
+  cached per worker.
 - **Redis** (`utils/redis_utils.py`, `RedisCache`). Every per-user key is built in `core/cache_keys.py`, so
   readers and invalidators cannot drift apart:
   - per-user pages: `profile:{id}`, `dashboard:v1:summary:{id}` (30 s), `dashboard:stats:{id}`,
