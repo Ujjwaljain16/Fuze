@@ -14,6 +14,7 @@ from typing import Optional, Dict, Any
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
+from scrapers.instagram import note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.pipeline_orchestrator import PipelineOrchestrator
@@ -84,6 +85,11 @@ def clean_title(title: str) -> str:
     # "It&#39;s". Decoding once more costs only titles that really spell out an entity, which are rare.
     text = html.unescape(title or '').strip()
     return _TAB_COUNTER.sub('', text)
+
+
+def needs_title(title: Optional[str]) -> bool:
+    """No title yet, or one that only names the app a link was shared from."""
+    return (title or '').strip().lower() in ('', 'untitled', 'untitled bookmark', 'instagram')
 
 
 def truncate_title(title: str, max_len: int = 200) -> str:
@@ -263,7 +269,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             provider_raw_payload = {}
 
         final_title = bookmark_title
-        if scraped_title and (not bookmark_title or bookmark_title == 'Untitled Bookmark'):
+        if scraped_title and needs_title(bookmark_title):
             final_title = truncate_title(scraped_title.strip())
 
         extracted_text = None
@@ -294,7 +300,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 content_hash = bookmark.content_hash
                 is_skipped = True
             else:
-                if not bookmark.title or bookmark.title == 'Untitled Bookmark':
+                if needs_title(bookmark.title):
                     bookmark.title = final_title
 
                 bookmark.extracted_text = extracted_text
@@ -390,7 +396,7 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
         notes = bookmark.notes or ''
         text = bookmark.extracted_text or ''
         url = bookmark.url
-        has_content = bool(text.strip())
+        has_content = bool(text.strip()) or note_says_enough(notes)
 
     publish_pipeline_event(
         event_type="bookmark.pipeline.embedding.started",

@@ -10,6 +10,13 @@ from utils.query_sanitizer import sanitize_like_query
 _HEAVY_COLUMNS = (defer(SavedContent.extracted_text), defer(SavedContent.embedding))
 
 
+def fully_processed():
+    """SQL condition: nothing is left to do for the bookmark. SKIPPED is a post that was read but says too
+    little to describe; a page with no text is unreadable instead, whatever became of its analysis."""
+    return (SavedContent.analysis_status == 'SUCCESS') | (
+        (SavedContent.analysis_status == 'SKIPPED') & (func.coalesce(SavedContent.extracted_text, '') != ''))
+
+
 class BookmarkRepository:
     """Core repository for Bookmark/SavedContent aggregate."""
 
@@ -55,6 +62,12 @@ class BookmarkRepository:
                 *[SavedContent.url.like(f"{pattern}{rest}%", escape='\\') for rest in ('?', '#', '/?', '/#')]
             )
         ).all()
+
+    def get_mentioning(self, user_id: int, text: str) -> List[SavedContent]:
+        """Bookmarks whose address contains `text`, such as a video's id."""
+        pattern = sanitize_like_query(text)
+        return self._session.query(SavedContent).options(*_HEAVY_COLUMNS).filter(
+            SavedContent.user_id == user_id, SavedContent.url.like(f'%{pattern}%', escape='\\')).all()
 
     def search_bookmarks(self, user_id: int, safe_query: str, limit: int = 10) -> List[SavedContent]:
         """Simple text search across title, notes, and tags"""
@@ -136,6 +149,6 @@ class BookmarkRepository:
         total, recent, processed = self._session.query(
             func.count(SavedContent.id),
             func.sum(case((SavedContent.saved_at >= since, 1), else_=0)),
-            func.sum(case((SavedContent.analysis_status == 'SUCCESS', 1), else_=0)),
+            func.sum(case((fully_processed(), 1), else_=0)),
         ).filter(SavedContent.user_id == user_id).one()
         return total, int(recent or 0), int(processed or 0)

@@ -73,9 +73,18 @@ class BackgroundAnalysisService:
         try:
             logger.info("bg_analysis_analyzing_content", extra={"content_id": content_id, "user_id": target_user_id, "run_id": run_id})
 
+            from services.content_profile import INSTAGRAM, can_describe
+            if not can_describe(content):
+                # Final until the owner adds a note (BookmarkService.set_notes puts it back to PENDING).
+                logger.info("bg_analysis_skipped_nothing_to_describe", extra={"content_id": content_id})
+                content.analysis_status = 'SKIPPED'
+                db.session.commit()
+                return
+
             start_time = time.time()
             item = dict(title=content.title or "", url=content.url or "", notes=content.notes or "",
-                        text=content.extracted_text or content.title or content.url or "Untitled content")
+                        text=content.extracted_text or content.title or content.url or "Untitled content",
+                        social_post=content.strategy_used == INSTAGRAM)
             api_key = None
             fallback_key = None
 

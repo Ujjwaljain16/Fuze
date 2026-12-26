@@ -286,7 +286,7 @@ def _count_analysis_attempt(redis_conn, bookmark_id: int, now: datetime) -> None
 
 def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str, int]) -> None:
     """
-    Re-enqueue analysis for bookmarks that are embedded and have text but no analysis: it failed,
+    Re-enqueue analysis for bookmarks that are embedded and have text or a note but no analysis: it failed,
     hit a rate limit, or was deferred because the user's daily share of the system Gemini key ran
     out. Newest first, so tries that gave up sink below fresh work instead of filling the window.
     """
@@ -297,8 +297,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
 
     candidates = (db.session.query(SavedContent.id, SavedContent.user_id)
                   .filter(SavedContent.embedding_status == 'SUCCESS',
-                          SavedContent.extracted_text.isnot(None),
-                          SavedContent.extracted_text != '',
+                          or_(SavedContent.extracted_text != '', SavedContent.notes != ''),
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
                   .order_by(SavedContent.saved_at.desc())

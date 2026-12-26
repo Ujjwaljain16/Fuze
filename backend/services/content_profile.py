@@ -12,6 +12,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from core.logging_config import get_logger
+from scrapers.instagram import STRATEGY as INSTAGRAM, enough_to_describe, note_says_enough
 from utils.prompt_data import DATA_RULE, data_block
 
 logger = get_logger(__name__)
@@ -29,7 +30,7 @@ _PROMPT = """You are building a personal knowledge base. Describe this saved ite
 to what its owner is trying to do later. Be specific to THIS item; do not pad.
 
 {data_rule}
-
+{source_rule}
 {item}
 
 Return a JSON object with exactly these keys:
@@ -43,13 +44,28 @@ Return a JSON object with exactly these keys:
 If the content is empty or unreadable, base the profile on the title, URL and note, and say so in the summary."""
 
 
-def build_prompt(title: str, url: str, notes: str, text: str) -> str:
+_SOCIAL_POST_RULE = """
+This is a social media post. Only its caption and hashtags are known; what the video or picture shows is not.
+Describe only what they and the owner's note support. Never guess what is demonstrated or taught.
+"""
+
+
+def can_describe(content) -> bool:
+    """Whether there is anything to base a profile on: a page with text always; a social post, or a page that
+    could not be read, only when its caption or the owner's note says what it is about."""
+    if content.strategy_used == INSTAGRAM and content.extracted_text:
+        return enough_to_describe(content.extracted_text, content.notes)
+    return bool(content.extracted_text) or note_says_enough(content.notes)
+
+
+def build_prompt(title: str, url: str, notes: str, text: str, social_post: bool = False) -> str:
     item = (f"Title: {(title or '').strip() or '(none)'}\n"
             f"URL: {(url or '').strip() or '(none)'}\n"
             f"Owner's note: {(notes or '').strip() or '(none)'}\n"
             f"Content (may be truncated):\n{(text or '')[:MAX_INPUT_CHARS]}")
     return _PROMPT.format(
         data_rule=DATA_RULE,
+        source_rule=_SOCIAL_POST_RULE if social_post else "",
         item=data_block(item),
         levels=", ".join(LEVELS),
         types=", ".join(CONTENT_TYPES),
@@ -95,8 +111,9 @@ def parse_profile(raw: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def generate_profile(analyzer, title: str, url: str, notes: str, text: str) -> Optional[Dict[str, Any]]:
-    raw = analyzer.generate_json(build_prompt(title, url, notes, text))
+def generate_profile(analyzer, title: str, url: str, notes: str, text: str,
+                     social_post: bool = False) -> Optional[Dict[str, Any]]:
+    raw = analyzer.generate_json(build_prompt(title, url, notes, text, social_post))
     profile = parse_profile(raw)
     if profile is None:
         logger.warning("content_profile_invalid_or_missing", extra={"title": (title or "")[:80]})
