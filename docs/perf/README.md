@@ -69,6 +69,10 @@ What the runs rule out and what they do not:
 The likely fix either way is the one in [../REGION_MOVE.md](../REGION_MOVE.md): move the database next to the
 backend, which removes distance for every statement whatever the cause.
 
+**Update, 2026-12-26:** the database was moved to `us-east-1`. The Space now measures 3-4.4 ms to the database,
+and a warm semantic search spent 16 ms in the database and 214 ms embedding the query (single requests; the
+benchmark above has not been rerun). Details in [../REGION_MOVE.md](../REGION_MOVE.md#measured-result-2026-12-26).
+
 ## Retrieval quality
 
 See `backend/eval/results/` (BEIR SciFact through the production search code): nDCG@10 0.718, p95 31 ms

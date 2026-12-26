@@ -1,7 +1,7 @@
 # Moving the database next to the backend
 
-**Status: not done.** Everything below is measured and ready; the move itself has not been carried out. It is
-listed as a known limitation in the README.
+**Status: done on 2026-12-26.** The database now runs in `us-east-1`; the measured result is at the end of this
+page. The steps below are kept as the runbook that was followed.
 
 **Why.** The Hugging Face Space measures its own distance to the database
 (`GET /health/readiness?timing=1`):
@@ -62,7 +62,7 @@ Passwords and keys are passed to the copy script through environment variables, 
    python -m alembic -c alembic.ini upgrade head
    ```
 
-   It must end at revision `0018 (head)`.
+   It must end at the latest revision, shown as `(head)` (0019 at the time of the move).
 4. **Dry run** (reads the old database, changes nothing):
 
    ```
@@ -110,4 +110,14 @@ Passwords and keys are passed to the copy script through environment variables, 
 
 Database round trip 215 ms to under 10 ms. Semantic search (measured 3.0 s p50 before any change):
 about 1.5 s after the code change alone, and about 0.5 s with the database in the same region.
-The measured numbers go in `docs/perf/`.
+
+## Measured result (2026-12-26)
+
+- `database_round_trip_ms` from the Space: **4.4 ms** right after the switch, 3.1 ms a few minutes later
+  (213-228 ms before).
+- The copy verified all 11 tables (row counts and id checksums). The Space was paused for about 6 minutes.
+- Server time of single authenticated requests (`X-Server-Timing: 1`, first request after the restart, before →
+  after): `/api/projects` 1,377 → 49 ms, `/api/projects/<id>` 2,945 → 24 ms, `/api/profile` 454 → 17 ms. A warm
+  semantic search took 243 ms in the server, of which the database was 16 ms and embedding the query 214 ms.
+- These are single requests, not the 30-sample benchmark; `scripts/bench_live.py` has not been rerun yet.
+- The old project is paused, not deleted, so it can be resumed as a fallback.

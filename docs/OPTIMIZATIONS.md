@@ -3,9 +3,9 @@
 What exists in the code and what was measured. Raw measurements and the method are in
 [perf/README.md](perf/README.md); the JSON files there are the source of every number below.
 
-The backend runs on a Hugging Face Space and the database on Supabase in another region, so one SQL
-statement costs one network round trip of roughly 215 ms (`perf/README.md`). Most of the work below
-removes round trips.
+Until 2026-12-26 the backend ran on a Hugging Face Space and the database on Supabase in another region, so one
+SQL statement cost one network round trip of roughly 215 ms (`perf/README.md`). Most of the work below removes
+round trips. The database has since moved next to the backend (about 4 ms per round trip, [REGION_MOVE.md](REGION_MOVE.md)).
 
 ## Semantic search: fewer database round trips
 
@@ -34,8 +34,8 @@ Measured on the deployed Space, 30 samples per endpoint, `POST /api/search/seman
 | `live-bench-20261013T191429Z.json` | 1 | 1661 / 2071 |
 
 Across the series p50 fell 45% (3026 to 1661 ms) and p95 47% (`perf/README.md`).
-The remaining time is mostly the database link; moving the database next to the backend is described in
-[REGION_MOVE.md](REGION_MOVE.md).
+At the time, the remaining time was mostly the database link; the database has since moved next to the backend
+([REGION_MOVE.md](REGION_MOVE.md)).
 
 ## Connection pool
 
