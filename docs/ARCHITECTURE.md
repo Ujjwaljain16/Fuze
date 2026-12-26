@@ -36,9 +36,13 @@ Principles:
 3. **Shared caching.** Redis holds per-user caches; per-process caches hold only the embedding model, feature
    flags and users' API keys, still encrypted (decrypted on each use).
 4. **Background processing.** Fetching, embedding and analysing saved pages run in RQ jobs, so saving never waits
-   for them. Some work still happens while the user waits: the save form's page preview
-   (`POST /api/bookmarks/extract-url`) fetches the page, searches and Ask embed the query, and Ask and the AI task
-   breakdown (`POST /api/tasks/ai-breakdown`) call the LLM.
+   for them. Work the user asks to see right away still runs in the request, for example:
+   - the save form's page preview (`POST /api/bookmarks/extract-url`) fetches the page;
+   - searches, Ask and uncached recommendations embed the query; recommendations then score their picks with the
+     cross-encoder (the weak-match check, on by default);
+   - Ask, the AI task breakdown (`POST /api/tasks/ai-breakdown`), "Explain how this fits"
+     (`POST /api/recommendations/generate-context`) and the API key test (`POST /api/user/api-key/test`) call the
+     LLM.
 5. **Bounded resources.** Pooled database connections, per-user and per-IP rate limits, fail-fast timeouts.
 6. **Graceful degradation.** Redis is optional on the request path; failed work is retried or re-enqueued by a
    reconciler.
