@@ -112,6 +112,33 @@ describe('Bookmarks page', () => {
     )
   })
 
+  it('never labels the previous total as matches while a words search is loading', async () => {
+    renderPage()
+    expect(await screen.findByText('12 saved')).toBeInTheDocument()
+    let answer
+    api.get.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    fireEvent.change(screen.getByRole('searchbox', { name: /search bookmarks by words/i }), { target: { value: 'wal' } })
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2), { timeout: 2000 })
+
+    expect(screen.queryByText('12 matches')).not.toBeInTheDocument()
+    await act(async () => answer(page([bookmark(1, 'Write-ahead logging')], { total: 1 })))
+    expect(await screen.findByText('1 match')).toBeInTheDocument()
+  })
+
+  it('keeps the header actions while a search that found nothing is being cleared', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    api.get.mockResolvedValueOnce(page([], { total: 0 }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'research' } })
+    await screen.findByText('No bookmarks match')
+    api.get.mockReturnValueOnce(new Promise(() => {}))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'all' } })
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3))
+
+    expect(screen.queryByText('Nothing saved yet')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More bookmark actions' })).toBeInTheDocument()
+  })
+
   it('keeps Open one tap away and deletes a bookmark only after confirming', async () => {
     renderPage()
     await screen.findByText('Write-ahead logging')
@@ -229,6 +256,13 @@ describe('Bookmarks page', () => {
 
       const marks = document.querySelectorAll('mark')
       expect([...marks].map((m) => m.textContent)).toEqual(['A checkpoint later copies the log back into the main database file.'])
+    })
+
+    it('does not show the words list count over meaning results', async () => {
+      api.post.mockResolvedValue({ data: { results: [{ id: 2, title: 'Okapi BM25', url: 'https://en.wikipedia.org/wiki/Okapi_BM25', content_snippet: 'A ranking function.' }] } })
+      await search('ranking functions')
+      await screen.findByText(/1 result for/)
+      expect(screen.queryByText('12 saved')).not.toBeInTheDocument()
     })
 
     it('says when nothing was found', async () => {

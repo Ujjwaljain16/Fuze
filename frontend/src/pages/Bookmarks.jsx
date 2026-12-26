@@ -28,6 +28,8 @@ const Bookmarks = () => {
 
   const [bookmarks, setBookmarks] = useState([])
   const [total, setTotal] = useState(null)
+  // The search and category `total` was counted for, so a count is never shown for a different search.
+  const [totalFor, setTotalFor] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -81,6 +83,7 @@ const Bookmarks = () => {
       const list = response.data.bookmarks || []
       setBookmarks(list)
       setTotal(response.data.total ?? list.length)
+      setTotalFor(`${debouncedSearchTerm}\u0000${filter}`)
       setTotalPages(response.data.pages || 1)
     } catch (error) {
       if (request !== latestList.current) return
@@ -161,9 +164,14 @@ const Bookmarks = () => {
   const firstLoad = loading && total === null
 
   // A brand-new library has nothing to count or search yet.
-  const libraryEmpty = total === 0 && !narrowed && !loadError
+  const totalIsCurrent = totalFor === `${debouncedSearchTerm}\u0000${filter}`
+  // Only a count for the unfiltered list says the library is empty (not a search that just found nothing).
+  const libraryEmpty = total === 0 && !narrowed && !loadError && totalIsCurrent
   let countLine = ''
-  if (total !== null && !libraryEmpty) countLine = narrowed ? plural(total, 'match', 'matches') : `${total} saved`
+  // Meaning results carry their own count; the library count would describe a different list.
+  if (total !== null && !libraryEmpty && totalIsCurrent && !showingResults) {
+    countLine = narrowed ? plural(total, 'match', 'matches') : `${total} saved`
+  }
 
   return (
     <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
@@ -268,6 +276,8 @@ const Bookmarks = () => {
             >
               Fuze couldn&apos;t reach the server. Check your connection, then try again.
             </EmptyState>
+          ) : bookmarks.length === 0 && !totalIsCurrent ? (
+            <SkeletonRows label="Loading your bookmarks" />
           ) : bookmarks.length === 0 ? (
             narrowed ? (
               <EmptyState
