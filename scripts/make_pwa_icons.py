@@ -4,7 +4,7 @@ Android Chrome needs real PNG icons (192 and 512, and a maskable one) before it 
 which is what lets the PWA appear in the phone's share sheet; iOS needs a PNG apple-touch-icon. Each icon is the
 bolt in the page colour on a tile of the app's accent colour.
 
-    python scripts/make_pwa_icons.py        # rewrites frontend/public/icons/*.png
+    python scripts/make_pwa_icons.py        # rewrites frontend/public/icons/*.png and BookmarkExtension/icons/*.png
 
 Needs Pillow. The output is deterministic, so the PNGs can be committed and regenerated at will.
 """
@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent.parent / "frontend" / "public" / "icons"
+EXTENSION_OUT = Path(__file__).resolve().parent.parent / "BookmarkExtension" / "icons"
 BACKGROUND = (34, 68, 176)                      # #2244B0, the accent colour of the light theme
 BOLT_COLOUR = (247, 248, 250)                   # #F7F8FA, the page colour; 8.3:1 against the accent
 
@@ -59,6 +60,12 @@ def main() -> None:
     for name, image in icons.items():
         image.save(OUT / name, optimize=True)
         print(f"wrote {OUT / name} ({image.size[0]}x{image.size[1]})")
+    # The extension's toolbar and store icons: the same tile, with a bigger bolt at 16 px so it stays legible.
+    if EXTENSION_OUT.is_dir():
+        for size, share in ((16, 0.72), (48, 0.62), (128, 0.62)):
+            path = EXTENSION_OUT / f"icon{size}.png"
+            render(size, share, rounded=0.22).save(path, optimize=True)
+            print(f"wrote {path} ({size}x{size})")
 
 
 if __name__ == "__main__":
