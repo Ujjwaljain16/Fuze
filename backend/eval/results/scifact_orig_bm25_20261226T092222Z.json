@@ -1,0 +1,17 @@
+{
+  "dataset": "scifact",
+  "variant": "orig",
+  "split": "test",
+  "queries": 300,
+  "documents": 5183,
+  "method": "BM25Okapi (rank_bm25, k1=1.5, b=0.75), lowercase alphanumeric tokens over title and text",
+  "generated_at": "20261226T092222Z",
+  "results": {
+    "bm25": {
+      "ndcg@10": 0.6522849449944165,
+      "recall@10": 0.7756666666666666,
+      "recall@100": 0.8730555555555556,
+      "mrr@10": 0.6183650793650793
+    }
+  }
+}
