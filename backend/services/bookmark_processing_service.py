@@ -4,6 +4,8 @@ Handles asynchronous worker task execution for bookmark content acquisition, emb
 using the decoupled 5-stage ContentAcquisitionEngine and PipelineOrchestrator.
 """
 
+import html
+import re
 import time
 from datetime import datetime
 
@@ -71,8 +73,22 @@ def _record_failed_fetch(bookmark_id: int, user_id: int, doc: ContentDocument, p
     return True
 
 
+# A browser tab's unread count, e.g. "(381) System Design Interview - YouTube". Up to three digits or
+# "99+", so a title that starts with a year such as "(2024) Year in review" is left alone.
+_TAB_COUNTER = re.compile(r'^\((?:\d{1,3}|\d+\+)\)\s+(?=\S)')
+
+
+def clean_title(title: str) -> str:
+    """A page title as people read it: entities decoded, a tab's unread count dropped."""
+    # Some sites encode their <title> or og:title twice, so one round of HTML parsing still leaves
+    # "It&#39;s". Decoding once more costs only titles that really spell out an entity, which are rare.
+    text = html.unescape(title or '').strip()
+    return _TAB_COUNTER.sub('', text)
+
+
 def truncate_title(title: str, max_len: int = 200) -> str:
     """Helper to cleanly truncate long titles on word boundaries."""
+    title = clean_title(title)
     if not title or len(title) <= max_len:
         return title or "Untitled Bookmark"
 
