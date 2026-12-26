@@ -88,12 +88,9 @@ const SaveContent = () => {
     try {
       const response = await api.post('/api/bookmarks/extract-url', { url: formData.url })
       if (response.data) {
-        setFormData((prev) => ({
-          ...prev,
-          title: response.data.title || prev.title,
-          description: response.data.description || prev.description,
-        }))
-        success('Filled in from the page')
+        // Only the title: Notes are the user's own words, and the page text is fetched and indexed anyway.
+        setFormData((prev) => ({ ...prev, title: response.data.title || prev.title }))
+        success('Filled in the title from the page')
       }
     } catch (err) {
       console.error('Error extracting URL data:', err)
