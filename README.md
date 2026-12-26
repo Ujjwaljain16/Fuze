@@ -340,9 +340,10 @@ Cutting the statements per search improved median semantic search latency by **4
 (30 samples per run; [docs/perf/README.md](docs/perf/README.md)). `BEGIN` and `ROLLBACK` still cost a round
 trip each, so the last row compares SQL statements, not every round trip.
 
-The deployment still incurs significant cross-region database latency.
-Moving the database closer to the backend remains an unverified
-optimization opportunity.
+On 2026-12-26 the database moved to the backend's region (US East). The round trip measured from
+the backend fell from about 215 ms to about 4 ms. In single requests measured afterwards, the profile
+and project pages spent 17-49 ms in the server, and a warm semantic search 243 ms, most of it spent
+embedding the query. The 30-sample benchmark above has not been rerun since the move.
 
 [Evaluation results](backend/eval/results/) ·
 [Live performance measurements](docs/perf/) ·
@@ -534,7 +535,7 @@ is available in [`deploy/`](deploy/).
 - [x] Question answering with source citations
 - [x] Reproducible retrieval benchmarks
 - [x] Background processing and job reconciliation
-- [ ] Reduce cross-region database latency
+- [x] Reduce cross-region database latency
 - [ ] Benchmark question answering on the live deployment
 - [ ] Measure throughput under sustained concurrent load
 

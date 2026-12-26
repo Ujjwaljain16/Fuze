@@ -397,5 +397,7 @@ Not implemented; the design leaves room for it:
 - **RQ workers** can run in separate containers against the same Redis.
 - **Reads:** a single Postgres serves reads and writes today; read replicas would need read/write routing in the
   data layer, which does not exist.
-- **Latency:** the largest measured cost is the round trip between the Space and the database region
-  ([perf/README.md](perf/README.md), [REGION_MOVE.md](REGION_MOVE.md)), not CPU.
+- **Latency:** the largest measured cost was the round trip between the Space and the database region, until the
+  database moved next to the backend on 2026-12-26 ([perf/README.md](perf/README.md),
+  [REGION_MOVE.md](REGION_MOVE.md)). Embedding the query on the Space's shared CPU is now the larger part of a
+  search.
