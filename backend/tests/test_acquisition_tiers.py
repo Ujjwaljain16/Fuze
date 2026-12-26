@@ -464,3 +464,57 @@ def _title_of(body: bytes, content_type: str = "text/html") -> str:
 ])
 def test_pages_are_read_in_the_charset_they_use(body, content_type, expected):
     assert _title_of(body, content_type) == expected
+
+
+# --- documents that are not web pages -------------------------------------------------------
+
+# Long enough that, read as text, it passes the quality bar the way real PDFs did.
+PDF_BYTES = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n" + b"15 0 obj << /Length 1535 /Filter /FlateDecode >> stream x\x9c\xed endstream endobj " * 400
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"IDAT chunk data with bytes that decode as words " * 400
+
+
+def _file(body: bytes, content_type: str) -> RawFetchResult:
+    from dataclasses import replace
+    return replace(_page(body), headers={"Content-Type": content_type})
+
+
+@pytest.mark.parametrize("http_page", [
+    _file(PDF_BYTES, "application/pdf"),
+    _file(PDF_BYTES, "application/octet-stream"),
+    _file(PNG_BYTES, "image/png"),
+])
+def test_documents_go_to_the_reader_instead_of_being_parsed_as_html(tiers_on, http_page):
+    with ExitStack() as stack:
+        engine, reader = _engine(stack, http_page)
+        doc = engine.acquire_and_normalize("https://example.com/post")
+    reader.assert_called_once_with("https://example.com/post")
+    assert doc.outcome == "ok" and doc.fetch_metadata.strategy == "READER"
+    assert "Vector indexes trade" in doc.markdown_content
+
+
+def test_a_document_the_reader_cannot_read_is_a_failure_not_binary_text(tiers_on):
+    with ExitStack() as stack:
+        engine, _ = _engine(stack, _file(PDF_BYTES, "application/pdf"),
+                            reader_result=ReaderResult(ok=False, http_status=None, error="unsupported"))
+        doc = engine.acquire_and_normalize("https://example.com/post")
+    assert doc.outcome == "failed" and doc.retryable is False
+    assert "endstream" not in doc.markdown_content
+
+
+def test_a_document_without_the_reader_is_a_failure_not_binary_text(monkeypatch):
+    monkeypatch.setenv("ENABLE_READER_FALLBACK", "false")
+    with ExitStack() as stack:
+        engine, reader = _engine(stack, _file(PDF_BYTES, "application/pdf"))
+        doc = engine.acquire_and_normalize("https://example.com/post")
+    reader.assert_not_called()
+    assert doc.outcome == "failed" and doc.markdown_content == ""
+
+
+@pytest.mark.parametrize("content_type", ["text/html; charset=utf-8", "application/xhtml+xml", "text/plain", ""])
+def test_html_and_text_responses_are_still_parsed(tiers_on, content_type):
+    html = f"<html><head><title>Post</title></head><body><article><h1>Post</h1><p>{ARTICLE}</p></article></body></html>"
+    with ExitStack() as stack:
+        engine, reader = _engine(stack, _file(html.encode(), content_type))
+        doc = engine.acquire_and_normalize("https://example.com/post")
+    reader.assert_not_called()
+    assert doc.outcome == "ok" and doc.fetch_metadata.strategy == "HTTP"
