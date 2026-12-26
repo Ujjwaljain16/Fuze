@@ -6,7 +6,7 @@ from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import scrape_url_summary
 from services import task_queue
-from services.bookmark_saving import save_page
+from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
 from uow.unit_of_work import UnitOfWork
@@ -351,7 +351,9 @@ def list_bookmarks():
             'category': b.category,
             'has_content': bool(b.has_extracted_text),
             # Why there is no text when there is none (e.g. DISALLOWED: the site forbids automated reading)
-            'scrape_status': b.scrape_status
+            'scrape_status': b.scrape_status,
+            # Read, but too little in it to recommend: a line from the owner fixes that
+            'needs_note': b.analysis_status == 'SKIPPED'
         } for b in pagination.items]
         
         total = pagination.total
@@ -372,6 +374,20 @@ def list_bookmarks():
     redis_cache.cache_query_result(cache_key, result, ttl=cache_ttl)
     
     return jsonify(result), 200
+
+@bookmarks_bp.route('/<int:bookmark_id>/notes', methods=['PUT'])
+@jwt_required()
+@validate_request_data(required_fields=['notes'])
+def set_bookmark_notes(bookmark_id):
+    """Replace a bookmark's note. Search and recommendations then use the new one."""
+    notes = json_object()['notes']
+    if not isinstance(notes, str):
+        return error_response('invalid_notes', 'notes must be a string', 400)
+    notes = sanitize_string(notes)
+    if not update_notes(int(get_jwt_identity()), bookmark_id, notes):
+        return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
+    return jsonify({'message': 'Note saved', 'bookmark': {'id': bookmark_id, 'description': notes}}), 200
+
 
 @bookmarks_bp.route('/<int:bookmark_id>', methods=['DELETE'])
 @jwt_required()

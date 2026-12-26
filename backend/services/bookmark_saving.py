@@ -15,6 +15,7 @@ from services.captured_content import capture_replaces, store_captured_document
 from services.pipeline_orchestrator import PipelineOrchestrator
 from uow.unit_of_work import UnitOfWork
 from utils.redis_utils import redis_cache
+from utils.urls import instagram_code
 
 logger = get_logger(__name__)
 
@@ -37,6 +38,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     refetch_duplicate: fetch a page again that was already saved.
     """
     url = url.strip()
+    note_changed = already_read = False
     try:
         with UnitOfWork() as uow:
             service = BookmarkService(uow)
@@ -45,10 +47,12 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                 if title:
                     bookmark.title = truncate_title(title)
                 if notes:
-                    bookmark.notes = notes
+                    note_changed = service.set_notes(bookmark, notes)
                 if tags is not None:
                     bookmark.tags = tags
                 store = captured is not None and capture_replaces(bookmark, captured)
+                # A post does not change, but it may be gone by now, and that would mark the bookmark unreadable.
+                already_read = bool(instagram_code(url) and bookmark.extracted_text)
             else:
                 bookmark = service.create_bookmark(
                     user_id=user_id, url=url, title=truncate_title(title), notes=notes, tags=tags,
@@ -69,19 +73,34 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     if page.duplicate_type:
         cache_invalidator.after_content_update(page.id, user_id)
         # With a capture in hand there is nothing to fetch: it was stored, or what is stored is better.
-        if refetch_duplicate and captured is None:
+        if refetch_duplicate and captured is None and not already_read:
             task_queue.process_bookmark_content_async(page.id, page.url, user_id)
     else:
         cache_invalidator.after_content_save(page.id, user_id)
         redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-    if page.content_captured:
-        _request_embedding(page.id, user_id)
+    if page.content_captured or note_changed:
+        request_indexing(page.id, user_id)
     return page
 
 
-def _request_embedding(bookmark_id: int, user_id: int) -> None:
-    """After storing captured content: embed it now, or leave it to the reconciler."""
+def update_notes(user_id: int, bookmark_id: int, notes: str) -> bool:
+    """Replace a bookmark's note and index it again. False when the user has no such bookmark."""
+    with UnitOfWork() as uow:
+        service = BookmarkService(uow)
+        bookmark = service.get_bookmark(bookmark_id)
+        if not bookmark or bookmark.user_id != user_id:
+            return False
+        index_now = service.set_notes(bookmark, notes)
+    cache_invalidator.after_content_update(bookmark_id, user_id)
+    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+    if index_now:
+        request_indexing(bookmark_id, user_id)
+    return True
+
+
+def request_indexing(bookmark_id: int, user_id: int) -> None:
+    """After storing captured content or a note: embed it now, or leave it to the reconciler."""
     try:
         PipelineOrchestrator().request_embedding(bookmark_id, user_id)
     except Exception as e:
-        logger.warning("captured_embedding_not_requested", extra={"bookmark_id": bookmark_id, "error": str(e)})
+        logger.warning("embedding_not_requested", extra={"bookmark_id": bookmark_id, "error": str(e)})

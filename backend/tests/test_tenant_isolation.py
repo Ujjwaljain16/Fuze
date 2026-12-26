@@ -117,7 +117,7 @@ OWNER_PASSWORD = 'owner-pass-123'
 # shows up as a 2xx rather than hiding behind a 400. Includes the owner's real password: an unguarded
 # password route would accept it.
 MUTATION_BODY = {
-    'title': 'hijacked', 'description': 'hijacked', 'technologies': 'hijacked', 'completed': True,
+    'title': 'hijacked', 'description': 'hijacked', 'notes': 'hijacked', 'technologies': 'hijacked', 'completed': True,
     'technology_interests': 'hijacked', 'current_password': OWNER_PASSWORD, 'new_password': 'hijacked-pass-1',
 }
 
