@@ -215,8 +215,10 @@ Measured effects of caching and of the other latency work are in [OPTIMIZATIONS.
 Authentication is a JWT (Flask-JWT-Extended); there are no server-side sessions, so any worker can serve any
 request. Isolation has three layers:
 
-1. **Application.** Every query filters on the `user_id` taken from the verified token, never from the
-   request body.
+1. **Application.** Every route checks ownership against the `user_id` taken from the verified token, never
+   from the request body. List, search and recommendation queries filter on it in SQL. Some single-item routes
+   (deleting a bookmark, projects, tasks) load the row by id and then compare its owner (a task through its
+   project), answering 404 either way so another user's ids are not confirmed.
 2. **Database.** Foreign keys cascade on delete, `saved_content` is unique per `(user_id, url)`, and indexes lead
    with `user_id`. Vector queries are filtered by `user_id` in the same statement as the HNSW search.
 3. **Row-level security.** Migration `0013` enables RLS on every table and removes `anon` and `authenticated`
