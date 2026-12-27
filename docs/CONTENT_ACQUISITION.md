@@ -265,14 +265,18 @@ off. A refusal is never answered with a login, a proxy or a browser identity.
   speech, the text on screen and one sentence on what is seen. The video goes to Google for that and is not kept by
   Fuze. It costs about 100 input tokens per second of video and counts as one of the user's requests. Not every Reel
   comes with a video address. `bookmark_metadata` has `has_video_url` and `video_read` (`ok`, or why not: `quota`,
-  `no_key`, `no_video_address`, `download_failed`, ...); whatever happens, the caption is stored.
+  `no_key`, `no_video_address`, `download_failed`, ...). The caption is stored before the video is read, so it is
+  safe whatever happens to the video.
 - **A video that could not be read yet** is tried again by the reconciler, for up to 30 days after the save. Out of
-  quota: an hour or more later, once the user has quota again, as often as it takes. Gemini or the download failed:
-  after 1, 6 and 24 hours, then no more. The address of the video expires within hours, so each try asks Instagram for
+  quota: an hour or more later, once the user has quota again, as often as it takes. The user's key was rejected: once a
+  day, until it is replaced. Gemini or the download failed, or the job was cut off: after 1, 6 and 24 hours, then no more. The address of the video expires within hours, so each try asks Instagram for
   the post again, with the same spacing and pauses.
 - **Adding the video by hand:** the bookmark list has "Add the video" for Instagram posts
   (`PUT /api/bookmarks/<id>/video`, the file as the request body). This is the way in when Instagram refuses the
-  server or the post has no public video address: download the Reel in Instagram, then pick the file.
+  server or the post has no public video address: download the Reel in Instagram, then pick the file. It is refused
+  with 429 while the user has no Gemini quota, and tried up to three times when Gemini is down.
+- **Saved from the extension:** the post is read in the same way. What the extension captured (mostly comments and
+  menus) is kept only when the post can't be read, and never replaces one that was.
 - **When it can't be read:** a private or deleted post is `BLOCKED` and not tried again. Anything else is
   `FAILED_FETCH`, which the reconciler tries again after 1, 6 and 24 hours. The log event is `instagram_read`, with
   `outcome` `ok`, `gone` or `blocked`.
