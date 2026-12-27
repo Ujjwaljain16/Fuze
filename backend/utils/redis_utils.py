@@ -233,18 +233,6 @@ class RedisCache:
         """Alias for safe_delete_pattern using non-blocking SCAN iteration."""
         return self.safe_delete_pattern(pattern)
 
-    def get_cached_user_bookmarks(self, user_id: int) -> Optional[Any]:
-        """Get cached bookmarks list for user."""
-        return self.get_cache(f"bookmarks:{user_id}:list")
-
-    def set_cached_user_bookmarks(self, user_id: int, bookmarks: Any, ttl: int = 3600) -> bool:
-        """Cache user bookmarks list."""
-        return self.set_cache(f"bookmarks:{user_id}:list", bookmarks, ttl=ttl)
-
-    def cache_user_bookmarks(self, user_id: int, bookmarks: Any, ttl: int = 3600) -> bool:
-        """Alias for set_cached_user_bookmarks."""
-        return self.set_cached_user_bookmarks(user_id, bookmarks, ttl=ttl)
-
     def cache_query_result(self, key: str, data: Any, ttl: int = 3600) -> bool:
         """Cache a query result."""
         return self.set_cache(key, data, ttl=ttl)
@@ -335,13 +323,13 @@ class RedisCache:
     def set_cache(self, key: str, data: Any, ttl: int = 3600) -> bool:
         return self.setex(key, ttl, data)
 
-    def delete_cache(self, key: str) -> bool:
+    def delete_cache(self, *keys: str) -> bool:
         if not self._ensure_connected():
             return False
         try:
-            return bool(self.redis_client.delete(key))
+            return bool(self.redis_client.delete(*keys))
         except Exception as e:
-            logger.error("redis_delete_cache_error", extra={"key": key, "error": str(e)})
+            logger.error("redis_delete_cache_error", extra={"keys": keys, "error": str(e)})
             return False
 
     def pop_cache(self, key: str) -> Optional[Any]:

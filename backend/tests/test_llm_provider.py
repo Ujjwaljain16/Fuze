@@ -234,7 +234,6 @@ def test_analysis_stays_pending_when_the_provider_is_unreachable(provider_on, ap
         db.session.add(bookmark)
         db.session.commit()
         service = BackgroundAnalysisService.__new__(BackgroundAnalysisService)
-        service.redis_cache = MagicMock()
         with patch('utils.llm_provider.requests.post', side_effect=rq.ConnectionError('getaddrinfo failed')), \
              patch('utils.gemini_utils.time.sleep'), \
              patch('utils.event_bus.publish_pipeline_event') as publish:
@@ -245,7 +244,6 @@ def test_analysis_stays_pending_when_the_provider_is_unreachable(provider_on, ap
         assert events[1]['error'] == {'error_code': 'PROVIDER_UNAVAILABLE', 'retryable': True}
         db.session.expire_all()
         assert db.session.get(SavedContent, bookmark.id).analysis_status in (None, 'PENDING')
-        service.redis_cache.set_cache.assert_not_called()  # not recorded as a failed analysis
 
 
 def test_a_reply_that_cannot_be_parsed_is_still_a_failed_analysis(provider_on, app, test_user):
@@ -257,7 +255,6 @@ def test_a_reply_that_cannot_be_parsed_is_still_a_failed_analysis(provider_on, a
         db.session.add(bookmark)
         db.session.commit()
         service = BackgroundAnalysisService.__new__(BackgroundAnalysisService)
-        service.redis_cache = MagicMock()
         with patch('utils.llm_provider.requests.post', return_value=_ok('I cannot help with that.')), \
              patch('utils.gemini_utils.gemini_circuit_breaker') as breaker, \
              patch('utils.event_bus.publish_pipeline_event'):

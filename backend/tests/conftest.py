@@ -190,7 +190,13 @@ class FakeRedisCache:
         self.redis_client.exists.return_value = False
         self.redis_client.set.return_value = True
         self.redis_client.delete.return_value = True
-        self.redis_client.incr.return_value = 1
+        self.counters = {}
+        self.redis_client.incr.side_effect = self._incr
+        self.redis_client.get.side_effect = self.counters.get
+
+    def _incr(self, key):
+        self.counters[key] = self.counters.get(key, 0) + 1
+        return self.counters[key]
 
     def get_cache(self, key: str):
         return self.store.get(key)
@@ -199,8 +205,9 @@ class FakeRedisCache:
         self.store[key] = data
         return True
 
-    def delete_cache(self, key: str):
-        self.store.pop(key, None)
+    def delete_cache(self, *keys: str):
+        for key in keys:
+            self.store.pop(key, None)
         return True
 
     def cache_query_result(self, key: str, data: Any, ttl: int = 3600):

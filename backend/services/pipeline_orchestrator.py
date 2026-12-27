@@ -10,7 +10,7 @@ embedding_status PENDING and the reconciler (services/pipeline_reconciler.py) en
 
 from core.events import ScrapingCompleted, ScrapingSkipped, Event
 from core.logging_config import get_logger
-from services.import_queue import embed_after_fetch
+from services import page_queue
 from services.task_queue import get_queue, enqueue_unique
 from utils.event_bus import publish_pipeline_event
 
@@ -50,9 +50,12 @@ class PipelineOrchestrator:
         return False
 
     def request_embedding(self, bookmark_id: int, user_id: int) -> bool:
-        """Enqueue (at most one) embedding job; False means deferred to the reconciler."""
-        if embed_after_fetch(bookmark_id):
-            return True
+        """Have the page worker embed this bookmark; False means deferred to the reconciler."""
+        return (page_queue.embed_after_fetch() or page_queue.add(bookmark_id, page_queue.INDEX)
+                or self.enqueue_embedding(bookmark_id, user_id))
+
+    def enqueue_embedding(self, bookmark_id: int, user_id: int) -> bool:
+        """Enqueue (at most one) embedding job in RQ: for work that the page worker lost."""
         queue = self._get_queue()
         if not queue:
             logger.warning("orchestrator_queue_unavailable_deferred", extra={"bookmark_id": bookmark_id})

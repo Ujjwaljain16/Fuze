@@ -38,6 +38,7 @@ non-root user). `start.sh` runs the migrations, then supervisord starts:
 |---|---|
 | Web | `gunicorn backend.wsgi:app -c /app/gunicorn.conf.py`: 2 gevent workers, 60 s timeout, bound to `$PORT` (7860) |
 | Workers | `python backend/worker.py --queue default` and `--queue high` (RQ) |
+| Page worker | `python backend/page_worker.py`: fetches and indexes saved pages, which wait in Postgres |
 
 Health: `/health/liveness` (the Docker healthcheck), `/health/readiness` (503 names what is not ready:
 database, schema or Redis; the deploy job waits on it) and `/api/health`. `/api/health/queue`,

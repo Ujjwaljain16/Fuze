@@ -5,11 +5,7 @@ from services.background_analysis_service import BackgroundAnalysisService
 
 @pytest.mark.unit
 def test_bg_analysis_single_pass_summary_no_second_llm_call():
-    mock_redis = MagicMock()
-    mock_redis.connected = True
-
     service = BackgroundAnalysisService()
-    service.redis_cache = mock_redis
 
     mock_content = MagicMock()
     mock_content.id = 50
@@ -64,7 +60,6 @@ def _content():
 ])
 def test_analysis_live_events_pair_started_with_an_outcome(outcome, expected):
     service = BackgroundAnalysisService()
-    service.redis_cache = MagicMock()
     profile_kwargs = {'side_effect': RuntimeError('boom')} if outcome == 'crash' else {
         'return_value': None if outcome == 'empty' else {'summary': 'x'}}
 
@@ -99,7 +94,6 @@ def test_no_database_transaction_is_held_while_the_model_thinks(app, test_user):
             assert kwargs['text'] == 'Body'
             return None
         service = BackgroundAnalysisService()
-        service.redis_cache = MagicMock()
         with patch('services.background_analysis_service.GeminiAnalyzer'), \
              patch('services.multi_user_api_manager.check_user_rate_limit', return_value={'can_make_request': True}), \
              patch('services.multi_user_api_manager.get_user_api_key', return_value='key'), \

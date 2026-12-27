@@ -28,7 +28,7 @@ from typing import AbstractSet, Dict, Optional, Set
 from sqlalchemy import delete, or_, select
 
 from core.logging_config import get_logger
-from services.import_queue import GIVE_UP_AFTER
+from services.page_queue import given_up_on
 
 logger = get_logger(__name__)
 
@@ -152,8 +152,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
                   .filter(or_(
                       (SavedContent.scrape_status == 'PENDING') & (SavedContent.saved_at < stale)
                       & or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale)
-                      & or_(SavedContent.import_queued_at.is_(None),
-                            SavedContent.import_queued_at < now - GIVE_UP_AFTER),
+                      & given_up_on(now),
                       SavedContent.scrape_status == 'FAILED_FETCH',
                   ))
                   .order_by(SavedContent.saved_at)
@@ -190,6 +189,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     missing_embeddings = (db.session.query(SavedContent.id, SavedContent.user_id)
                           .filter(SavedContent.scrape_status.in_(('SUCCESS', 'FAILED_FETCH', 'BLOCKED', 'DISALLOWED', 'FAILED')),
                                   SavedContent.embedding_status != 'SUCCESS',
+                                  given_up_on(now),
                                   or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale))
                           .order_by(SavedContent.saved_at)
                           .limit(CANDIDATE_WINDOW).all())
@@ -200,7 +200,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     for bookmark_id, user_id in due[:BATCH_LIMIT]:
         if is_job_active(embedding_job_id(bookmark_id), redis_conn):
             continue  # already queued or running: waiting is not a failed try
-        if orchestrator.request_embedding(bookmark_id, user_id):
+        if orchestrator.enqueue_embedding(bookmark_id, user_id):
             _count_embedding_try(redis_conn, bookmark_id, tries.get(bookmark_id), now)
             counts["embedding_requeued"] += 1
         else:

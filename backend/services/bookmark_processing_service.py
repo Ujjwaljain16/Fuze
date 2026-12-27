@@ -17,14 +17,14 @@ from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
-from core import cache_keys
 from core.events import ScrapingCompleted, ScrapingSkipped
-from services.import_queue import importing
+from services.page_queue import importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
 from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_instagram_video, read_video,
                                    reading_record, video_part, with_video)
+from utils.content_version import bump_lists_version
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
 from utils.urls import is_instagram_share
@@ -90,7 +90,7 @@ def _settle_share_link(bookmark_id: int, user_id: int, post_url: str) -> bool:
     logger.info("share_link_merged", extra={"bookmark_id": bookmark_id, "kept_id": kept_id})
     cache_invalidator.after_content_delete(bookmark_id, user_id)
     cache_invalidator.after_content_update(kept_id, user_id)
-    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+    bump_lists_version(user_id)
     if not was_read:
         task_queue.process_bookmark_content_async(kept_id, kept_url, user_id)
     elif changed:
@@ -702,14 +702,12 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
             logger.info("bg_profile_reused", extra={"bookmark_id": bookmark_id})
 
     if importing():
-        return  # the import worker clears the caches once for many bookmarks, and the reconciler paces the analyses
+        return  # the page worker clears the caches once for many bookmarks, and the reconciler paces the analyses
 
     # Selective cache invalidation
     try:
         from services.cache_invalidation_service import cache_invalidator
         cache_invalidator.after_content_update(bookmark_id, user_id)
-        from core import cache_keys
-        redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
     except Exception as cache_err:
         logger.warning("bg_embedding_cache_invalidation_warning", extra={"bookmark_id": bookmark_id, "error": str(cache_err)})
 

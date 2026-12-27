@@ -461,13 +461,19 @@ cd backend
 python run_production.py
 ```
 
-**Terminal 2 — Background worker**
+**Terminal 2 — Page worker** (fetches and indexes what you save)
+
+```bash
+python backend/page_worker.py
+```
+
+**Terminal 3 — Job worker** (AI descriptions, retries and other jobs)
 
 ```bash
 python backend/worker.py
 ```
 
-**Terminal 3 — Frontend**
+**Terminal 4 — Frontend**
 
 ```bash
 cd frontend

@@ -196,7 +196,7 @@ def test_reconciler_requeues_stuck_and_failed_work(app, test_user):
         fake = _FakeRedis()
         with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
              patch('services.task_queue.enqueue_bookmark_processing', return_value=MagicMock()) as enqueue_fetch, \
-             patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding', return_value=True) as embed:
+             patch('services.pipeline_orchestrator.PipelineOrchestrator.enqueue_embedding', return_value=True) as embed:
             counts = pipeline_reconciler.reconcile(now)
             requeued = {call.args[0] for call in enqueue_fetch.call_args_list}
             embedded = {call.args[0] for call in embed.call_args_list}
@@ -250,7 +250,7 @@ def _run_analysis_pass(fake, now, allowance=True):
     queue.__len__.return_value = 0
     with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
          patch('services.task_queue.enqueue_bookmark_processing', return_value=MagicMock()), \
-         patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding', return_value=True), \
+         patch('services.pipeline_orchestrator.PipelineOrchestrator.enqueue_embedding', return_value=True), \
          patch('services.task_queue.get_queue', return_value=queue), \
          patch('services.multi_user_api_manager.has_gemini_allowance', return_value=allowance), \
          patch('services.task_queue.enqueue_unique', return_value=MagicMock()) as enqueue:
@@ -428,7 +428,7 @@ def test_backpressure_defers_instead_of_dropping():
     with patch('services.pipeline_orchestrator.get_queue', return_value=queue), \
          patch('services.pipeline_orchestrator.enqueue_unique') as enqueue, \
          patch('services.pipeline_orchestrator.publish_pipeline_event'):
-        assert PipelineOrchestrator().request_embedding(1, 1) is False
+        assert PipelineOrchestrator().enqueue_embedding(1, 1) is False
     enqueue.assert_not_called()  # embedding_status stays PENDING for the reconciler
 
 
@@ -495,7 +495,7 @@ def test_embeddings_go_on_the_high_queue_not_behind_fetches():
     queue.__len__.return_value = 0
     with patch('services.pipeline_orchestrator.get_queue', return_value=queue) as get_queue, \
          patch('services.pipeline_orchestrator.enqueue_unique') as enqueue:
-        assert PipelineOrchestrator().request_embedding(1, 1) is True
+        assert PipelineOrchestrator().enqueue_embedding(1, 1) is True
     get_queue.assert_called_with('high')
     enqueue.assert_called_once()
 
@@ -654,7 +654,7 @@ def test_an_embedding_that_keeps_failing_is_retried_less_and_less_often(app, tes
         row_id, fake, tried_at = row.id, _FakeRedis(), []
         with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
              patch('services.task_queue.enqueue_bookmark_processing'), \
-             patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding', return_value=True) as embed:
+             patch('services.pipeline_orchestrator.PipelineOrchestrator.enqueue_embedding', return_value=True) as embed:
             for minutes in range(0, 3 * 24 * 60, 15):
                 fake.data.pop(pipeline_reconciler._LOCK_KEY, None)
                 embed.reset_mock()

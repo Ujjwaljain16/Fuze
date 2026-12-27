@@ -127,9 +127,10 @@ class SavedContent(Base):
     embedding_status = Column(String(20), default='PENDING', server_default='PENDING', index=True)
     analysis_status = Column(String(20), default='PENDING', server_default='PENDING', index=True)
     scraped_at = Column(DateTime(timezone=True), nullable=True)
-    # Set while an imported bookmark waits for the import worker (services/import_queue.py). Deferred, so that a
-    # worker on another host that deploys before the migration has run doesn't select a missing column.
+    # Set while a bookmark waits for the page worker, and what a single save waits for (services/page_queue.py).
+    # Deferred, so that a worker on another host that deploys before the migrations don't select missing columns.
     import_queued_at = deferred(Column(DateTime(timezone=True), nullable=True))
+    queued_for = deferred(Column(String(10), nullable=True))
     embedded_at = Column(DateTime(timezone=True), nullable=True)
     analyzed_at = Column(DateTime(timezone=True), nullable=True)
     pipeline_version = Column(Integer, default=1, server_default='1')

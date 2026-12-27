@@ -4,7 +4,6 @@ from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from core import cache_keys
 from core.logging_config import get_logger
 from models import SavedContent
 from services import task_queue
@@ -14,7 +13,7 @@ from services.cache_invalidation_service import cache_invalidator
 from services.captured_content import CAPTURE_STRATEGY, capture_replaces, store_captured_document
 from services.pipeline_orchestrator import PipelineOrchestrator
 from uow.unit_of_work import UnitOfWork
-from utils.redis_utils import redis_cache
+from utils.content_version import bump_lists_version
 from utils.urls import is_instagram_post
 
 logger = get_logger(__name__)
@@ -81,7 +80,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
             task_queue.process_bookmark_content_async(page.id, page.url, user_id)
     else:
         cache_invalidator.after_content_save(page.id, user_id)
-        redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+        bump_lists_version(user_id)
     if note_changed or (page.content_captured and not fetching):
         request_indexing(page.id, user_id)
     return page
@@ -96,7 +95,7 @@ def update_notes(user_id: int, bookmark_id: int, notes: str) -> bool:
             return False
         index_now = service.set_notes(bookmark, notes)
     cache_invalidator.after_content_update(bookmark_id, user_id)
-    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+    bump_lists_version(user_id)
     if index_now:
         request_indexing(bookmark_id, user_id)
     return True
