@@ -5,7 +5,6 @@ const REQUIREMENTS = [
   ['length', 'At least 8 characters'],
   ['letter', 'At least one letter'],
   ['number', 'At least one number'],
-  ['special', 'At least one special character'],
 ];
 
 export default function PasswordRequirements({ id, strengthLabel, errors }) {
