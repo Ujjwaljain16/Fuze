@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from './Button'
 import { cx } from './classes'
 
@@ -6,22 +6,23 @@ import { cx } from './classes'
  * Modal dialog on the native <dialog> element, which traps focus, closes on Escape and
  * returns focus to whatever opened it.
  */
-export function Dialog({ open, onClose, title, children, actions, labelledBy = 'dialog-title', size = 'sm' }) {
+export function Dialog({ open, ...props }) {
+  return open ? <OpenDialog {...props} /> : null
+}
+
+function OpenDialog({ onClose, title, children, actions, labelledBy = 'dialog-title', size = 'sm' }) {
   const ref = useRef(null)
+  const [opener] = useState(() => document.activeElement)
 
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
-    if (open && !dialog.open) {
+    if (!dialog.open) {
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '')
-    } else if (!open && dialog.open) {
-      if (typeof dialog.close === 'function') dialog.close()
-      else dialog.removeAttribute('open')
     }
-  }, [open])
-
-  if (!open) return null
+    // The element is gone by the time this runs, so the browser doesn't give focus back by itself.
+    return () => opener?.focus?.()
+  }, [opener])
 
   return (
     <dialog

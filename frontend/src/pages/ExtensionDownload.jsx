@@ -96,8 +96,9 @@ const ExtensionDownload = () => {
             <li>Choose the <Code>{FOLDER}</Code> folder itself, the one that holds <Code>manifest.json</Code>, not a folder above it.</li>
           </ol>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button onClick={() => window.open('chrome://extensions/', '_blank')}>Open Chrome extensions</Button>
-            <Button variant="primary" onClick={() => setDownloadStep(4)}>I&apos;ve loaded it</Button>
+            {/* Chrome doesn't let a web page open this address */}
+            <Button onClick={() => navigator.clipboard?.writeText('chrome://extensions/')}>Copy the address</Button>
+            <Button variant="primary" onClick={() => { localStorage.setItem('extension_installed', 'true'); setDownloadStep(4) }}>I&apos;ve loaded it</Button>
           </div>
         </>
       )
@@ -109,7 +110,7 @@ const ExtensionDownload = () => {
           <li>Sign in on the Fuze website. The extension picks up the session by itself; if you were already signed in, reload the Fuze tab once.</li>
           <li>Or right-click the extension icon, choose <strong>Options</strong>, and sign in with your Fuze email and password.</li>
         </ul>
-        <p className="mt-2">In Options you can also turn on auto-sync of new Chrome bookmarks, or import all your existing ones.</p>
+        <p className="mt-2">Once you&apos;re signed in, new Chrome bookmarks are saved to Fuze too. In Options you can turn that off, or import all your existing ones.</p>
         <Button className="mt-4" variant="primary" onClick={() => { window.location.href = '/login' }}>Log in to Fuze</Button>
       </>
     )

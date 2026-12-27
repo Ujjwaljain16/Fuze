@@ -54,4 +54,11 @@ describe('after Google sign-in', () => {
     const { findByTestId } = renderCallback()
     expect((await findByTestId('where')).textContent).toBe('/dashboard')
   })
+
+  it('works again after a reload in the middle of an earlier attempt', async () => {
+    sessionStorage.setItem('oauth_exchange_in_progress', '1')   // what the old version left behind
+    completeOAuth.mockResolvedValue({ status: 'signed_in', redirect: null })
+    const { findByTestId } = renderCallback()
+    expect((await findByTestId('where')).textContent).toBe('/dashboard')
+  })
 })

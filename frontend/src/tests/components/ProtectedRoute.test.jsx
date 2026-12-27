@@ -2,8 +2,8 @@
  * Unit tests for ProtectedRoute component
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { BrowserRouter, MemoryRouter } from 'react-router'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import ProtectedRoute from '../../components/ProtectedRoute'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { ToastProvider } from '../../contexts/ToastContext'
@@ -95,5 +95,40 @@ describe('ProtectedRoute', () => {
     // Should redirect to login (component won't render)
     expect(screen.queryByText('Protected Content')).not.toBeInTheDocument()
   })
-})
 
+  it('does not lock out a user who has no Gemini key of their own', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <ToastProvider>
+          <AuthProvider>
+            <ProtectedRoute>
+              <TestComponent />
+            </ProtectedRoute>
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+    await screen.findByText('Protected Content')
+    // What the dashboard reports for every new account.
+    act(() => { window.dispatchEvent(new CustomEvent('apiKeyStatus', { detail: { has_api_key: false } })) })
+    expect(screen.getByText('Protected Content')).toBeInTheDocument()
+  })
+
+  it('remembers where a signed-out user was going', async () => {
+    api.get.mockRejectedValue({ response: { status: 401, data: {} } })
+    const Where = () => { const l = useLocation(); return <p>{l.pathname + l.search}</p> }
+    render(
+      <MemoryRouter initialEntries={['/projects/5?tab=tasks']}>
+        <ToastProvider>
+          <AuthProvider>
+            <Routes>
+              <Route path="/login" element={<Where />} />
+              <Route path="*" element={<ProtectedRoute><TestComponent /></ProtectedRoute>} />
+            </Routes>
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('/login?redirect=%2Fprojects%2F5%3Ftab%3Dtasks')).toBeInTheDocument()
+  })
+})

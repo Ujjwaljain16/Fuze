@@ -25,7 +25,7 @@ vi.mock('../../services/api', async (importOriginal) => {
 
 const PASSWORD = 'Str0ng!Passw0rd'
 
-const signUp = async () => {
+const signUp = async (password = PASSWORD) => {
   const { container } = render(
     <MemoryRouter initialEntries={['/login?mode=signup&redirect=/projects']}>
       <ToastProvider>
@@ -41,7 +41,7 @@ const signUp = async () => {
   const field = (name) => container.querySelector(`input[name="${name}"]`)
   await waitFor(() => expect(field('confirmPassword')).toBeTruthy())
   for (const [name, value] of [['name', 'Ada'], ['username', 'ada'], ['email', 'ada@example.com'],
-    ['password', PASSWORD], ['confirmPassword', PASSWORD]]) {
+    ['password', password], ['confirmPassword', password]]) {
     fireEvent.change(field(name), { target: { value } })
   }
   fireEvent.submit(field('email').closest('form'))
@@ -74,5 +74,11 @@ describe('Sign-up', () => {
 
     expect(await screen.findByText(/account created/i)).toBeInTheDocument()
     expect(screen.queryByText('projects page')).not.toBeInTheDocument()
+  })
+
+  it('accepts the kind of password iPhones suggest, as the server does', async () => {
+    api.post.mockResolvedValue({ data: { message: 'ok' } })
+    await signUp('abcdef-ghijk1-lmnopq')
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/auth/register', expect.objectContaining({ password: 'abcdef-ghijk1-lmnopq' })))
   })
 })

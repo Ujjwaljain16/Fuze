@@ -82,19 +82,6 @@ window.addEventListener('vite:preloadError', () => {
   window.location.reload();
 });
 
-// PWA Install Prompt
-// eslint-disable-next-line no-unused-vars
-let deferredPrompt;
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredPrompt = e;
-});
-
-// Handle PWA installation
-window.addEventListener('appinstalled', () => {
-  deferredPrompt = null;
-});
-
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>

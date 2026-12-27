@@ -27,6 +27,7 @@ vi.mock('../../services/api', async (importOriginal) => {
   }
 })
 
+import api from '../../services/api'
 import SmartContextSelector from '../../components/SmartContextSelector'
 import { feedbackContext } from '../../utils/feedbackContext'
 
@@ -57,5 +58,20 @@ describe('SmartContextSelector context ids', () => {
     const context = onSelect.mock.calls[0][0]
     expect(context).toMatchObject({ type: 'subtask', id: 9, project_id: 12, task_id: 5 })
     expect(feedbackContext(context, [], 1)).toMatchObject({ project_id: 12, task_id: 5 })
+  })
+
+  it('says so when projects fail to load, and shows them although recent items failed', async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    const answers = api.get.getMockImplementation()
+    api.get.mockImplementation(() => Promise.reject(new Error('500')))
+    render(<SmartContextSelector onSelect={vi.fn()} onClose={vi.fn()} />)
+    expect(await screen.findByText(/Couldn't load your projects/)).toBeInTheDocument()
+    expect(screen.queryByText(/No projects yet/)).not.toBeInTheDocument()
+
+    api.get.mockImplementation((url) => (url.includes('recent-contexts') ? Promise.reject(new Error('500')) : answers(url)))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Notes app')).toBeInTheDocument()
+    api.get.mockImplementation(answers)
   })
 })

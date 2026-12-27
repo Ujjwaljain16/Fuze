@@ -67,10 +67,11 @@ const Bookmarks = () => {
   const latestList = useRef(0)
   const latestSearch = useRef(0)
 
-  const fetchBookmarks = async () => {
+  // quiet: fill in what changed without the loading state or an error if it fails.
+  const fetchBookmarks = async ({ quiet = false } = {}) => {
     const request = ++latestList.current
     try {
-      setLoading(true)
+      if (!quiet) setLoading(true)
       setLoadError(false)
       const params = {
         page,
@@ -81,6 +82,10 @@ const Bookmarks = () => {
       const response = await api.get('/api/bookmarks', { params })
       if (request !== latestList.current) return
       const list = response.data.bookmarks || []
+      if (!list.length && page > 1) {   // the last bookmark of the last page was deleted
+        setPage(Math.max(1, Math.min(response.data.pages || 1, page - 1)))
+        return
+      }
       setBookmarks(list)
       setTotal(response.data.total ?? list.length)
       setTotalFor(`${debouncedSearchTerm}\u0000${filter}`)
@@ -88,11 +93,33 @@ const Bookmarks = () => {
     } catch (error) {
       if (request !== latestList.current) return
       console.error('Error fetching bookmarks:', error)
-      setLoadError(true)
+      if (!quiet) setLoadError(true)
     } finally {
       if (request === latestList.current) setLoading(false)
     }
   }
+
+  // While Fuze still reads a page in this list, show its title and status as soon as they are known.
+  const refreshList = useRef(null)
+  useEffect(() => {
+    refreshList.current = (bookmarkId) => {
+      if (bookmarks.some((b) => b.id === bookmarkId && b.scrape_status === 'PENDING')) fetchBookmarks({ quiet: true })
+    }
+  })
+  useEffect(() => {
+    const timers = new Map()
+    const onEvent = ({ detail }) => {
+      const id = detail?.bookmark_id
+      if (!id) return
+      clearTimeout(timers.get(id))
+      timers.set(id, setTimeout(() => { timers.delete(id); refreshList.current(id) }, 1000))
+    }
+    window.addEventListener('fuzeRealtimeEvent', onEvent)
+    return () => {
+      window.removeEventListener('fuzeRealtimeEvent', onEvent)
+      timers.forEach(clearTimeout)
+    }
+  }, [])
 
   const handleSemanticSearch = async (e) => {
     e.preventDefault()

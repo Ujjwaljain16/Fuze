@@ -12,7 +12,7 @@ const EXAMPLE_PASSAGE =
   'visit, so the app still opens when you are offline. A new version takes over the next time the page loads.';
 
 const STEPS = [
-  ['Save a page', 'From the web app, the Chrome extension, or your phone’s share menu once Fuze is installed there.'],
+  ['Save a page', 'From the web app, the Chrome extension, or an Android phone’s share menu once Fuze is installed there.'],
   ['Fuze reads it', 'It pulls out the text, splits it into passages and indexes them by meaning.'],
   ['Find it again', 'Search in your own words, ask a question, or open a project to see what helps with it.'],
 ];

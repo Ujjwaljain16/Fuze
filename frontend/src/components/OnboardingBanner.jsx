@@ -4,6 +4,7 @@ import { Button, IconButton } from './ui/Button'
 import { buttonClass } from './ui/classes'
 import { useAuth } from '../contexts/AuthContext'
 import { useNavigate } from 'react-router'
+import { isMobileWidth } from '../utils/breakpoints'
 
 const OnboardingBanner = () => {
   const { isAuthenticated } = useAuth()
@@ -37,10 +38,8 @@ const OnboardingBanner = () => {
   }, [isAuthenticated])
 
   const checkExtensionStatus = () => {
-    // Check if extension is installed (this would need to be implemented)
-    // For now, we'll check localStorage or a flag
-    const extensionInstalled = localStorage.getItem('extension_installed') === 'true'
-    setHasExtension(extensionInstalled)
+    // Set on the last step of the install page. Phones can't install it, so they aren't asked to.
+    setHasExtension(isMobileWidth() || localStorage.getItem('extension_installed') === 'true')
   }
 
   const handleDismiss = () => {

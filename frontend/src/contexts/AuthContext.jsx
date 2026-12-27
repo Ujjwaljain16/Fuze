@@ -53,9 +53,9 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const initializeAuth = async () => {
-      // Attempt to fetch user data on mount (session is in cookies)
-      // If user is not in localStorage, we must check the backend
-      if (!userRef.current) {
+      // Nobody in localStorage: only cookies could hold a session. In production the API is on another site
+      // and never gets them, so asking would cost every visitor two requests that can only fail.
+      if (!userRef.current && !import.meta.env.PROD) {
         await fetchUser({ quiet: true })
       }
       

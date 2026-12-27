@@ -349,4 +349,29 @@ describe('Bookmarks page', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent("Search by meaning didn't work. Try again.")
     })
   })
+
+  it('goes back a page when the last bookmark of the last page is deleted', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    api.get.mockImplementation((_, { params }) => Promise.resolve(params.page === 2
+      ? page([], { total: 10, pages: 1 })
+      : page([bookmark(3, 'Left over')], { total: 10, pages: 1 })))
+    fireEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(await screen.findByText('Left over')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing saved yet')).not.toBeInTheDocument()
+  })
+
+  it('shows the title once a page in the list has been read', async () => {
+    api.get.mockResolvedValue(page([bookmark(7, 'Untitled Bookmark', { has_content: false, scrape_status: 'PENDING' })]))
+    renderPage()
+    expect(await screen.findByText('Still reading this page')).toBeInTheDocument()
+    api.get.mockResolvedValue(page([bookmark(7, 'Tuning pgvector')]))
+    window.dispatchEvent(new CustomEvent('fuzeRealtimeEvent', { detail: { type: 'bookmark.pipeline.scrape.completed', bookmark_id: 7 } }))
+    expect(await screen.findByText('Tuning pgvector', {}, { timeout: 3000 })).toBeInTheDocument()
+
+    const calls = api.get.mock.calls.length
+    window.dispatchEvent(new CustomEvent('fuzeRealtimeEvent', { detail: { type: 'bookmark.pipeline.analysis.completed', bookmark_id: 7 } }))
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    expect(api.get).toHaveBeenCalledTimes(calls)   // nothing left to fill in
+  })
 })

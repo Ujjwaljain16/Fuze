@@ -59,14 +59,8 @@ export default function FuzeAuth() {
       score += 1;
     }
 
-    // Optional: special character check
-    if (!/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-      errors.special = 'At least one special character';
-    } else {
-      score += 1;
-    }
-
-    // Check for common patterns (bonus points)
+    // Bonus points: not required, by us or by the server
+    if (/[^A-Za-z0-9]/.test(password)) score += 1;
     if (password.length >= 12) score += 1;
     if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
 

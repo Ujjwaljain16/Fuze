@@ -25,6 +25,7 @@ const ProjectDetail = () => {
   const [loading, setLoading] = useState(true)
   const [tasksLoading, setTasksLoading] = useState(false)
   const [showAITaskModal, setShowAITaskModal] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [aiGenerating, setAiGenerating] = useState(false)
   const [skillLevel, setSkillLevel] = useState('intermediate')
   const [expandedTasks, setExpandedTasks] = useState(new Set())
@@ -50,6 +51,7 @@ const ProjectDetail = () => {
   const fetchProjectData = async () => {
     try {
       setLoading(true)
+      setLoadError(false)
       const projectRes = await api.get(`/api/projects/${id}`)
 
       // Backend returns project directly in response.data, not in response.data.project
@@ -68,7 +70,7 @@ const ProjectDetail = () => {
       } else if (err.response?.status === 403) {
         error('You do not have access to this project')
       } else {
-        error("Couldn't load the project")
+        setLoadError(true)
       }
     } finally {
       setLoading(false)
@@ -241,6 +243,20 @@ const ProjectDetail = () => {
           <Skeleton className="mt-3 h-4 w-3/4" />
           <div className="mt-8"><SkeletonRows count={4} label="Loading tasks" /></div>
         </div>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
+        {backLink}
+        <EmptyState
+          title="Couldn't load this project"
+          actions={<Button onClick={() => { fetchProjectData(); fetchTasks() }}>Try again</Button>}
+        >
+          Fuze couldn&apos;t reach the server. Check your connection, then try again.
+        </EmptyState>
       </div>
     )
   }
