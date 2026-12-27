@@ -362,24 +362,14 @@ def get_redis_client() -> Optional[redis.Redis]:
     return None
 
 
-_pubsub_connection_pool = None
-_pubsub_pool_lock = threading.Lock()
+_stream_connection_pool = None
+_stream_pool_lock = threading.Lock()
 
 
-def get_pubsub_client() -> Optional[redis.Redis]:
-    """Return a redis.Redis client backed by a SEPARATE connection pool, dedicated
-    to long-lived pub/sub subscriptions (SSE streams).
-
-    SSE viewers (blueprints/events.py) hold a Redis connection open for the
-    entire lifetime of their stream, which can be minutes to hours. If they
-    shared the main `redis_cache` pool (max_connections=50, used for every
-    request-path cache read/write), enough concurrent SSE viewers would
-    exhaust it and every other Redis-backed request in this worker process
-    would start failing with "too many connections" -- not just SSE viewers.
-    Isolating the pool means SSE saturation degrades only new SSE
-    connections, not caching/rate-limiting/everything else.
-    """
-    global _pubsub_connection_pool
+def get_stream_client() -> Optional[redis.Redis]:
+    """The client utils/live_events.py waits for events with. Its reads block for a minute, which the timeouts of
+    the shared request pool don't allow."""
+    global _stream_connection_pool
 
     redis_url = os.environ.get('REDIS_URL')
     if not redis_url:
@@ -389,13 +379,12 @@ def get_pubsub_client() -> Optional[redis.Redis]:
         redis_url = redis_url.replace('redis://', 'rediss://', 1)
 
     try:
-        with _pubsub_pool_lock:
-            if _pubsub_connection_pool is None:
+        with _stream_pool_lock:
+            if _stream_connection_pool is None:
                 pool_kwargs = {
                     'decode_responses': False,
                     'socket_connect_timeout': 5,
-                    'socket_timeout': 35,  # longer than read_user_stream blocks
-                    'max_connections': 40,  # one per open tab, plus closed ones until their read returns
+                    'socket_timeout': 75,  # longer than live_events.BLOCK_MS
                     'socket_keepalive': True,
                     'health_check_interval': 15,
                     'retry_on_timeout': True,
@@ -409,9 +398,9 @@ def get_pubsub_client() -> Optional[redis.Redis]:
                         pool_kwargs['ssl_cert_reqs'] = ssl.CERT_REQUIRED
                         pool_kwargs['ssl_check_hostname'] = True
 
-                _pubsub_connection_pool = redis.ConnectionPool.from_url(redis_url, **pool_kwargs)
+                _stream_connection_pool = redis.ConnectionPool.from_url(redis_url, **pool_kwargs)
 
-        return redis.Redis(connection_pool=_pubsub_connection_pool)
+        return redis.Redis(connection_pool=_stream_connection_pool)
     except Exception as e:
-        logger.error("pubsub_pool_connection_failed", extra={"error": str(e)})
+        logger.error("stream_pool_connection_failed", extra={"error": str(e)})
         return None

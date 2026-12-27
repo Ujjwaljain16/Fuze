@@ -231,9 +231,10 @@ and the pipeline reconciler enqueues it later. URLs over 2048 bytes are rejected
 
 `EventSource` can't send an `Authorization` header, so the browser first mints a
 ticket and opens the stream with `?ticket=...`; access tokens never go in URLs. The
-stream reads the user's Redis Stream (`fuze:events:stream:{user_id}`) with blocking
-`XREAD`, and each entry's stream id is the SSE `id`: on reconnect the browser sends
-it back as `Last-Event-ID` and reading resumes right after it. The progress SSE
+events come from the user's Redis Stream (`fuze:events:stream:{user_id}`), and each
+entry's stream id is the SSE `id`: on reconnect the browser sends it back as
+`Last-Event-ID` and reading resumes right after it. Each web process reads the streams
+of all its open tabs with one blocking `XREAD` (`utils/live_events.py`). The progress SSE
 endpoints authenticate with `verify_jwt_in_request` or a stream ticket, so revoked
 tokens and refresh tokens are refused.
 
@@ -684,6 +685,7 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 | `/api/recommendations/generate-context` | 10 requests | 1 minute | Per User |
 | `/api/search/supabase-semantic` | 30 requests | 1 minute | Per User |
 | `/api/ask` | 10/min, 100/day | moving window | Per User |
+| `/api/realtime/stream` | 300 requests | 1 minute | Per IP (the browser can't send a token; tickets count per user) |
 | All other endpoints | 50/min, 200/hour, 1000/day | moving window | Per user, else per IP |
 
 **Note**: Requests are counted in the memory of each web process (moving window). In Redis, counting cost four

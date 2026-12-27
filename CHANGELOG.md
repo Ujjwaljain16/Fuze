@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Live updates no longer stop at 80 open tabs: all tabs of a web process share one Redis connection, and an idle tab
+  uses no Redis commands of its own (it used 144 an hour). People who share an address can open more of them.
 - A page that someone else already saved with the same text is not embedded or described by Gemini a second time.
 - Saved pages wait in Postgres instead of Redis, single saves ahead of bulk imports, and people importing at the same
   time take turns (migrations 0021 and 0022). Redis commands for one bookmark: 6 instead of 150 to fetch and index an

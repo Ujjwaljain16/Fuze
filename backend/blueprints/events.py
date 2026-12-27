@@ -4,17 +4,21 @@ Provides /api/realtime/stream with Last-Event-ID replay from Redis Streams.
 """
 
 import json
+import queue
 import time
 from typing import Generator
 from flask import Blueprint, Response, request, jsonify, stream_with_context
 from core.http_errors import error_response
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from core.logging_config import get_logger
+from middleware.rate_limiting import limiter
 from utils.stream_tickets import mint_stream_ticket, consume_stream_ticket
 
 logger = get_logger(__name__)
 
 events_bp = Blueprint('events', __name__, url_prefix='/api')
+
+HEARTBEAT_SECONDS = 15
 
 
 @events_bp.route('/realtime/stream-ticket', methods=['POST'])
@@ -37,7 +41,9 @@ def mint_realtime_stream_ticket():
     return jsonify({'ticket': ticket}), 200
 
 
+# Counted per address, because EventSource sends no token, and a whole college can share one. Tickets are limited per user.
 @events_bp.route('/realtime/stream', methods=['GET'])
+@limiter.limit("300 per minute")
 @jwt_required(optional=True)
 def stream_realtime_events():
     """
@@ -66,58 +72,50 @@ def stream_realtime_events():
     def generate_sse_stream() -> Generator[str, None, None]:
         connected = json.dumps({'status': 'connected', 'user_id': user_id_int, 'time': time.time()})
 
-        # Live events straight from the user's Redis Stream, which is where producers write
-        # (utils.event_bus.publish_pipeline_event). The old loop subscribed to a pub/sub channel
-        # nothing published to, so no live event ever arrived. Each SSE id is the stream entry id:
-        # on reconnect the browser sends it back as Last-Event-ID and reading resumes right after
-        # it, so missed events are replayed without a separate code path.
-        #
-        # Uses the dedicated long-lived connection pool (utils.redis_utils.get_pubsub_client):
-        # sharing the request-path pool would let SSE viewers starve every other Redis request.
-        from utils.redis_utils import get_pubsub_client
-        from utils.event_bus import latest_stream_id, read_user_stream, valid_stream_id
-        client = get_pubsub_client()
+        # Each SSE id is the entry's id in the user's Redis stream, which producers write to
+        # (utils.event_bus.publish_pipeline_event). The browser sends it back as Last-Event-ID when it reconnects,
+        # and gets what it missed.
+        from utils.event_bus import latest_stream_id, valid_stream_id
+        from utils.live_events import live_events
+        from utils.redis_utils import get_redis_client
+        client = get_redis_client()
         if not client:
             yield f"event: system.connected\ndata: {connected}\n\n"
             yield f"event: system.warning\ndata: {json.dumps({'message': 'Redis unavailable for live stream'})}\n\n"
             return
 
-        # Start from a real entry id, not '$': '$' means "from now" again on every read, so an event arriving
-        # between two reads was lost. The browser gets it too, and can resume before any event has come.
+        # A real entry id, not '$', so that the browser can resume from it before any event has come.
         cursor = last_event_id if valid_stream_id(last_event_id) else None
         try:
             cursor = cursor or latest_stream_id(client, user_id_int)
         except Exception as e:
-            # The loop below asks again. Starting from 0-0 instead would replay a day of old events as new.
+            # Asked once more below. Starting from 0-0 instead would replay a day of old events as new.
             logger.warning(f"redis_stream_latest_failed: {e}", extra={"user_id": user_id_int})
         event_id = f"id: {cursor}\n" if cursor else ""
         yield f"{event_id}event: system.connected\ndata: {connected}\n\n"
-        last_ping = time.time()
-        consecutive_errors = 0
-        stream_started = time.time()
-        MAX_STREAM_SECONDS = 30 * 60  # force periodic reconnect so one connection can't hold its
-        # pool slot indefinitely; EventSource reconnects (with Last-Event-ID) on close.
-
-        while time.time() - stream_started <= MAX_STREAM_SECONDS:
+        if not cursor:
+            time.sleep(1)
             try:
-                cursor = cursor or latest_stream_id(client, user_id_int)
-                entries = read_user_stream(client, user_id_int, cursor)
-                consecutive_errors = 0
-            except Exception as loop_err:
-                consecutive_errors += 1
-                if consecutive_errors > 10:
-                    logger.error(f"sse_loop_fatal_errors: {loop_err}", extra={"user_id": user_id_int})
+                cursor = latest_stream_id(client, user_id_int)
+            except Exception:
+                return   # the browser reconnects, waiting longer each time
+
+        stream_started = time.time()
+        MAX_STREAM_SECONDS = 30 * 60  # the browser reconnects, with Last-Event-ID
+        tab = live_events.open(user_id_int, cursor)
+        try:
+            while time.time() - stream_started <= MAX_STREAM_SECONDS:
+                try:
+                    item = tab.events.get(timeout=HEARTBEAT_SECONDS)
+                except queue.Empty:
+                    yield f": heartbeat {int(time.time())}\n\n"   # fails when the browser is gone
+                    continue
+                if item is None:
                     return
-                time.sleep(1)
-                continue
-
-            for stream_id, evt in entries:
-                cursor = stream_id
+                stream_id, evt = item
                 yield f"id: {stream_id}\nevent: {evt.get('type', 'message')}\ndata: {json.dumps(evt)}\n\n"
-
-            if time.time() - last_ping > 15:
-                yield f": heartbeat {int(time.time())}\n\n"
-                last_ping = time.time()
+        finally:
+            live_events.close(tab)
 
         yield f"event: system.reconnect\ndata: {json.dumps({'message': 'stream_ttl_reached'})}\n\n"
 

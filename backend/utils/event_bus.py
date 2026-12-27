@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 from datetime import datetime
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional
 from core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -97,19 +97,19 @@ def publish_pipeline_event(
         try:
             from utils.redis_utils import redis_cache
             if redis_cache and redis_cache.client:
-                user_stream_key = f"fuze:events:stream:{user_id}"
+                stream_key = user_stream_key(user_id)
                 raw_json = json.dumps(event_payload)
                 
                 # XADD into user-specific Redis Stream with capped length
                 pipe = redis_cache.client.pipeline(transaction=False)
                 pipe.xadd(
-                    user_stream_key,
+                    stream_key,
                     {"event": raw_json},
                     maxlen=STREAM_MAX_LEN,
                     approximate=True
                 )
                 if time.monotonic() - _expiry_set.get(user_id, -STREAM_TTL_SECONDS) > EXPIRY_REFRESH_SECONDS:
-                    pipe.expire(user_stream_key, STREAM_TTL_SECONDS)
+                    pipe.expire(stream_key, STREAM_TTL_SECONDS)
                     _expiry_set[user_id] = time.monotonic()
                 pipe.execute()
         except Exception as redis_err:
@@ -152,34 +152,23 @@ def publish_pipeline_event(
         return None
 
 
-_STREAM_ID = re.compile(r"^\d+-\d+$")
+_STREAM_ID = re.compile(r"[0-9]{1,20}-[0-9]{1,20}")
+
+
+def user_stream_key(user_id: int) -> str:
+    return f"fuze:events:stream:{user_id}"
 
 
 def valid_stream_id(value: Optional[str]) -> bool:
-    return value is not None and bool(_STREAM_ID.match(value))
+    """Whether Redis accepts it as a stream id. One it refuses would fail the read that all open tabs share."""
+    if value is None or not _STREAM_ID.fullmatch(value):
+        return False
+    return all(int(part) < 2 ** 64 for part in value.split('-'))
 
 
 def latest_stream_id(client, user_id: int) -> str:
     """The id of the user's newest entry, to read what comes after it."""
-    newest = client.xrevrange(f"fuze:events:stream:{user_id}", count=1)
+    newest = client.xrevrange(user_stream_key(user_id), count=1)
     if not newest:
         return '0-0'
     return newest[0][0].decode('utf-8')
-
-
-def read_user_stream(client, user_id: int, cursor: str, block_ms: int = 25000,
-                     count: int = 50) -> List[Tuple[str, Dict[str, Any]]]:
-    """Entries after `cursor` ('$' = only new ones) as (stream_id, public event), waiting up to
-    block_ms for the first one."""
-    response = client.xread({f"fuze:events:stream:{user_id}": cursor}, count=count, block=block_ms)
-    entries = []
-    for _stream, messages in response or []:
-        for msg_id, fields in messages:
-            raw = fields.get(b'event') or fields.get('event')
-            if raw is None:
-                continue
-            if isinstance(raw, bytes):
-                raw = raw.decode('utf-8')
-            msg_id = msg_id.decode('utf-8') if isinstance(msg_id, bytes) else msg_id
-            entries.append((msg_id, EventTranslator.translate_to_public(json.loads(raw))))
-    return entries
