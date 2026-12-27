@@ -6,6 +6,7 @@ import { useToast } from '../contexts/ToastContext'
 import api from '../services/api'
 import { getSafeHref } from '../utils/urlSafety'
 import { CATEGORIES } from '../utils/categories'
+import { usableTitle } from '../utils/shareRedirect'
 import { Button } from '../components/ui/Button'
 import { buttonClass, cx, focusRing } from '../components/ui/classes'
 import { FormField, SelectField, TextAreaField, TextField } from '../components/ui/Field'
@@ -87,10 +88,13 @@ const SaveContent = () => {
     setExtracting(true)
     try {
       const response = await api.post('/api/bookmarks/extract-url', { url: formData.url })
-      if (response.data) {
+      const title = usableTitle(response.data?.title)
+      if (title) {
         // Only the title: Notes are the user's own words, and the page text is fetched and indexed anyway.
-        setFormData((prev) => ({ ...prev, title: response.data.title || prev.title }))
+        setFormData((prev) => ({ ...prev, title }))
         success('Filled in the title from the page')
+      } else {
+        error(response.data?.message || "Couldn't read the page. Fill in the title yourself.")
       }
     } catch (err) {
       console.error('Error extracting URL data:', err)

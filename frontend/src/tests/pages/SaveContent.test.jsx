@@ -66,6 +66,19 @@ describe('SaveContent page', () => {
     expect(screen.getByLabelText(/Notes/)).toHaveValue('')
   })
 
+  it('says so when the page has no title to offer, and keeps the one that was typed', async () => {
+    api.post.mockImplementation((url) => Promise.resolve({ data: url === '/api/bookmarks/extract-url'
+      ? { title: '', success: false, message: 'Fuze reads and names Instagram posts after you save them' }
+      : { isDuplicate: false } }))
+    renderPage()
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://www.instagram.com/reel/DT2e6CADS-D/' } })
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: 'My title' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in from page' }))
+
+    expect(await screen.findByText('Fuze reads and names Instagram posts after you save them')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Title/)).toHaveValue('My title')
+  })
+
   it('says when the page is already in the library', async () => {
     api.post.mockResolvedValue({ data: { isDuplicate: true, existingBookmark: { url: 'https://example.com/a', title: 'Old copy' } } })
     renderPage()
