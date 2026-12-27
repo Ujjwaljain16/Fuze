@@ -88,7 +88,7 @@ class ContentAcquisitionEngine:
         self.decision_engine = DecisionEngine()
         self.event_publisher = ScrapingEventPublisher()
 
-    def _acquire_from_source_api(self, url: str, bookmark_id: Optional[int],
+    def _acquire_from_source_api(self, url: str, bookmark_id: Optional[int], wait_for_turn: bool = False,
                                  _depth: int = 0) -> Optional[ContentDocument]:
         """Use the site's official API when there is one (GitHub, arXiv, Wikipedia, Stack Exchange, ...)."""
         from scrapers.source_adapters import SourceUnavailable, fetch_from_source
@@ -106,7 +106,8 @@ class ContentAcquisitionEngine:
 
         # e.g. a Hacker News link post: the linked article is what was saved.
         if content.follow_url and _depth == 0 and is_safe_url(content.follow_url):
-            linked = self.acquire_and_normalize(content.follow_url, bookmark_id=bookmark_id, _depth=1)
+            linked = self.acquire_and_normalize(content.follow_url, bookmark_id=bookmark_id,
+                                                wait_for_turn=wait_for_turn, _depth=1)
             if linked.markdown_content.strip():
                 own_text = "" if content.text.startswith("Link:") else content.text
                 body = "\n\n".join(p for p in (own_text, linked.markdown_content) if p)
@@ -380,9 +381,11 @@ class ContentAcquisitionEngine:
             return self._attempt_archive(url, bookmark_id)
         return self._attempt_http(url, bookmark_id, circuit_breaker)
 
-    def acquire_and_normalize(self, url: str, bookmark_id: Optional[int] = None, _depth: int = 0) -> ContentDocument:
+    def acquire_and_normalize(self, url: str, bookmark_id: Optional[int] = None, wait_for_turn: bool = False,
+                              _depth: int = 0) -> ContentDocument:
         """
-        Execute 5-stage acquisition & normalization pipeline on target URL.
+        Execute 5-stage acquisition & normalization pipeline on target URL. With `wait_for_turn`, a site that
+        was read too often just now is waited for, up to ten seconds, instead of reported as a failure.
         """
         # --- STAGE 1: Acquisition Manager (Robots, Rate Limit, Circuit Breaker, Policy) ---
         domain = urlparse(url).netloc.lower()
@@ -393,7 +396,7 @@ class ContentAcquisitionEngine:
         # strategy_plan empty routes straight to the "fetch failed" fallback below.
         if is_safe_url(url):
             # Official APIs first: they are meant to be called and don't fall under robots.txt.
-            source_doc = self._acquire_from_source_api(url, bookmark_id, _depth)
+            source_doc = self._acquire_from_source_api(url, bookmark_id, wait_for_turn, _depth)
             if source_doc is not None:
                 return source_doc
             # Both checks used to be logged and then ignored. A disallow also rules out every
@@ -403,7 +406,7 @@ class ContentAcquisitionEngine:
                 logger.info("acquisition_disallowed_by_robots", extra={"url": url})
                 return self._unfetched(url, "disallowed", retryable=False, note="Disallowed by robots.txt")
             allowed, wait_time = self.rate_limiter.acquire(url)
-            if not allowed and bookmark_id:
+            if not allowed and wait_for_turn:
                 # A background job has time. Turned away here, an import of many links to one site would
                 # leave most of them unread for an hour.
                 time.sleep(wait_time)

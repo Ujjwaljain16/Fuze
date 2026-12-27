@@ -167,7 +167,7 @@ Turn it off with `ENABLE_READER_FALLBACK=false` if no third party may see bookma
 |---|---|---|
 | Extension capture | None | None |
 | Adapters | None (keyless) | Per API: GitHub 60/h unauthenticated, Stack Exchange 300/day per IP, others generous |
-| HTTP | Our egress | Our per-domain limiter: 5 requests per 10 s |
+| HTTP | Our egress | Our per-domain limiter: 5 requests per 10 s. A background job waits for its turn, a preview in the save form doesn't |
 | Reader | Free without a key; free key with 10M tokens; then paid per token | 20 RPM per IP without a key |
 | Archive | None | Unpublished: low volume only |
 
