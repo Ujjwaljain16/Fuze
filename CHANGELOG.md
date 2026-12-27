@@ -4,6 +4,7 @@
 
 - Search is exact and takes about 40% less space per bookmark: the vector, word and title indexes that covered every
   user's rows are gone, and passage vectors are stored in half precision (migration 0020).
+- At most the first 100,000 characters of a page are stored, which is all that search reads.
 
 ## 1.0.0 - 2026-10-14
 

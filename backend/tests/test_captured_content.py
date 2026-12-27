@@ -196,3 +196,24 @@ def test_recapture_does_not_replace_clearly_better_stored_text(app, client, auth
     assert resp.status_code == 200
     assert resp.json['contentCaptured'] is False
     assert _bookmark(app, bookmark_id).extracted_text == long_text
+
+
+def test_only_the_searchable_part_of_a_very_long_page_is_kept(app, test_user):
+    from models import MAX_PAGE_TEXT, SavedContent, db
+    with app.app_context():
+        bookmark = SavedContent(user_id=test_user['id'], url=_url(), title='Long', extracted_text='x' * (MAX_PAGE_TEXT + 1))
+        db.session.add(bookmark)
+        db.session.commit()
+        db.session.refresh(bookmark)
+        assert len(bookmark.extracted_text) == MAX_PAGE_TEXT
+        bookmark.extracted_text = None
+        db.session.commit()
+
+
+def test_a_very_long_page_does_not_replace_its_own_shortened_capture():
+    from dataclasses import replace
+    from models import MAX_PAGE_TEXT
+    from services.captured_content import fetch_beats_capture
+    page = 'word ' * MAX_PAGE_TEXT
+    fetched = replace(build_captured_document(_url(), CapturedPage(text=ARTICLE_WORDS), 'Long'), markdown_content=page)
+    assert not fetch_beats_capture(page[:MAX_PAGE_TEXT], fetched)

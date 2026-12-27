@@ -8,7 +8,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.schema import CreateColumn
 from pgvector.sqlalchemy import HALFVEC, Vector
 from sqlalchemy import event
-from sqlalchemy.orm import backref, column_property, relationship
+from sqlalchemy.orm import backref, column_property, relationship, validates
 from core.logging_config import get_logger
 
 if TYPE_CHECKING:
@@ -102,6 +102,10 @@ class Project(Base):
 
     tasks = relationship('Task', backref='project', lazy=True, cascade='all, delete-orphan')
 
+# Search reads this much of a page: the word index stops here, and the passages stop well before it.
+MAX_PAGE_TEXT = 100_000
+
+
 class SavedContent(Base):
     __tablename__ = 'saved_content'
     id = Column(Integer, primary_key=True)
@@ -135,6 +139,10 @@ class SavedContent(Base):
     strategy_used = Column(String(20), nullable=True)
     scrapling_version = Column(String(20), nullable=True)
     extractor_version = Column(String(20), nullable=True)
+
+    @validates('extracted_text')
+    def _keep_the_searchable_part(self, key, value):
+        return value[:MAX_PAGE_TEXT] if value else value
 
     # bool(extracted_text) computed in SQL, so list views can report it without loading the text.
     # Deferred: only queries that ask for it (undefer) pay for it.
