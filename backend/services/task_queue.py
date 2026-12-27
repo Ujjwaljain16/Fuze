@@ -14,7 +14,7 @@ from rq.job import Job, JobStatus
 from rq.exceptions import NoSuchJobError
 from redis import Redis, RedisError
 from core.logging_config import get_logger
-from utils.urls import is_instagram_post
+from utils.urls import is_hugging_face_page, is_instagram_post
 
 logger = get_logger(__name__)
 
@@ -181,14 +181,15 @@ INSTAGRAM_QUEUE = 'instagram'
 
 
 def instagram_has_own_worker() -> bool:
-    """INSTAGRAM_OWN_WORKER (default off): a worker on another host reads Instagram, because this host can't reach
-    it. See deploy/README.md."""
+    """INSTAGRAM_OWN_WORKER (default off): a worker on another host reads Instagram and Hugging Face pages, because
+    this host can't reach them. See deploy/README.md."""
     return os.environ.get('INSTAGRAM_OWN_WORKER', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def queue_for_page(url: str) -> str:
     """The queue of the jobs that request this page from its site."""
-    return INSTAGRAM_QUEUE if instagram_has_own_worker() and is_instagram_post(url) else 'default'
+    elsewhere = is_instagram_post(url) or is_hugging_face_page(url)
+    return INSTAGRAM_QUEUE if elsewhere and instagram_has_own_worker() else 'default'
 
 
 def bookmark_job_id(bookmark_id: int) -> str:

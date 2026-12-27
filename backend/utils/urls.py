@@ -67,6 +67,11 @@ def is_instagram_post(url: str) -> bool:
         _host(parsed) in _INSTAGRAM_HOSTS and re.search(r'/(?:reels?|p|tv)/[A-Za-z0-9_-]{9,}', parsed.path) is not None)
 
 
+def is_hugging_face_page(url: str) -> bool:
+    """Inside a Hugging Face Space these hosts resolve to a private address, which no fetch may connect to."""
+    return _host(urlparse(url)) in ('huggingface.co', 'hf.co')
+
+
 def media_key(url: str) -> Optional[Tuple[str, str]]:
     """(site, id) of a Reel, post or video. One item has many addresses, and a share adds a new tracking
     token to it every time (?igsh=, ?si=), so the id is what tells whether it was saved before."""
