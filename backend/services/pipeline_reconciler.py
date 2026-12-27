@@ -28,6 +28,7 @@ from typing import AbstractSet, Dict, Optional, Set
 from sqlalchemy import delete, or_, select
 
 from core.logging_config import get_logger
+from services.import_queue import GIVE_UP_AFTER
 
 logger = get_logger(__name__)
 
@@ -149,7 +150,10 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     candidates = (db.session.query(SavedContent.id, SavedContent.url, SavedContent.user_id,
                                    SavedContent.scrape_status, SavedContent.scraped_at)
                   .filter(or_(
-                      (SavedContent.scrape_status == 'PENDING') & (SavedContent.saved_at < stale),
+                      (SavedContent.scrape_status == 'PENDING') & (SavedContent.saved_at < stale)
+                      & or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale)
+                      & or_(SavedContent.import_queued_at.is_(None),
+                            SavedContent.import_queued_at < now - GIVE_UP_AFTER),
                       SavedContent.scrape_status == 'FAILED_FETCH',
                   ))
                   .order_by(SavedContent.saved_at)

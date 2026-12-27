@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bulk imports wait in Postgres instead of Redis and people importing at the same time take turns (migration 0021).
+  An imported bookmark costs 6 Redis commands instead of 267, not counting its AI description.
 - Search is exact and takes about 40% less space per bookmark: the vector, word and title indexes that covered every
   user's rows are gone, and passage vectors are stored in half precision (migration 0020).
 - At most the first 100,000 characters of a page are stored, which is all that search reads.

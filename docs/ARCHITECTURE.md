@@ -252,9 +252,14 @@ graph LR
 - **RQ workers** (`backend/worker.py`, `services/task_queue.py`): one on `default`, one on `high`, supervised by
   `supervisord.conf` next to Gunicorn. Each loads the embedding model in the parent process before forking so
   work horses share it.
+- **Bulk imports** don't use Redis jobs. Their rows wait in Postgres (`saved_content.import_queued_at`) and
+  `backend/import_worker.py` takes one bookmark from each waiting user in turn, then fetches and embeds it itself
+  (`services/import_queue.py`). Instagram and Hugging Face pages still go to the `instagram` queue when another host
+  reads them. The reconciler asks for the AI descriptions at the user's daily pace, and takes over a bookmark the
+  worker died on after 15 minutes, or one that nobody took for a day.
 - **Jobs.** `enqueue_unique()` uses one job id per bookmark and stage, so re-enqueueing is safe. Fetch jobs
   (`default`) retry twice (after 1 min, then 5 min); embedding jobs and login-triggered cache warming run on
-  `high`, so a fetched bookmark becomes searchable without waiting behind a bulk import. Project intent jobs
+  `high`, so a fetched bookmark becomes searchable without waiting behind other fetches. Project intent jobs
   retry three times. Job timeout is 10 minutes (cache warming 30 s). Enqueueing never raises: if Redis is down
   the bookmark stays `PENDING` and the reconciler enqueues it later. Web enqueues use a 5 s socket timeout.
 - **Pipeline stages** are recorded on the row (`scrape_status`, `embedding_status`, `analysis_status`).

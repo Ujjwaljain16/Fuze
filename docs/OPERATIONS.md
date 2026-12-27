@@ -136,13 +136,14 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
 |--------------------------------------|-------|------------------------------------------------------|-------------|
 | gunicorn workers (`gunicorn.conf.py`) | 2     | `DB_POOL_SIZE` 5 + `DB_MAX_OVERFLOW` 5               | 2 × 10 = 20 |
 | RQ workers (`rq_worker`, `rq_worker_high`) | 2 | `DB_WORKER_POOL_SIZE` 2 + `DB_WORKER_MAX_OVERFLOW` 1 | 2 × 3 = 6   |
-| **Total**                            |       |                                                      | **26**      |
+| Import worker (`import_worker`)      | 1     | the same `DB_WORKER_*` pair                          | 1 × 3 = 3   |
+| **Total**                            |       |                                                      | **29**      |
 
 - `backend/worker.py` sets `FUZE_PROCESS_ROLE=worker`, which selects the `DB_WORKER_*` pair; every
   other process uses the web pair. `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` never size worker pools.
 - RQ runs each job in a forked work horse with its own copy of the pool, so while a job runs a
   worker program can hold up to twice its pool (the reconciler thread in the parent plus the horse).
-  Budget `2 × 3` per RQ program if the margin is thin: 20 + 12 = 32.
+  Budget `2 × 3` per RQ program if the margin is thin: 20 + 12 + 3 = 35.
 - Migrations at boot use a separate, short-lived connection (`NullPool`); scripts run by hand
   (`scripts/*.py`) open their own pool too.
 - If the total exceeds the pooler's limit, lower the settings (for example `DB_POOL_SIZE=3`,
@@ -247,6 +248,9 @@ quota). Now:
   bookmark that is actually due. A pass over 150 stuck bookmarks costs under 10 commands
   (`test_an_idle_pass_over_a_big_backlog_costs_a_handful_of_redis_commands`).
 - Workers renew their idle registration every 30 minutes instead of every 7.
+- Bulk imports wait in Postgres, not Redis (`services/import_queue.py`). Fetching and indexing one imported
+  bookmark took 267 commands as RQ jobs with 1,000 more waiting, a third of them cache clearing that scans every
+  key, and takes 6 now. A page saved on its own still costs about 200. An AI description adds about 70 to either.
 
 Check the rate with a read-only sampler (it sees every client: Space, workers, your laptop):
 

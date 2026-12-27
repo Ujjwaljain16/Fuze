@@ -10,12 +10,14 @@ from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
 from services.multi_user_api_manager import has_gemini_allowance
+from services.task_queue import INSTAGRAM_QUEUE, enqueue_bookmarks_bulk, is_rq_available, queue_for_page
 from services.video_reader import video_mime
 from uow.unit_of_work import UnitOfWork
 from core import cache_keys
 from utils.redis_utils import redis_cache
 from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
+from datetime import datetime
 import logging
 import os
 import re
@@ -270,7 +272,8 @@ def bulk_import_bookmarks():
                 'title': title,
                 'notes': '',
                 'category': category,
-                'quality_score': 0
+                'quality_score': 0,
+                'import_queued_at': None if queue_for_page(url) == INSTAGRAM_QUEUE else datetime.utcnow(),
             })
             existing_urls.add(url)
             normalized_urls.add(norm_url)
@@ -280,12 +283,13 @@ def bulk_import_bookmarks():
             added_count = len(created_ids_urls)
             skipped_count += len(new_rows) - added_count
 
-            # One Redis transaction for the whole import; one at a time only if that fails.
-            from services.task_queue import enqueue_bookmarks_bulk, is_rq_available
-            enqueued = is_rq_available() and enqueue_bookmarks_bulk(
-                (bm_id, bm_url, user_id) for bm_id, bm_url in created_ids_urls)
-            if not enqueued:
-                for bm_id, bm_url in created_ids_urls:
+            # The import worker takes the rest from the database (services/import_queue.py).
+            elsewhere = [(bm_id, bm_url) for bm_id, bm_url in created_ids_urls
+                         if queue_for_page(bm_url) == INSTAGRAM_QUEUE]
+            # One Redis transaction for all of them; one at a time only if that fails.
+            if elsewhere and not (is_rq_available() and enqueue_bookmarks_bulk(
+                    (bm_id, bm_url, user_id) for bm_id, bm_url in elsewhere)):
+                for bm_id, bm_url in elsewhere:
                     try:
                         task_queue.process_bookmark_content_async(bm_id, bm_url, user_id)
                     except Exception as enqueue_err:
