@@ -5,7 +5,8 @@ import { completeOAuth, readOAuthRedirect } from '../services/oauth'
 import { getSafeInternalRedirect } from '../utils/urlSafety'
 import { buttonClass, cx } from '../components/ui/classes'
 
-const EXCHANGE_LOCK_KEY = 'oauth_exchange_in_progress'
+// Not in sessionStorage: a reload in the middle would leave it set, and that tab could never sign in again.
+let exchanging = false
 
 export default function OAuthCallback() {
   const navigate = useNavigate()
@@ -14,10 +15,8 @@ export default function OAuthCallback() {
 
   useEffect(() => {
     const handleCallback = async () => {
-      if (sessionStorage.getItem(EXCHANGE_LOCK_KEY) === '1') {
-        return
-      }
-      sessionStorage.setItem(EXCHANGE_LOCK_KEY, '1')
+      if (exchanging) return
+      exchanging = true
 
       const redirect = readOAuthRedirect()
       // Strip the token from the address bar and history before doing anything else.
@@ -51,7 +50,7 @@ export default function OAuthCallback() {
           }
         }, 700)
       } finally {
-        sessionStorage.removeItem(EXCHANGE_LOCK_KEY)
+        exchanging = false
       }
     }
 
