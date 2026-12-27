@@ -72,7 +72,7 @@ The Google client ID and secret live only in the Supabase Dashboard. The backend
 ## How it is implemented
 
 - Frontend:
-  - `frontend/src/services/oauth.js` is the one OAuth module. `startGoogleOAuth()` stores a pending marker (mode `signin` or `link`, timestamp) in `localStorage` and redirects to:
+  - `frontend/src/services/oauth.js` is the one OAuth module. `startGoogleOAuth()` stores a pending marker (mode `signin`, `link` or `reset`, timestamp) in `localStorage` and redirects to:
     `<VITE_SUPABASE_URL>/auth/v1/authorize?provider=google&redirect_to=<APP_ORIGIN>/oauth/callback`
   - `frontend/src/pages/OAuthCallback.jsx` finishes the flow: tokens are read from the URL fragment only, and only if a pending marker from this browser is under 10 minutes old. Other routes forward a stray fragment to `/oauth/callback` instead of handling it.
   - On `409 account_link_required` the callback explains what to do instead of failing.
@@ -84,6 +84,9 @@ The Google client ID and secret live only in the Supabase Dashboard. The backend
     - Rejects identities whose email isn't verified (`403`).
     - Signs in the user whose `provider_name='google'` and `provider_user_id` match the identity. If none exists and **an account with that email already exists**, it returns `409 account_link_required`: `/register` does not prove email ownership, so joining by email would let whoever registered the address first keep a password into the real owner's account.
     - Otherwise creates a new user with a random, unusable password and issues local JWT tokens (access and refresh, in cookies and in the response body).
+  - `POST /api/auth/reset-password` is the "forgot password" flow. Fuze sends no email, so Google proves the address instead:
+    - The Supabase user must have a **Google** identity whose verified email is the account's. An address that only Supabase confirmed is refused, because with confirmation emails off it confirms any address.
+    - It sets the password, ends every session, replaces any other Google identity on the account and returns a new session. That also repairs an account whose `provider_user_id` comes from an earlier Supabase project.
   - `POST /api/auth/link-oauth` (requires a signed-in user) connects the Google identity to the caller's own account. The Google email must match the account's email, and the identity must not already belong to another account.
   - A Google-created account can set its first password only after a sign-in in the last 15 minutes (it has no current password to confirm).
 

@@ -643,6 +643,42 @@ def supabase_oauth():
         return error_response('oauth_failed', 'OAuth sign-in failed', 500)
 
 
+@auth_bp.route('/reset-password', methods=['POST'])
+@limiter.limit("5 per 15 minutes")
+def reset_password():
+    """Set a new password after signing in to Google with the account's email. Ends every session and starts one."""
+    try:
+        data = json_object()
+        if (invalid := not_text_error(data, 'new_password')):
+            return invalid
+        new_password = data.get('new_password') or ''
+        with UnitOfWork() as uow:
+            auth_service = AuthService(uow)
+            is_valid, error_msg = auth_service.validate_password_strength(new_password)
+            if not is_valid:
+                return error_response('weak_password', error_msg, 400)
+            supa_user, error = _fetch_supabase_user(data.get('access_token'))
+            if error:
+                return error
+            user, access, refresh_token = auth_service.reset_password_with_google(supa_user, new_password)
+            user_data = {'id': user.id, 'username': user.username, 'email': user.email}
+        from core import cache_keys
+        from utils.redis_utils import redis_cache
+        redis_cache.delete_cache(cache_keys.profile(user_data['id']))
+        from core import login_throttle
+        login_throttle.clear_client_failures(user_data['id'], request.remote_addr or 'unknown')
+        logger.info(f"Password reset with Google: user={user_data['id']}")
+        response = jsonify({'access_token': access, 'refresh_token': refresh_token, 'user': user_data})
+        set_access_cookies(response, access)
+        set_refresh_cookies(response, refresh_token)
+        return response, 200
+    except (AuthenticationFailed, RegistrationFailed) as e:
+        return error_response('reset_rejected', str(e), 403)
+    except Exception as e:
+        logger.error(f"Password reset error: {e}", exc_info=True)
+        return error_response('internal_error', 'Could not reset the password', 500)
+
+
 @auth_bp.route('/link-oauth', methods=['POST'])
 @jwt_required()
 def link_oauth():

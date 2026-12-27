@@ -92,6 +92,7 @@ blocklist checks. Changing the password ends every other session.
 | `POST` | `/api/auth/check-username` | ❌ | Check username availability |
 | `POST` | `/api/auth/set-password` | ✅ | Set a password (Google-created accounts: needs a sign-in in the last 15 minutes) |
 | `POST` | `/api/auth/supabase-oauth` | ❌ | Exchange a Supabase (Google) access token for a session. Signs in only the account linked to that Google identity; `409 account_link_required` if an unlinked account has the same email |
+| `POST` | `/api/auth/reset-password` | ❌ | Set a new password and start a session, given a Supabase (Google) access token whose Google-verified email is the account's. Ends every other session |
 | `POST` | `/api/auth/link-oauth` | ✅ | Connect Google to the signed-in account (email must match) |
 
 **Login lockout**: failed passwords are counted per (account, client IP): five wrong
@@ -672,7 +673,7 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 
 | Endpoint Pattern | Limit | Window | Scope |
 |------------------|-------|--------|-------|
-| `/api/auth/login`, `/api/auth/set-password` | 5 requests | 15 minutes | Per user, else per IP |
+| `/api/auth/login`, `/api/auth/set-password`, `/api/auth/reset-password` | 5 requests | 15 minutes | Per user, else per IP |
 | `/api/auth/register` | 10 requests | 1 hour | Per user, else per IP |
 | `/api/auth/check-username` | 30 requests | 1 minute | Per IP |
 | `/api/auth/fork-session` | 20 requests | 1 hour | Per IP |
