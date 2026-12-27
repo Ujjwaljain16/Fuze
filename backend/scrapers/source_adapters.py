@@ -232,6 +232,7 @@ def hackernews(url: str) -> Optional[SourceContent]:
 
 # --- YouTube -----------------------------------------------------------------------------
 
+_YOUTUBE_PLAYER = re.compile(r"ytInitialPlayerResponse\s*=\s*(?=\{)")
 _ISO_DURATION = re.compile(r"^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
 
 
@@ -245,15 +246,23 @@ def _seconds(duration: Any) -> Optional[int]:
 
 
 def _youtube_page_details(watch_url: str) -> Dict[str, Any]:
-    """Description and upload date from the watch page's JSON-LD (VideoObject), falling back to its
-    standard description meta tags, and the length from its meta tag. Only when robots.txt allows us the page; never fatal."""
+    """Description, length and upload date from the watch page: the player's data has the whole description, the
+    page's JSON-LD (VideoObject) and meta tags only its start. Only when robots.txt allows us the page; never fatal."""
     from scrapers.robots_manager import RobotsManager
     details: Dict[str, Any] = {"description": None, "published_at": None, "seconds": None}
     try:
         if not RobotsManager().can_fetch(watch_url):
             return details
         from bs4 import BeautifulSoup
-        soup = BeautifulSoup(_get(watch_url, params={"hl": "en"}, accept="text/html").text, "html.parser")
+        page = _get(watch_url, params={"hl": "en"}, accept="text/html").text
+        if (found := _YOUTUBE_PLAYER.search(page)):
+            try:
+                video = json.JSONDecoder().raw_decode(page, found.end())[0].get("videoDetails") or {}
+                details["description"] = (video.get("shortDescription") or "").strip() or None
+                details["seconds"] = int(video.get("lengthSeconds") or 0) or None
+            except (ValueError, TypeError, AttributeError):
+                logger.info("youtube_player_data_unreadable", extra={"url": watch_url})
+        soup = BeautifulSoup(page, "html.parser")
         for script in soup.find_all("script", type="application/ld+json"):
             try:
                 data = json.loads(script.string or "")
@@ -264,7 +273,7 @@ def _youtube_page_details(watch_url: str) -> Dict[str, Any]:
                     details["description"] = details["description"] or item.get("description")
                     details["published_at"] = details["published_at"] or item.get("uploadDate")
         if (length := soup.find("meta", attrs={"itemprop": "duration"})):
-            details["seconds"] = _seconds(length.get("content"))
+            details["seconds"] = details["seconds"] or _seconds(length.get("content"))
         if not details["description"]:
             meta = (soup.find("meta", attrs={"name": "description"})
                     or soup.find("meta", attrs={"property": "og:description"}))
