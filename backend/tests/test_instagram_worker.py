@@ -1,4 +1,7 @@
 """Instagram read by a worker on another host, for when this one can't reach it; and previews that ask it nothing."""
+import os
+import subprocess
+import sys
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -125,3 +128,14 @@ def test_a_caption_and_a_video_stored_at_the_same_time_are_both_kept(app, test_u
     with app.app_context():
         text = db.session.get(SavedContent, bookmark_id).extracted_text
     assert 'Bridge, host and overlay' in text and 'Said in the video: Use git switch' in text
+
+
+def test_a_process_that_embeds_nothing_does_not_load_the_model_library():
+    """It takes about 350 MB, and the host of the Instagram worker has 512 MB."""
+    code = ("import sys, run_production, services.bookmark_processing_service, services.pipeline_reconciler;"
+            "sys.exit(' '.join({'torch', 'sentence_transformers'} & set(sys.modules)) or 0)")
+    nowhere = {'DATABASE_URL': 'postgresql://x:x@127.0.0.1:1/x', 'REDIS_URL': 'redis://127.0.0.1:1/0', 'SENTRY_DSN': ''}
+    backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    run = subprocess.run([sys.executable, '-c', code], cwd=backend, env={**os.environ, **nowhere},
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr[-500:]

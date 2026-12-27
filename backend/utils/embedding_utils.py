@@ -3,7 +3,6 @@ import hashlib
 import threading
 from typing import Optional, Any
 import numpy as np
-from sentence_transformers import SentenceTransformer
 from core.logging_config import get_logger
 from .redis_utils import redis_cache
 from .cooperative import run_cpu_bound
@@ -117,6 +116,8 @@ def _initialize_embedding_model_robust():
     global _embedding_model_name
     model_name = configured_model_name()
     try:
+        # Imported here because it takes about 350 MB, which processes that embed nothing must not pay for.
+        from sentence_transformers import SentenceTransformer
         logger.info("attempting_to_load_embedding_model", extra={"model_name": model_name})
         model = SentenceTransformer(model_name)
         dimension = model.encode(["test"]).shape[-1]

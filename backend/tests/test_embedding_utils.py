@@ -50,7 +50,7 @@ def test_model_load_failure_is_loud_not_hash_vectors(monkeypatch):
     from unittest.mock import patch
     eu = _reset_model(monkeypatch)
     monkeypatch.delenv('DISABLE_EMBEDDINGS', raising=False)
-    with patch.object(eu, 'SentenceTransformer', side_effect=OSError('no network')):
+    with patch('sentence_transformers.SentenceTransformer', side_effect=OSError('no network')):
         with pytest.raises(eu.EmbeddingUnavailable):
             eu.get_embedding('pgvector tuning')
     assert eu._embedding_model_initialized is False  # the next call tries again

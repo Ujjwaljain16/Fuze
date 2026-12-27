@@ -19,6 +19,9 @@ if backend_dir not in sys.path:
 
 from backend.run_production import create_app
 
+# Importing it takes seconds: do that while starting, not during someone's first search.
+import sentence_transformers  # noqa: F401
+
 # Create the application instance
 # This is called when Gunicorn imports this module
 app = create_app()
