@@ -440,6 +440,18 @@ def _engine_with(robots_ok=True, rate_ok=True):
     return engine, patches
 
 
+def test_waiting_as_long_as_the_limiter_says_is_enough():
+    """The wait was rounded to the nearest hundredth, so half the time it ended just before there was room."""
+    from scrapers.rate_limiter import DomainRateLimiter
+    limiter = DomainRateLimiter(max_requests=5, window_seconds=10)
+    limiter._redis = MagicMock()
+    limiter._redis.pipeline.return_value.execute.return_value = [0, 5, [(b'oldest', 1000.0)], True]
+    with patch('scrapers.rate_limiter.time.time', return_value=1003.496):
+        allowed, wait = limiter.acquire('https://example.com/a')
+    assert not allowed
+    assert 6.504 <= wait < 6.52
+
+
 @pytest.mark.parametrize('robots_ok,rate_ok,outcome,retryable', [
     (False, True, 'disallowed', False),
     (True, False, 'failed', True),

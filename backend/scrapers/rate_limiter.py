@@ -3,6 +3,7 @@ Domain Rate Limiter Module
 Per-domain token-bucket and sliding window rate limiting via Redis.
 """
 
+import math
 import time
 from urllib.parse import urlparse
 from typing import Tuple
@@ -63,7 +64,7 @@ class DomainRateLimiter:
                 wait_time = 1.0
 
             logger.warning("domain_rate_limit_exceeded", extra={"domain": domain, "current_count": current_count, "wait_time": wait_time})
-            return False, round(wait_time, 2)
+            return False, math.ceil(wait_time * 100) / 100  # up: a shorter wait ends just before there is room
         except Exception as e:
             logger.warning("rate_limit_check_failed", extra={"domain": domain, "error": str(e)})
             return True, 0.0
