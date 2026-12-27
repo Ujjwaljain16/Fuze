@@ -58,6 +58,17 @@ describe('a share opened while signed in', () => {
       expect(api.put).not.toHaveBeenCalled()
     })
 
+    it('knows the link the Instagram app shares, which does not name the post', async () => {
+      const link = 'https://www.instagram.com/share/I8z3lD3S4'
+      answers()
+      openShare({ text: link })
+      expect(await screen.findByRole('heading', { name: 'Instagram post' })).toBeInTheDocument()
+      expect(screen.getByLabelText(/^Video/)).toBeInTheDocument()
+      save()
+      await waitFor(() => expect(saved()).toEqual({ url: link, title: '', description: '' }))
+      expect(api.post.mock.calls.some(([url]) => url.endsWith('/extract-url'))).toBe(false)
+    })
+
     it('sends the video that was picked, once the link is saved', async () => {
       answers()
       api.put.mockResolvedValue({})

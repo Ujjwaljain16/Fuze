@@ -8,8 +8,9 @@ export const hostOf = (url) => {
 
 const instagramHost = (host) => /^(m\.)?instagram\.com$/.test(host)
 
-/** A Reel or post, whose video can be added by hand. */
-export const isInstagramPost = (url) => instagramHost(hostOf(url)) && /\/(reels?|p|tv)\/[\w-]{9,}/.test(url)
+/** A Reel or post, whose video can be added by hand. The app shares it as /share/<token>. */
+export const isInstagramPost = (url) =>
+  instagramHost(hostOf(url)) && /\/((reels?|p|tv)\/[\w-]{9,}|share\/[\w-]{6,})/.test(url)
 
 /** Where a bookmark is from, in the words people use for it: "Instagram Reel", else the host. */
 export const sourceOf = (url) => {
