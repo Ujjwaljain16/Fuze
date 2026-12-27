@@ -135,6 +135,31 @@ def test_the_video_follows_the_caption_and_replaces_an_earlier_reading():
     assert with_video(None, VideoContent('Hello')) == 'Instagram Reel\n\nSaid in the video: Hello'
 
 
+HINDI = {'speech': 'कंटेनर हटा देंगे तो डेटा भी चला जाएगा।', 'speech_in_english': 'If you remove the container, the data goes too.'}
+
+
+def test_speech_in_another_language_is_kept_and_also_stored_in_english(gemini):
+    gemini.return_value = HINDI
+    video, outcome = read_video(MP4, 7, 'upload')
+    text = with_video('Instagram Reel by @a\n\nCaption', video)
+    assert outcome == 'ok' and text == (
+        f"Instagram Reel by @a\n\nCaption\n\nSaid in the video: {HINDI['speech']}\n\n"
+        f"Said in the video, in English: {HINDI['speech_in_english']}")
+    assert with_video(text, SPOKEN) == with_video('Instagram Reel by @a\n\nCaption', SPOKEN)
+    assert '"speech_in_english"' in gemini.call_args.args[0]
+
+
+@pytest.mark.parametrize('speech,english', [(SPOKEN.speech, SPOKEN.speech), (SPOKEN.speech, ''), (SPOKEN.speech, None), ('', 'Hello')])
+def test_only_speech_that_needed_it_has_a_translation(gemini, speech, english):
+    gemini.return_value = {**ANSWER, 'speech': speech, 'speech_in_english': english}
+    assert read_video(MP4, 7, 'upload')[0].english == ''
+
+
+def test_the_label_of_a_translation_does_not_make_a_thin_post_describable():
+    thin = post_text(InstagramPost('Reel', 'a', 'wait for it 😂 #fyp'))
+    assert not enough_to_describe(with_video(thin, VideoContent('हाँ', english='Yes')), '')
+
+
 def test_what_is_said_makes_a_thin_post_describable_but_the_scenery_does_not():
     thin = post_text(InstagramPost('Reel', 'a', 'wait for it 😂 #fyp'))
     assert enough_to_describe(with_video(thin, SPOKEN), '')
