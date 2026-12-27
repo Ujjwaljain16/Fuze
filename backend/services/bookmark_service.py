@@ -3,6 +3,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from urllib.parse import urlparse
 
 from models import SavedContent
+from scrapers.source_adapters import known_instagram_post
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
 from utils.urls import media_key, normalize_url
@@ -36,6 +37,7 @@ class BookmarkService:
         if exact:
             return exact, 'exact'
 
+        url = known_instagram_post(url) or url
         # Stored URLs are kept as the user saved them, so gather the bookmarks on the same
         # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
         normalized_url = normalize_url(url)

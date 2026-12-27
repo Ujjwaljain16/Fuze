@@ -17,6 +17,7 @@ from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
+from core import cache_keys
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.captured_content import fetch_beats_capture, has_captured_content
@@ -24,6 +25,7 @@ from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_in
                                    reading_record, video_part, with_video)
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
+from utils.urls import is_instagram_share
 from core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -46,6 +48,52 @@ def _lock_row(uow, bookmark) -> None:
     """Wait for, then see, what another job is writing to this bookmark: its page and its video may be read on
     different workers, and each adds to the text that is there."""
     uow.session.refresh(bookmark, with_for_update=True)
+
+
+def merged_into(bookmark_id: int) -> int:
+    """The bookmark that took this one's place, else the same id: a video may arrive just after the merge."""
+    return redis_cache.get_cache(f'merged_bookmark:{bookmark_id}') or bookmark_id
+
+
+def _settle_share_link(bookmark_id: int, user_id: int, post_url: str) -> bool:
+    """Give a bookmark that was saved by a share link its post's address. True when the post was saved before: that
+    bookmark is kept, with the new note, tags and video, as when a full address is shared again."""
+    from models import BookmarkMetadata
+    from services.cache_invalidation_service import cache_invalidator
+    from services import task_queue
+    with UnitOfWork() as uow:
+        service = BookmarkService(uow)
+        repeat = service.get_bookmark(bookmark_id)
+        if not repeat:
+            return False
+        _lock_row(uow, repeat)
+        kept, _ = service.find_saved_page(user_id, post_url)
+        if kept is None:
+            repeat.url = post_url
+            return False
+        _lock_row(uow, kept)
+        kept_id, kept_url, was_read = kept.id, kept.url, bool(kept.extracted_text)
+        changed = bool(repeat.notes) and service.set_notes(kept, repeat.notes)
+        if repeat.tags:
+            kept.tags = repeat.tags
+        if (video_text := video_part(repeat.extracted_text)) and not video_part(kept.extracted_text):
+            kept.extracted_text = f"{kept.extracted_text or ''}{video_text}"
+            kept.content_hash = compute_content_hash(kept.extracted_text)
+            kept.embedding_status = kept.analysis_status = 'PENDING'
+            if (meta := uow.session.get(BookmarkMetadata, kept_id)):
+                meta.jsonb_payload = {**meta.jsonb_payload, **reading_record('ok')}
+            changed = True
+        redis_cache.set_cache(f'merged_bookmark:{bookmark_id}', kept_id, ttl=3600)
+        service.delete_bookmark(repeat)
+    logger.info("share_link_merged", extra={"bookmark_id": bookmark_id, "kept_id": kept_id})
+    cache_invalidator.after_content_delete(bookmark_id, user_id)
+    cache_invalidator.after_content_update(kept_id, user_id)
+    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+    if not was_read:
+        task_queue.process_bookmark_content_async(kept_id, kept_url, user_id)
+    elif changed:
+        PipelineOrchestrator().request_embedding(kept_id, user_id)
+    return True
 
 
 def _record_failed_fetch(bookmark_id: int, user_id: int, doc: ContentDocument, pipeline_run_id: str) -> bool:
@@ -266,6 +314,11 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 provider_raw_payload = dict(provider_raw_payload)
                 video_url, partial = provider_raw_payload.pop('video_url'), provider_raw_payload.pop('partial')
                 provider_raw_payload['has_video_url'] = bool(video_url)
+                if is_instagram_share(url):
+                    kind = 'reel' if provider_raw_payload['kind'] == 'Reel' else 'p'
+                    url = f"https://www.instagram.com/{kind}/{provider_raw_payload['code']}/"
+                    if _settle_share_link(bookmark_id, user_id, url):
+                        return
         elif isinstance(scraped, dict):
             extracted_text_raw = scraped.get('content', '')
             scraped_title = scraped.get('title', '')
@@ -447,6 +500,7 @@ def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
         raise VideoNotReadYet(outcome)
     if video is None:
         return
+    bookmark_id = merged_into(bookmark_id)
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark or bookmark.user_id != user_id:

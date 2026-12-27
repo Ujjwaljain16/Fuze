@@ -1,5 +1,6 @@
 """Instagram Reels and posts: one bookmark per post, what is read from it, and what is made of it."""
 import json
+import os
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -516,3 +517,107 @@ def test_saving_a_page_again_keeps_its_title_when_the_new_one_says_nothing(app, 
         client.post('/api/bookmarks', json={'url': URL, 'title': sent}, headers=auth_headers)
     with app.app_context():
         assert db.session.get(SavedContent, bookmark_id).title == kept
+
+
+# ---------------------------------------------------------------- the same post, shared by different short links
+
+REEL = f'https://www.instagram.com/reel/{CODE}/'
+
+
+def bookmarks_of(app, user_id):
+    from models import SavedContent, db
+    with app.app_context():
+        db.session.expire_all()
+        return [(row.id, row.url, row.notes or '', row.extracted_text or '')
+                for row in db.session.query(SavedContent).filter_by(user_id=user_id).order_by(SavedContent.id)]
+
+
+@pytest.fixture
+def read_share(app, fetch):
+    """Run the worker's job for a bookmark saved by a share link; returns what was asked of the queues."""
+    from services.bookmark_processing_service import process_bookmark_content_task
+
+    def run(bookmark_id, user_id):
+        fetch.side_effect = [landed(REEL, via=[SHARE]), answer(text=embed_page(media(video_url=None)))]
+        with app.app_context(), patch('scrapers.acquisition_engine.is_safe_url', return_value=True), \
+                patch('services.task_queue.process_bookmark_content_async') as fetch_page, \
+                patch('services.bookmark_processing_service.PipelineOrchestrator') as orchestrator:
+            process_bookmark_content_task(bookmark_id, SHARE, user_id)
+        return fetch_page, orchestrator.return_value.request_embedding
+    kept = {}
+    with patch('services.bookmark_processing_service.redis_cache') as cache:
+        cache.get_cache.side_effect = kept.get
+        cache.set_cache.side_effect = lambda key, value, ttl: kept.__setitem__(key, value)
+        yield run
+
+
+def test_a_bookmark_saved_by_a_share_link_gets_its_posts_address(app, test_user, read_share):
+    first = add_bookmark(app, test_user['id'], url=SHARE, scrape_status='PENDING')
+    read_share(first, test_user['id'])
+    (saved,) = bookmarks_of(app, test_user['id'])
+    assert saved[:2] == (first, REEL) and 'Bridge, host and overlay' in saved[3]
+
+
+@pytest.mark.parametrize('note,expected', [('watch tonight', 'watch tonight'), (None, 'old note')])
+def test_the_same_reel_shared_by_another_short_link_stays_one_bookmark(app, test_user, read_share, note, expected):
+    first = add_bookmark(app, test_user['id'], extracted_text='read before', notes='old note')
+    again = add_bookmark(app, test_user['id'], url=SHARE, scrape_status='PENDING', notes=note)
+    fetch_page, index = read_share(again, test_user['id'])
+    assert bookmarks_of(app, test_user['id']) == [(first, URL, expected, 'read before')]
+    assert index.called is bool(note)
+    fetch_page.assert_not_called()
+
+
+def test_a_saved_reel_that_was_never_read_is_read_after_the_merge(app, test_user, read_share):
+    first = add_bookmark(app, test_user['id'], scrape_status='FAILED_FETCH')
+    again = add_bookmark(app, test_user['id'], url=SHARE, scrape_status='PENDING')
+    fetch_page, _ = read_share(again, test_user['id'])
+    fetch_page.assert_called_once_with(first, URL, test_user['id'])
+    assert [row[0] for row in bookmarks_of(app, test_user['id'])] == [first]
+
+
+def test_another_users_bookmark_of_the_reel_is_not_touched(app, test_user, read_share):
+    from models import User, db
+    with app.app_context():
+        other = User(username='someone', email='someone@example.com', password_hash='x')
+        db.session.add(other)
+        db.session.commit()
+        other_id = other.id
+    theirs = add_bookmark(app, other_id, extracted_text='theirs')
+    mine = add_bookmark(app, test_user['id'], url=SHARE, scrape_status='PENDING', notes='mine')
+    read_share(mine, test_user['id'])
+    assert bookmarks_of(app, other_id) == [(theirs, URL, '', 'theirs')]
+    assert [row[:3] for row in bookmarks_of(app, test_user['id'])] == [(mine, REEL, 'mine')]
+
+
+def test_a_video_added_to_the_repeat_is_kept(app, client, auth_headers, test_user, read_share):
+    from services.video_reader import VideoContent, video_part, with_video
+    video = with_video('', VideoContent(speech='use git switch', on_screen=[], shows=''))
+    first = add_bookmark(app, test_user['id'], extracted_text='read before')
+    again = add_bookmark(app, test_user['id'], url=SHARE, extracted_text=video)
+    _, index = read_share(again, test_user['id'])
+    ((_, _, _, text),) = bookmarks_of(app, test_user['id'])
+    assert text.startswith('read before') and 'use git switch' in video_part(text)
+    index.assert_called_once_with(first, test_user['id'])
+
+
+def test_a_video_that_arrives_after_the_merge_goes_to_the_kept_bookmark(app, client, auth_headers, test_user, read_share):
+    first = add_bookmark(app, test_user['id'], extracted_text='read before')
+    again = add_bookmark(app, test_user['id'], url=SHARE, scrape_status='PENDING')
+    read_share(again, test_user['id'])
+    with patch('blueprints.bookmarks.has_gemini_allowance', return_value=True), \
+            patch('services.task_queue.enqueue_uploaded_video') as enqueue:
+        response = client.put(f'/api/bookmarks/{again}/video', data=b'\x00\x00\x00\x18ftypmp42' + b'0' * 64,
+                              headers={**auth_headers, 'Content-Type': 'video/mp4'})
+    os.remove(enqueue.call_args.args[2])
+    assert response.status_code == 202 and enqueue.call_args.args[0] == first
+
+
+def test_a_short_link_that_was_followed_before_is_recognised_when_saving(app, client, auth_headers, test_user, fetch):
+    first = add_bookmark(app, test_user['id'], extracted_text='read before', strategy_used='API:instagram')
+    fetch.side_effect = [landed(REEL, via=[SHARE])]
+    assert sa._instagram_post_code(SHARE) == CODE
+    with patch('services.task_queue.process_bookmark_content_async') as fetch_page:
+        saved = client.post('/api/bookmarks/quick-save', json={'url': SHARE}, headers=auth_headers)
+    assert saved.json['bookmark']['id'] == first and fetch.call_count == 1
+    fetch_page.assert_not_called()

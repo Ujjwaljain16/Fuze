@@ -15,7 +15,7 @@ from services.captured_content import CAPTURE_STRATEGY, capture_replaces, store_
 from services.pipeline_orchestrator import PipelineOrchestrator
 from uow.unit_of_work import UnitOfWork
 from utils.redis_utils import redis_cache
-from utils.urls import instagram_code
+from utils.urls import is_instagram_post
 
 logger = get_logger(__name__)
 
@@ -40,7 +40,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     url = url.strip()
     note_changed = already_read = False
     # Its page is mostly comments and menus: what the extension captured is kept only if the post can't be read.
-    is_post = bool(instagram_code(url))
+    is_post = is_instagram_post(url)
     try:
         with UnitOfWork() as uow:
             service = BookmarkService(uow)
