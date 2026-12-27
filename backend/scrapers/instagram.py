@@ -20,11 +20,15 @@ MIN_NOTE_WORDS = 2
 
 _CONTEXT = re.compile(r'"contextJSON":"((?:\\.|[^"\\])*)"')
 _HASHTAG = re.compile(r"#([^\s#@.,;:!?…\"'“”‘’()\[\]{}|/\\]+)")
-_TAG_RUN = re.compile(r"(?:^|\s)#[^\s#]+(?:[\s,]*#[^\s#]+)*[\s,.]*$")
+# A comma belongs to the separator only: if a tag could hold one too, "#a, #b, #c, ... text" takes minutes to match.
+_TAG_RUN = re.compile(r"(?:^|\s)#[^\s#,]+(?:[\s,]*#[^\s#,]+)*[\s,.]*$")
 # "AItools": the capitals before a lower-case word are usually an acronym plus that word's first letter
 # ("HTMLTips"), except after these.
 _CAMEL = re.compile(r"(?:AI|UI|UX|ML|SQL|API|AWS|DSA)(?=[a-z]{3})|[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _URL = re.compile(r"https?://\S+")
+# Thai, Japanese and Chinese are written without spaces: about three characters say as much as a word.
+_UNSPACED = "\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff"
+_UNSPACED_WORD = re.compile(f"[{_UNSPACED}]{{2,3}}")
 
 # Tags that chase reach and say nothing about the post.
 _REACH_TAGS = {
@@ -63,6 +67,7 @@ class InstagramPost:
     duration: Optional[int] = None  # seconds
     music: Optional[str] = None
     video_url: Optional[str] = None  # signed, stops working within hours
+    partial: bool = False  # from oEmbed, which does not say whether there is a video
 
 
 def _plain(text: object) -> str:
@@ -103,7 +108,7 @@ def parse_oembed(answer: str) -> Optional[InstagramPost]:
     data = json.loads(answer)
     if not isinstance(data, dict) or not data.get("author_name"):
         return None
-    return InstagramPost(kind="post", author=data["author_name"], caption=_plain(data.get("title")))
+    return InstagramPost(kind="post", author=data["author_name"], caption=_plain(data.get("title")), partial=True)
 
 
 def hashtag_words(tag: str) -> str:
@@ -164,8 +169,9 @@ def post_text(post: InstagramPost) -> str:
 
 
 def _meaningful_words(text: str) -> Set[str]:
-    words = (w.strip("'’").replace("'", "").replace("’", "")
-             for w in re.split(r"[^\w'’\u0900-\u0dff]+", _URL.sub(" ", text).lower()))
+    text = _URL.sub(" ", text).lower()
+    words = [w.strip("'’").replace("'", "").replace("’", "")
+             for w in re.split(rf"[^\w'’\u0900-\u0dff]+|[{_UNSPACED}]+", text)] + _UNSPACED_WORD.findall(text)
     return {w for w in words if len(w) > 1 and not w.isdigit() and w not in _EMPTY_WORDS}
 
 

@@ -45,6 +45,7 @@ def get_gemini_response(prompt: str, user_id: Optional[int] = None) -> Optional[
 # A request may be 20 MB, and base64 makes a video a third larger; a bigger one goes through the Files API.
 MAX_INLINE_VIDEO_BYTES = 14 * 1024 * 1024
 VIDEO_PREPARE_SECONDS = 90
+VIDEO_MAX_OUTPUT_TOKENS = 32768  # ten minutes of speech word for word, in any script, and the model's thinking
 
 
 class GeminiAnalyzer:
@@ -68,7 +69,7 @@ class GeminiAnalyzer:
         self.client: Any = None
         self._compat: Optional[llm_provider.OpenAICompatClient] = None
         # Why the last request returned nothing: 'quota' (key out of quota or balance), 'unavailable'
-        # (unreachable or erroring, so a retry later may work) or 'failed' (answered, but unusable).
+        # (unreachable or erroring, so a retry later may work), 'key_rejected' or 'failed' (answered, but unusable).
         # Callers use it to leave work waiting instead of recording a failure that was only an outage.
         self.last_failure: Optional[str] = None
         self.model = None  # kept for callers that test truthiness; the model name when ready
@@ -145,6 +146,10 @@ class GeminiAnalyzer:
                 return None
             return self._parse_json(self._request(
                 prompt, True, genai_types.Part.from_uri(file_uri=uploaded.uri, mime_type=mime)))
+        except genai_errors.ClientError as e:
+            logger.warning("gemini_video_upload_refused", extra={"code": e.code, "error": str(e)})
+            self.last_failure = self._why_refused(e)
+            return None
         finally:
             if uploaded is not None:
                 try:
@@ -153,6 +158,14 @@ class GeminiAnalyzer:
                     raise
                 except Exception as e:  # Google deletes it after 48 hours anyway
                     logger.info("gemini_video_not_deleted", extra={"error": str(e)})
+
+    def _why_refused(self, e) -> Optional[str]:
+        """last_failure for a 4xx answer. None: the request itself was at fault."""
+        if e.code in (402, 429):
+            from core import gemini_quota
+            gemini_quota.mark_exhausted(getattr(self, '_key', None), str(e))
+            return 'quota'
+        return 'key_rejected' if e.code in (401, 403) or 'API key' in str(e) else None
 
     def _parse_json(self, raw: Optional[str]) -> Optional[Union[Dict, List]]:
         if not raw:
@@ -198,7 +211,8 @@ class GeminiAnalyzer:
         if video is not None:
             contents = [video, prompt]
             # Copying, not composing; and small frames are enough to read captions laid over a video.
-            config.update(temperature=0, media_resolution=genai_types.MediaResolution.MEDIA_RESOLUTION_LOW)
+            config.update(temperature=0, media_resolution=genai_types.MediaResolution.MEDIA_RESOLUTION_LOW,
+                          max_output_tokens=VIDEO_MAX_OUTPUT_TOKENS)
         response = self.client.models.generate_content(
             model=model_name, contents=contents, config=genai_types.GenerateContentConfig(**config))
         text = (response.text or '').strip() if response else ''
@@ -261,12 +275,8 @@ class GeminiAnalyzer:
                         break
                     # One user's bad or exhausted key says nothing about the service for everyone else.
                     gemini_circuit_breaker.release_probe()
-                    if e.code in (402, 429):
-                        gemini_quota.mark_exhausted(getattr(self, '_key', None), str(e))
-                        count("quota_exhausted")
-                        self.last_failure = 'quota'
-                        return None
-                    count("client_error")
+                    self.last_failure = self._why_refused(e)
+                    count("quota_exhausted" if self.last_failure == 'quota' else "client_error")
                     return None
                 except Exception as e:
                     logger.warning("gemini_request_failed_attempt",

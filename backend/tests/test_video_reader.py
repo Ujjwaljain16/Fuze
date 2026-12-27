@@ -38,13 +38,32 @@ def test_a_video_is_read_with_its_owners_key(gemini):
     gemini.record.assert_called_once_with(7)
 
 
-@pytest.mark.parametrize('model_answer', [
-    None, [], 'text', {}, {'speech': '', 'on_screen_text': [], 'shows': ''}, {'speech': None, 'on_screen_text': 'x', 'shows': 5},
+@pytest.mark.parametrize('model_answer,outcome', [
+    (None, 'failed'), (['cut off'], 'failed'), ('text', 'failed'), ({}, 'nothing_found'),
+    ({'speech': '', 'on_screen_text': [], 'shows': ''}, 'nothing_found'), ({'speech': None, 'on_screen_text': 'x', 'shows': 5}, 'nothing_found'),
 ])
-def test_an_empty_or_odd_answer_is_no_reading(gemini, model_answer):
+def test_an_answer_that_cannot_be_used_is_told_apart_from_an_empty_video(gemini, model_answer, outcome):
     gemini.return_value = model_answer
     gemini.analyzer.last_failure = None
-    assert read_video(MP4, 7, 'upload') == (None, 'nothing_found')
+    assert read_video(MP4, 7, 'upload') == (None, outcome)
+
+
+@pytest.mark.parametrize('size_limit', [10, 10 ** 6])  # through the Files API, and in the request itself
+@pytest.mark.parametrize('code,message,failure', [
+    (400, 'API key not valid. Please pass a valid API key.', 'key_rejected'), (403, 'PERMISSION_DENIED', 'key_rejected'),
+    (429, 'RESOURCE_EXHAUSTED', 'quota'), (400, 'Unsupported video', None),
+])
+def test_a_refused_request_says_whether_the_key_was_at_fault(code, message, failure, size_limit):
+    from google.genai import errors
+    from utils import gemini_utils
+    refused = errors.ClientError(code, {'error': {'code': code, 'message': message}})
+    with patch('utils.gemini_utils.genai.Client') as client, patch.object(gemini_utils, 'MAX_INLINE_VIDEO_BYTES', size_limit), \
+            patch('utils.gemini_utils.gemini_circuit_breaker'), patch('core.gemini_quota.mark_exhausted') as exhausted:
+        client.return_value.files.upload.side_effect = refused
+        client.return_value.models.generate_content.side_effect = refused
+        analyzer = gemini_utils.GeminiAnalyzer(api_key='k', provider='gemini')
+        assert analyzer.generate_json_from_video('p', MP4, 'video/mp4') is None
+    assert analyzer.last_failure == failure and exhausted.called is (failure == 'quota')
 
 
 def test_why_a_video_was_not_read_is_told(gemini):
@@ -96,6 +115,7 @@ def test_a_big_video_is_uploaded_and_deleted_again():
         analyzer = gemini_utils.GeminiAnalyzer(api_key='k', provider='gemini')
         assert analyzer.generate_json_from_video('p', MP4, 'video/mp4') == ANSWER
         assert generate.call_args.kwargs['contents'][0].file_data.file_uri == 'https://files/1'
+        assert generate.call_args.kwargs['config'].max_output_tokens >= 30000  # ten minutes of speech, word for word
         files.delete.assert_called_once_with(name=ready.name)
 
         files.get.return_value = MagicMock(state=types.FileState.FAILED)
@@ -137,6 +157,53 @@ def process(app, bookmark_id, user_id):
         return row.extracted_text, row.scrape_status, row.content_hash, payload
 
 
+def test_the_caption_is_stored_before_the_video_is_read_and_survives_a_timeout(app, test_user, fetch, gemini):  # noqa: F811
+    from core.job_timeout import JobTimeoutException
+    from models import SavedContent, db
+    seen = []
+
+    def hang(*args):
+        db.session.expire_all()
+        seen.append(db.session.get(SavedContent, bookmark_id).extracted_text)
+        raise JobTimeoutException('600 s')
+    fetch.return_value = answer(text=embed_page(media(video_url=CDN)))
+    gemini.side_effect = hang
+    bookmark_id = add_bookmark(app, test_user['id'], scrape_status='PENDING', analysis_status='PENDING', embedding_status='PENDING')
+    with patch.object(video_reader, 'safe_get', return_value=MagicMock(status_code=200, truncated=False, content=MP4)):
+        text, status, _, payload = process(app, bookmark_id, test_user['id'])
+    assert 'Bridge, host and overlay' in seen[0] and text == seen[0] and status == 'SUCCESS'
+    assert (payload['video_read'], payload['video_tries']) == ('interrupted', 1)
+
+
+def test_a_post_known_only_from_oembed_is_asked_for_its_video_again(app, test_user, fetch, gemini):  # noqa: F811
+    from tests.test_instagram import OEMBED, SHELL
+    fetch.side_effect = [answer(text=SHELL), answer(text=OEMBED)]
+    bookmark_id = add_bookmark(app, test_user['id'], scrape_status='PENDING')
+    _, status, _, payload = process(app, bookmark_id, test_user['id'])
+    assert (status, payload['video_read']) == ('SUCCESS', 'download_failed') and 'partial' not in payload
+    import scrapers.source_adapters as sa
+    fetch.side_effect = [answer(text=SHELL), answer(text=OEMBED)]
+    with pytest.raises(sa.SourceUnavailable):
+        sa.fresh_instagram_video(URL)
+
+
+@pytest.mark.parametrize('page', [answer(text=embed_page(media())), answer(403)])
+def test_a_fetch_that_comes_late_keeps_the_video_its_owner_added(app, test_user, fetch, gemini, page):  # noqa: F811
+    from models import SavedContent, db
+    from services.bookmark_processing_service import process_bookmark_content_task
+    fetch.return_value = page
+    bookmark_id = add_bookmark(app, test_user['id'], strategy_used='API:instagram',
+                               extracted_text=with_video(None, SPOKEN))
+    with app.app_context(), patch('scrapers.acquisition_engine.is_safe_url', return_value=True), \
+            patch('services.bookmark_processing_service.PipelineOrchestrator'):
+        process_bookmark_content_task(bookmark_id, URL, test_user['id'])
+        db.session.expire_all()
+        row = db.session.get(SavedContent, bookmark_id)
+        assert row.scrape_status == 'SUCCESS' and 'Said in the video: Use git switch' in row.extracted_text
+        assert ('Bridge, host and overlay' in row.extracted_text) is (page.status_code == 200)
+    gemini.assert_not_called()
+
+
 @pytest.mark.parametrize('model_answer,outcome', [(ANSWER, 'ok'), (None, 'quota')])
 def test_a_saved_reel_has_its_video_in_the_text_or_at_least_its_caption(app, test_user, fetch, gemini, model_answer, outcome):  # noqa: F811
     fetch.return_value = answer(text=embed_page(media(video_url=CDN)))
@@ -154,8 +221,40 @@ def test_a_saved_reel_has_its_video_in_the_text_or_at_least_its_caption(app, tes
 
 # ---------------------------------------------------------------- adding the video by hand
 
-def put_video(client, headers, bookmark_id, body=MP4):
-    return client.put(f'/api/bookmarks/{bookmark_id}/video', data=body, headers={**headers, 'Content-Type': 'video/mp4'})
+def put_video(client, headers, bookmark_id, body=MP4, allowed=True):
+    with patch('blueprints.bookmarks.has_gemini_allowance', return_value=allowed):
+        return client.put(f'/api/bookmarks/{bookmark_id}/video', data=body, headers={**headers, 'Content-Type': 'video/mp4'})
+
+
+def test_a_video_is_not_taken_while_it_could_not_be_read(app, client, auth_headers, test_user):
+    reel = add_bookmark(app, test_user['id'])
+    with patch('services.task_queue.enqueue_uploaded_video') as enqueue:
+        response = put_video(client, auth_headers, reel, allowed=False)
+    assert (response.status_code, response.get_json()['error']) == (429, 'ai_quota_used_up')
+    enqueue.assert_not_called()
+
+
+def test_a_post_whose_address_hides_its_code_takes_a_video_too(app, client, auth_headers, test_user):
+    reel = add_bookmark(app, test_user['id'], url='https://www.instagram.com/share/reel/BAJ1abcdEFg/')
+    with patch('services.task_queue.enqueue_uploaded_video') as enqueue:
+        assert put_video(client, auth_headers, reel).status_code == 202
+    os.remove(enqueue.call_args.args[2])
+
+
+@pytest.mark.parametrize('failure,retries_left,kept', [('unavailable', 2, True), ('quota', 1, True), ('unavailable', 0, False), (None, 2, False)])
+def test_an_added_video_is_kept_while_another_try_follows(app, test_user, gemini, tmp_path, failure, retries_left, kept):
+    from services.bookmark_processing_service import VideoNotReadYet, read_uploaded_video_task
+    gemini.return_value, gemini.analyzer.last_failure = {} if failure is None else None, failure
+    bookmark_id = add_bookmark(app, test_user['id'], scrape_status='BLOCKED')
+    path = tmp_path / 'v'
+    path.write_bytes(MP4)
+    with app.app_context(), patch('rq.get_current_job', return_value=MagicMock(retries_left=retries_left)):
+        if kept:
+            with pytest.raises(VideoNotReadYet):
+                read_uploaded_video_task(bookmark_id, test_user['id'], str(path))
+        else:
+            read_uploaded_video_task(bookmark_id, test_user['id'], str(path))
+    assert path.exists() is kept
 
 
 def test_an_added_video_makes_an_unreadable_reel_readable(app, client, auth_headers, test_user, gemini):
@@ -254,12 +353,24 @@ def test_a_video_is_read_again_once_quota_is_back_and_described_only_then(app, t
 
 @pytest.mark.parametrize('outcome,tries,hours_ago,again', [
     ('quota', 0, 0.5, False), ('quota', 0, 1.1, True), ('no_key', 0, 24 * 20, True), ('rate_limited', 9, 2, True),
+    ('key_rejected', 0, 2, False), ('key_rejected', 0, 25, True), ('interrupted', 1, 0.5, False), ('interrupted', 1, 2, True),
     ('unavailable', 1, 2, True), ('unavailable', 2, 2, False), ('download_failed', 3, 25, True), ('error', 4, 999, False),
     ('ok', 0, 999, False), ('nothing_found', 0, 999, False), ('no_video_address', 0, 999, False), ('gone', 0, 999, False),
 ])
 def test_which_videos_are_tried_again_and_when(app, test_user, outcome, tries, hours_ago, again):
     waiting_reel(app, test_user['id'], outcome, tries, hours_ago)
     assert bool(reconcile(app)[0]) is again
+
+
+def test_a_retry_that_dies_is_not_repeated_at_the_next_pass(app, test_user, gemini):
+    from core.job_timeout import JobTimeoutException
+    reel = waiting_reel(app, test_user['id'], 'quota')
+    gemini.side_effect = JobTimeoutException('600 s')
+    with patch('scrapers.source_adapters.fresh_instagram_video', return_value=CDN), \
+            patch.object(video_reader, 'safe_get', return_value=MagicMock(status_code=200, truncated=False, content=MP4)):
+        payload = retry(app, reel, test_user['id'])[2]
+    assert (payload['video_read'], payload['video_tries']) == ('interrupted', 1)
+    assert reconcile(app)[0] == []
 
 
 def test_a_reel_saved_long_ago_is_left_alone(app, test_user):

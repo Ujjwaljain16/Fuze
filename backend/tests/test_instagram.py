@@ -7,7 +7,7 @@ import pytest
 
 import scrapers.source_adapters as sa
 from scrapers.instagram import (InstagramPost, enough_to_describe, parse_embed_page, parse_oembed, post_text,
-                                post_title, topics_of)
+                                post_title, prose_of, topics_of)
 from utils.urls import media_key, normalize_url
 
 CODE = 'DT2e6CADS-D'
@@ -119,6 +119,15 @@ def test_hashtags_become_words_and_reach_bait_is_dropped(caption, topics):
     assert topics_of(caption) == topics
 
 
+def test_a_line_of_many_tags_is_read_at_once():
+    """Commas between the tags once doubled the time with every tag: thirty of them took minutes."""
+    import time
+    started = time.monotonic()
+    assert prose_of(' '.join(f'#tag{i},' for i in range(200)) + ' follow for more').endswith('follow for more')
+    assert time.monotonic() - started < 2
+    assert prose_of('Learn Docker today #docker, #devops') == 'Learn Docker today'
+
+
 def test_a_tag_inside_a_sentence_stays_in_it():
     assert 'Learn docker in five minutes' in post_text(InstagramPost('Reel', 'a', 'Learn #docker in five minutes #fyp'))
 
@@ -138,6 +147,9 @@ def test_a_long_first_line_is_cut_at_a_word():
     ('How to negotiate your first salary', True),
     ('Best cafes in Jaipur ☕ #jaipur #travel', True),
     ('ये 5 AI tools आपका समय बचाएंगे', True),
+    ('初心者のためのプログラミング入門', True),
+    ('五個學習程式設計的實用技巧', True),
+    ('フォローしてね', False),
     ('wait for it 😂 #fyp', False),
     ('🔥🔥🔥 #reels #viral #explorepage', False),
     ('Follow for more ❤️ link in bio', False),

@@ -9,6 +9,7 @@ from services import task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
+from services.multi_user_api_manager import has_gemini_allowance
 from services.video_reader import video_mime
 from uow.unit_of_work import UnitOfWork
 from core import cache_keys
@@ -20,7 +21,7 @@ import os
 import re
 import tempfile
 from utils.timefmt import iso_utc
-from utils.urls import MAX_URL_BYTES, instagram_code, normalize_url, url_too_long
+from utils.urls import MAX_URL_BYTES, is_instagram_post, normalize_url, url_too_long
 
 logger = logging.getLogger(__name__)
 
@@ -402,8 +403,11 @@ def add_bookmark_video(bookmark_id):
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark or bookmark.user_id != user_id:
             return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
-        if not instagram_code(bookmark.url):
+        if not is_instagram_post(bookmark.url):
             return error_response('not_an_instagram_post', 'A video can only be added to an Instagram bookmark', 400)
+    if not has_gemini_allowance(user_id):
+        return error_response('ai_quota_used_up', "Your Gemini quota is used up for now, so Fuze can't read the "
+                              'video. Try again later.', 429)
     start = request.stream.read(12)
     if video_mime(start) is None:
         return error_response('not_a_video', 'Send an MP4, MOV or WebM video', 415)

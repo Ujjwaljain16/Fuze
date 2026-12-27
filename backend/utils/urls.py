@@ -52,6 +52,12 @@ def instagram_code(url: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def is_instagram_post(url: str) -> bool:
+    """Any address of a post, also one that hides its code (/share/reel/<token>). The web app has the same rule."""
+    parsed = urlparse(url)
+    return _host(parsed) in _INSTAGRAM_HOSTS and re.search(r'/(?:reels?|p|tv)/[A-Za-z0-9_-]{9,}', parsed.path) is not None
+
+
 def media_key(url: str) -> Optional[Tuple[str, str]]:
     """(site, id) of a Reel, post or video. One item has many addresses, and a share adds a new tracking
     token to it every time (?igsh=, ?si=), so the id is what tells whether it was saved before."""

@@ -597,11 +597,14 @@ def _read_instagram_post(code: str) -> InstagramPost:
 
 
 def fresh_instagram_video(url: str) -> Optional[str]:
-    """The current address of a post's video: the one stored with the cached post stops working within hours."""
+    """The current address of a post's video, None when it has none: the one in the cached post stops working within
+    hours. SourceUnavailable when Instagram did not tell."""
     from utils.redis_utils import redis_cache
     redis_cache.delete_cache(f"instagram_post:{instagram_code(url)}")
     content = instagram(url)
-    return content.raw.get("video_url") if content else None
+    if content is None or content.raw["partial"]:
+        raise SourceUnavailable("no video details")
+    return content.raw["video_url"]
 
 
 def instagram(url: str) -> Optional[SourceContent]:
@@ -632,7 +635,7 @@ def instagram(url: str) -> Optional[SourceContent]:
             logger.warning("instagram_read", extra={"outcome": "gone" if gone else "blocked", "error": str(e)})
             raise e if isinstance(e, SourceUnavailable) else SourceUnavailable(str(e)) from e
         breaker.record_success()
-        redis_cache.set_cache(cache_key, asdict(post), ttl=_INSTAGRAM_CACHE_SECONDS)
+        redis_cache.set_cache(cache_key, asdict(post), ttl=3600 if post.partial else _INSTAGRAM_CACHE_SECONDS)
         logger.info("instagram_read", extra={"outcome": "ok", "kind": post.kind, "has_caption": bool(post.caption),
                                              "has_video_url": bool(post.video_url)})
     return SourceContent(source="instagram", title=post_title(post), text=post_text(post), author=post.author,

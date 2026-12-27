@@ -25,9 +25,10 @@ MAX_SPEECH_CHARS = 20_000
 MAX_SCREEN_LINES = 60
 _GEMINI_TIMEOUT_SECONDS = 60
 # Outcomes worth another try. Waiting for quota is not a failed try; the others get as many as there are waits here.
-OUT_OF_QUOTA = ('quota', 'no_key', 'rate_limited')
-MAY_PASS = ('unavailable', 'download_failed', 'error')
+OUT_OF_QUOTA = ('quota', 'no_key', 'rate_limited', 'key_rejected')
+MAY_PASS = ('unavailable', 'download_failed', 'error', 'failed', 'interrupted')
 _QUOTA_WAIT = timedelta(hours=1)
+_REJECTED_KEY_WAIT = timedelta(hours=24)  # until its owner replaces the key
 _RETRY_WAITS = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]
 _INSTAGRAM_VIDEO_HOSTS = ('.cdninstagram.com', '.fbcdn.net')
 
@@ -57,6 +58,12 @@ def with_video(text: Optional[str], video: VideoContent) -> str:
     return f"{_VIDEO_SECTION.sub('', text or 'Instagram Reel')}\n\n{video.as_text()}"
 
 
+def video_part(text: Optional[str]) -> str:
+    """What was already read from the post's video, as it stands at the end of the text."""
+    found = _VIDEO_SECTION.search(text or '')
+    return found.group() if found else ''
+
+
 def reading_record(outcome: str, earlier: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """What a bookmark's metadata keeps about the last try to read its video, for `retry_due`."""
     failed = (earlier or {}).get('video_tries', 0) + (outcome in MAY_PASS)
@@ -67,7 +74,7 @@ def retry_due(record: Dict[str, Any], now: datetime) -> bool:
     """Whether a video that could not be read should be tried again now. The user's quota is the caller's to check."""
     outcome, failed = record.get('video_read'), record.get('video_tries', 0)
     if outcome in OUT_OF_QUOTA:
-        wait = _QUOTA_WAIT
+        wait = _REJECTED_KEY_WAIT if outcome == 'key_rejected' else _QUOTA_WAIT
     elif outcome in MAY_PASS and 0 < failed <= len(_RETRY_WAITS):
         wait = _RETRY_WAITS[failed - 1]
     else:
@@ -108,10 +115,13 @@ def _ask_gemini(data: bytes, mime: str, user_id: int) -> Tuple[Optional[VideoCon
     analyzer = GeminiAnalyzer(api_key=key, provider='gemini', timeout=_GEMINI_TIMEOUT_SECONDS)
     if not analyzer.client:
         return None, 'no_key'
+    analyzer.max_retries = 1  # a video keeps the worker busy for minutes; the reconciler tries again later
     answer = analyzer.generate_json_from_video(_PROMPT, data, mime)
     keys.record_user_request(user_id)
+    if not isinstance(answer, dict):
+        return None, analyzer.last_failure or 'failed'
     video = _parse(answer)
-    return video, 'ok' if video else analyzer.last_failure or 'nothing_found'
+    return video, 'ok' if video else 'nothing_found'
 
 
 def read_video(data: bytes, user_id: int, source: str) -> Tuple[Optional[VideoContent], str]:
