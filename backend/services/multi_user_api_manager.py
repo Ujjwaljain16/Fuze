@@ -12,7 +12,7 @@ import base64
 import threading
 import time
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 from cryptography.fernet import Fernet, InvalidToken
@@ -99,6 +99,7 @@ class MultiUserAPIManager:
     def __init__(self, redis_client=None):
         self.user_api_keys: Dict[int, UserAPIKey] = {}
         self.rate_limit_cache: Dict[int, Dict] = {}
+        self.uses_without_redis: Dict[str, int] = {}
         self.lock = threading.RLock()
         self.redis = redis_client or redis_cache
 
@@ -349,16 +350,16 @@ class MultiUserAPIManager:
         system_key = os.environ.get('GEMINI_API_KEY')
         if not system_key or not for_use:
             return system_key
-        client = getattr(self.redis, 'redis_client', None)
-        if client is None or not getattr(self.redis, 'connected', False):
-            return system_key  # can't count without Redis; per-minute quotas still apply
+        client: Any = getattr(self.redis, 'redis_client', None)
         key = _system_key_uses_key(user_id)
         try:
             uses = client.incr(key)
             if uses == 1:
                 client.expire(key, 2 * 86400)
         except Exception:
-            return system_key
+            # Redis is away or over its plan's limit: count in this process, so the shared key keeps its limit.
+            with self.lock:
+                uses = self.uses_without_redis[key] = self.uses_without_redis.get(key, 0) + 1
         if uses > SYSTEM_KEY_DAILY_LIMIT:
             logger.info("system_gemini_key_daily_limit_reached", extra={"user_id": user_id})
             return ''
