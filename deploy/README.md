@@ -20,8 +20,7 @@ referenced by `DATABASE_URL` and `REDIS_URL`.
    When migrating an existing deployment, reuse its `SECRET_KEY` and `JWT_SECRET_KEY` (and
    `API_KEY_ENCRYPTION_KEY` if set), otherwise stored per-user API keys can't be decrypted and
    sessions end. The first build takes 10-20 minutes (torch wheels).
-4. **Frontend:** set `VITE_API_URL=https://<DOMAIN>`, put the same address in the `/api` rewrite and the CSP
-   in `frontend/vercel.json`, and redeploy.
+4. **Frontend:** build it with `VITE_API_URL=https://<DOMAIN>` and redeploy.
 5. Make sure `CORS_ORIGINS` in `deploy/.env` includes the frontend's origin.
 6. **Browser extension:** the default API address is `DEFAULT_API_BASE` in
    `BookmarkExtension/lib/config.js`. To use a self-hosted API without rebuilding, open the
