@@ -155,8 +155,8 @@ flowchart TB
     end
 
     subgraph Processing
-        H[Redis Queue]
-        I[RQ Workers]
+        H[Page Queue in PostgreSQL]
+        I[Background Workers]
         J[Content Extraction]
         K[Passage Chunking]
         L[Embedding Model]
@@ -195,7 +195,8 @@ flowchart TB
 
 The API handles interactive requests while background workers process
 saved content. PostgreSQL stores application data and vector embeddings,
-and Redis provides shared caching and job queues.
+and the queue of saved pages. Redis provides shared caching, live updates
+and the queue for the remaining background jobs.
 
 Web and worker processes share persistent state through PostgreSQL and
 Redis, allowing them to run independently.
@@ -345,14 +346,20 @@ the backend fell from about 215 ms to about 4 ms. In single requests measured af
 and project pages spent 17-49 ms in the server, and a warm semantic search 243 ms, most of it spent
 embedding the query. The 30-sample benchmark above has not been rerun since the move.
 
+In a local load test of the production server setup on two CPU cores, 200 simulated people browsed, searched
+and saved at the same time without a failed request. The median bookmarks page took 59 ms and the 95th
+percentile 469 ms, without network latency ([how it was measured](docs/perf/README.md#load-test)).
+
 [Evaluation results](backend/eval/results/) ·
 [Live performance measurements](docs/perf/) ·
 [Database region analysis](docs/REGION_MOVE.md)
 
 ## Reliability and background processing
 
-Fuze separates content ingestion from interactive user requests using
-Redis Queue (RQ).
+Fuze separates content ingestion from interactive user requests. Saved pages
+wait in PostgreSQL, single saves ahead of bulk imports, and a page worker
+fetches, indexes and describes them. Redis Queue (RQ) runs retries and the
+other background jobs.
 
 | Mechanism | Purpose |
 |---|---|
@@ -361,6 +368,7 @@ Redis Queue (RQ).
 | Reconciliation | Re-enqueue lost or deferred work |
 | Explicit failure states | Track unsuccessful content extraction |
 | Shared Redis caching | Reuse results across application processes |
+| Shared live-update reader | Serve every open tab of a web process over one Redis connection |
 | Connection pooling | Reuse database connections |
 | Migration checks | Prevent startup against an unsuccessful migration |
 
@@ -376,7 +384,7 @@ before forking to avoid repeatedly initializing it for individual jobs.
 | Database | PostgreSQL, pgvector |
 | Semantic retrieval | Sentence Transformers, BGE-small-en-v1.5, pgvector |
 | Generative AI | Google Gemini |
-| Background processing | Redis, RQ |
+| Background processing | PostgreSQL queue, Redis, RQ |
 | Database migrations | Alembic |
 | Client integrations | Chrome Extension, PWA |
 | Infrastructure | Docker, Docker Compose, Caddy |

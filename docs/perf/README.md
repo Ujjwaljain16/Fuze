@@ -84,3 +84,30 @@ unrelated ones and never placed first, so a model that reads only the start of a
 whole-document embedding scores 0.016, passage-level retrieval 0.504, and BM25 0.5035 (a tie). It shows that
 passages avoid the truncation failure, not that they beat a lexical baseline. On the standard corpus the gain from
 passages is small (0.718 against 0.713).
+
+## Load test
+
+Measured on 2026-12-27 on a laptop (i5-13450HX, WSL), not on the live deployment, whose rate limits and free plans a
+load test would hit. Gunicorn ran with the production settings and pinned packages, and shared two CPU cores with the
+page worker. Postgres and Redis were local, with 200 accounts and 16,000 bookmarks (241 MB). The AI provider was a stub
+that answers after 4 seconds.
+
+Each simulated person keeps live updates open and does something every 3 to 9 seconds: 35% open a page of bookmarks,
+18% search words, 20% search by meaning, 10% open the dashboard, 10% save a page and 7% ask for suggestions. Each step
+ran for 40 seconds after a 10-second start. Times are median / 95th percentile in milliseconds, as seen by the client.
+
+| | 70 people | 100 people | 200 people | 200 people, before the shared live-update reader |
+|---|---:|---:|---:|---:|
+| Requests per second | 11.3 | 16.7 | 32.4 | 42.1 (28% of them tabs reconnecting) |
+| Live connections open | 70 | 100 | 200 | 80 working, the rest dropped and retried |
+| Bookmarks page | 12 / 35 | 15 / 52 | 59 / 469 | 121 / 3,472 |
+| Word search | 11 / 25 | 11 / 36 | 47 / 367 | 108 / 4,024 |
+| Search by meaning | 90 / 132 | 93 / 144 | 187 / 674 | 284 / 4,587 |
+| Save a page | 182 / 284 | 166 / 263 | 286 / 1,082 | 524 / 6,365 |
+| Suggestions | 531 / 1,033 | 568 / 974 | 1,337 / 2,918 | 1,725 / 5,871 |
+| Failed requests | 0 | 0 | 0 | 0 |
+| CPU, of two cores | 72% | 80% | 96% | 97% |
+
+At 200 people the two cores are full, and the page worker, which runs at low priority, falls behind. The hosted cores
+may be slower than the laptop's, and the times leave out the network: the browser, the database (about 4 ms a
+statement) and Upstash.
