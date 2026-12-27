@@ -42,13 +42,6 @@ config.set_main_option("sqlalchemy.url", get_url())
 # ... etc.
 
 
-def include_object(object, name, type_, reflected, compare_to):
-    """Ignore raw PostgreSQL HNSW vector indexes during autogenerate and drift check."""
-    if type_ == "index" and name and "hnsw" in name:
-        return False
-    return True
-
-
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
@@ -56,7 +49,6 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -84,7 +76,6 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            include_object=include_object,
             transaction_per_migration=True,
         )
 

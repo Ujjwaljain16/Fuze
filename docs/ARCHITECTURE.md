@@ -162,11 +162,11 @@ Defined in the models and migrations; the ones that matter most:
 - **User scoping:** `saved_content (user_id, saved_at)`, `(user_id, quality_score)`; `projects (user_id, created_at)`;
   `tasks (project_id, created_at)`; `content_chunks (user_id, embedding_model)`; unique `(user_id, url)` on
   `saved_content`.
-- **Vectors (pgvector HNSW, cosine, `m = 16`, `ef_construction = 64`):** `content_chunks.embedding` and
-  `saved_content.embedding`. `hnsw.iterative_scan` and `hnsw.ef_search` are set as database or role defaults
-  (migrations `0015`, `0017`) so a per-user filter still returns enough rows.
-- **Text search:** a `tsvector` index and a trigram index on `saved_content` (migration `0014`); a GIN index on
-  `bookmark_metadata.jsonb_payload`.
+- **Vectors and text have no index of their own** (migration `0020`). Every search is for one user, so it reads that
+  user's rows through the indexes above and sorts them, which is exact. On a copy of real content for 20 users (5,080
+  bookmarks, 37,160 passages), the HNSW index returned 94% of the true top 10. Without it, and with passage vectors
+  stored as `halfvec`, the passages table went from 183 MB to 77 MB. One user holding all 37,160 passages would wait
+  about 65 ms for the vector query. Revisit this if one user's library grows far beyond that.
 - **Case-insensitive lookup:** `lower(username)` and `lower(email)` on `users`.
 
 ### Connection pooling
@@ -228,7 +228,7 @@ request. Isolation has three layers:
    (deleting a bookmark, projects, tasks) load the row by id and then compare its owner (a task through its
    project), answering 404 either way so another user's ids are not confirmed.
 2. **Database.** Foreign keys cascade on delete, `saved_content` is unique per `(user_id, url)`, and indexes lead
-   with `user_id`. Vector queries are filtered by `user_id` in the same statement as the HNSW search.
+   with `user_id`. Vector queries are filtered by `user_id` in the same statement that ranks them.
 3. **Row-level security.** Migration `0013` enables RLS on every table and removes `anon` and `authenticated`
    privileges, so Supabase's REST API exposes nothing; the backend connects as the table owner.
 
@@ -296,7 +296,7 @@ graph LR
     subgraph Write
         Text[Extracted text] --> Chunks[Overlapping passages] --> PEmb[Passage embeddings]
         Text --> Profile[Gemini content profile] --> ProfEmb[Profile embedding]
-        PEmb --> CC[(content_chunks, HNSW)]
+        PEmb --> CC[(content_chunks)]
         ProfEmb --> CC
     end
     subgraph Read

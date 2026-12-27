@@ -19,7 +19,7 @@ Configurations compared (all on the same loaded data):
   - the same intent expressed as a task under a generic project, and as a raw query
   - cross-encoder reranker on vs off, on a seeded sample of queries (CPU cost)
   - multi-user: the corpus split into disjoint per-user slices; checks that no result ever
-    belongs to another user and that HNSW with the per-user filter keeps recall vs exact search
+    belongs to another user
 
 Metrics: nDCG@10, MRR@10, Recall@20, intra-list diversity (mean pairwise cosine distance of
 the top 10), catalog coverage, latency p50/p95 of recommend() (query embeddings precomputed;
@@ -255,7 +255,7 @@ def load_user(session, username: str, docs: List[Dict], queries: Dict[str, str],
         for start in range(0, len(params), 1000):
             session.execute(text(
                 "INSERT INTO content_chunks (content_id, user_id, chunk_index, text, embedding, embedding_model) "
-                "VALUES (:cid, :uid, :idx, :text, CAST(:emb AS vector), :model)"), params[start:start + 1000])
+                "VALUES (:cid, :uid, :idx, :text, CAST(:emb AS halfvec), :model)"), params[start:start + 1000])
         n_chunks = len(params)
 
     projects, tasks = {}, {}
@@ -452,46 +452,6 @@ def run_config(session, cfg: Config, users: List[Dict], doc_vecs: Dict[str, np.n
     return rows
 
 
-def ann_recall(session, users: List[Dict], query_vectors: Dict[str, np.ndarray], texts_by_qid: Dict[str, str],
-               model_name: str, k: int = 60, force_hnsw: bool = False) -> Dict:
-    """Recall of the production passage ANN query (per-user filter, HNSW iterative scan) against
-    exact search for the same user, at the chunk level, plus the plan Postgres chose.
-
-    On a small table the planner reads the user's rows through the (user_id, model) b-tree and
-    sorts them, which is exact. force_hnsw makes it walk the HNSW graph with the user filter, as
-    it would for large libraries: inside the (rolled back) transaction the b-tree is dropped and
-    sequential/bitmap scans are disabled. Only for a throwaway benchmark database."""
-    from sqlalchemy import text
-    from services.hybrid_search import _vec_literal
-    sql = ("SELECT c.id FROM content_chunks c WHERE c.user_id = :uid AND c.embedding_model = :model "
-           "ORDER BY c.embedding <=> CAST(:emb AS vector) LIMIT :k")
-    recalls, plan = [], None
-    for u in users:
-        for qid in sorted(u["queries"]):
-            p = {"uid": u["user_id"], "model": model_name, "k": k,
-                 "emb": _vec_literal(query_vectors[texts_by_qid[qid]])}
-            session.execute(text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
-            session.execute(text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(k, 40))})
-            if force_hnsw:
-                session.execute(text("SET LOCAL enable_seqscan = off"))
-                session.execute(text("SET LOCAL enable_bitmapscan = off"))
-                session.execute(text("SET LOCAL lock_timeout = '5s'"))
-                session.execute(text("DROP INDEX IF EXISTS idx_content_chunks_user_model"))
-            if plan is None:
-                plan = [r[0] for r in session.execute(text("EXPLAIN (COSTS OFF) " + sql), p)]
-            ann = {r[0] for r in session.execute(text(sql), p)}
-            session.rollback()
-            session.execute(text("SET LOCAL enable_indexscan = off"))
-            exact = {r[0] for r in session.execute(text(sql), p)}
-            session.rollback()
-            if exact:
-                recalls.append(len(ann & exact) / len(exact))
-    uses_hnsw = any("hnsw" in line for line in (plan or []))
-    return {"k": k, "queries": len(recalls), "forced_hnsw": force_hnsw, "mean_recall_vs_exact": round(float(np.mean(recalls)), 4) if recalls else None,
-            "min_recall_vs_exact": round(float(np.min(recalls)), 4) if recalls else None,
-            "plan_uses_hnsw": uses_hnsw, "plan": plan}
-
-
 # --------------------------------------------------------------------------- reporting
 
 def git_info():
@@ -543,17 +503,6 @@ def markdown_summary(out: Dict) -> str:
                   f"- Results belonging to another user: **{mu['metrics']['leaked_results']}**",
                   f"- nDCG@10 {mu['metrics']['ndcg@10']:.4f}, Recall@20 {mu['metrics']['recall@20']:.4f}, "
                   f"p50 {mu['metrics']['latency_p50_ms']} ms (relevance restricted to each user's own slice)"]
-    if out.get("ann_recall"):
-        lines += ["", "Passage ANN recall@60 against exact search for the same user (production query: "
-                      "per-user filter, hnsw.iterative_scan=relaxed_order, ef_search=60):", "",
-                  "| library | planner's choice | recall (mean / min) | HNSW forced: recall (mean / min) |",
-                  "|---|---|---|---|"]
-        for label, r in out["ann_recall"].items():
-            p, f = r["planner"], r["forced_hnsw"]
-            lines.append(f"| {label.replace('_', ' ')} | {'HNSW' if p['plan_uses_hnsw'] else 'b-tree + sort (exact)'} | "
-                         f"{p['mean_recall_vs_exact']} / {p['min_recall_vs_exact']} | "
-                         f"{f['mean_recall_vs_exact']} / {f['min_recall_vs_exact']}"
-                         f"{'' if f['plan_uses_hnsw'] else ' (HNSW not used!)'} |")
     lines += ["", f"Query encoding ({out['embedding_model']}, CPU, one text): p50 "
                   f"{out['query_encode_ms']['p50']} ms, p95 {out['query_encode_ms']['p95']} ms; not included in "
                   "the latencies above (production caches query vectors in Redis).", "",
@@ -681,20 +630,6 @@ def evaluate(session, evalset: EvalSet, model_name: str, encode_passages, encode
             log(f"  multi-user ({users}): leaks={multi_out['metrics']['leaked_results']} "
                 f"nDCG@10={multi_out['metrics']['ndcg@10']:.4f} R@20={multi_out['metrics']['recall@20']:.4f}")
 
-    project_text = {qid: intent_texts(Config("x"), single, {qid: q})[0] for qid, q in evalset.queries.items()}
-    ann = None
-    if _postgres(session):
-        ann = {}
-        for label, group in (("single_user", [single]), ("multi_user", multi)):
-            if not group:
-                continue
-            ann[label] = {"planner": ann_recall(session, group, query_vectors, project_text, model_name),
-                          "forced_hnsw": ann_recall(session, group, query_vectors, project_text, model_name,
-                                                    force_hnsw=True)}
-            log(f"  ANN recall@60 vs exact, {label}: " + ", ".join(
-                f"{k}={v['mean_recall_vs_exact']} (min {v['min_recall_vs_exact']}, hnsw={v['plan_uses_hnsw']})"
-                for k, v in ann[label].items()))
-
     from sqlalchemy import text
     n_chunks = session.execute(text("SELECT count(*) FROM content_chunks WHERE user_id = :u"),
                                {"u": single["user_id"]}).scalar() if _postgres(session) else 0
@@ -712,7 +647,6 @@ def evaluate(session, evalset: EvalSet, model_name: str, encode_passages, encode
         "results": results,
         "rerank": rerank,
         "multi_user": multi_out,
-        "ann_recall": ann,
         "query_encode_ms": {"p50": round(float(np.percentile(enc, 50)), 1) if enc else None,
                             "p95": round(float(np.percentile(enc, 95)), 1) if enc else None},
         "query_vectors_encoded_during_timing": len(MISSES),

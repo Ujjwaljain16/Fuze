@@ -7,7 +7,7 @@ from sqlalchemy import or_, text
 
 from models import SavedContent
 from uow.unit_of_work import UnitOfWork
-from services.hybrid_search import _vec_literal, configure_filtered_ann
+from services.hybrid_search import _vec_literal
 from utils.embedding_utils import active_embedding_model_name, calculate_cosine_similarity, embed_query
 from utils.query_sanitizer import sanitize_like_query
 from core.logging_config import get_logger
@@ -40,9 +40,9 @@ class SearchService:
     def text_search(self, user_id: int, query: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Keyword search over the user's bookmarks: words anywhere, substrings of titles.
 
-        Postgres: words are matched through the indexed search_vector (title > notes > body,
+        Postgres: words are matched through the stored search_vector (title > notes > body,
         stemmed, websearch syntax: "exact phrase", -exclude, or) and ranked with ts_rank_cd;
-        titles also match on substrings through a trigram index. A title containing the whole
+        titles also match on substrings. A title containing the whole
         query ranks first. Other databases (SQLite in tests/dev): substring match on title,
         notes and body, title matches first.
         """
@@ -83,8 +83,8 @@ class SearchService:
             for r in rows
         ]
 
-    # Title substring matching is only offered from this length: shorter patterns produce no
-    # trigrams, so the trigram index cannot serve them (word search still matches short words).
+    # Title substring matching is only offered from this length: one or two letters are in most titles
+    # (word search still matches short words).
     MIN_SUBSTRING_CHARS = 3
 
     def _indexed_text_search(self, session, user_id: int, query: str, like_escaped: str,
@@ -125,7 +125,6 @@ class SearchService:
         session = self.uow.session
         model = active_embedding_model_name()
         if session.get_bind().dialect.name == 'postgresql':
-            configure_filtered_ann(session, limit)
             unchunked = ("AND NOT EXISTS (SELECT 1 FROM content_chunks c WHERE c.content_id = s.id "
                          "AND c.embedding_model = :model)") if only_unchunked else ""
             rows = session.execute(text(f"""

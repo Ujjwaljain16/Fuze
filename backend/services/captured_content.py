@@ -18,6 +18,7 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 from core.logging_config import get_logger
+from models import MAX_PAGE_TEXT
 
 logger = get_logger(__name__)
 
@@ -195,7 +196,7 @@ def fetch_beats_capture(captured_text: Optional[str], doc) -> bool:
     if doc.outcome != 'ok' or doc.quality_metrics.challenge_detected:
         return False
     old_words = _word_count(captured_text)
-    return _word_count(doc.markdown_content) >= max(old_words * CLEARLY_BETTER_RATIO, old_words + 1)
+    return _word_count(doc.markdown_content[:MAX_PAGE_TEXT]) >= max(old_words * CLEARLY_BETTER_RATIO, old_words + 1)
 
 
 def capture_replaces(bookmark, doc) -> bool:
@@ -204,7 +205,7 @@ def capture_replaces(bookmark, doc) -> bool:
     if doc.quality_metrics.challenge_detected and bookmark.extracted_text:
         return False
     stored_words = _word_count(bookmark.extracted_text)
-    return stored_words < max(_word_count(doc.markdown_content) * CLEARLY_BETTER_RATIO, 1)
+    return stored_words < max(_word_count(doc.markdown_content[:MAX_PAGE_TEXT]) * CLEARLY_BETTER_RATIO, 1)
 
 
 def store_captured_document(uow, bookmark, doc) -> None:
