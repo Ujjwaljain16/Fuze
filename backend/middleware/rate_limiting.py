@@ -59,33 +59,14 @@ limiter = Limiter(
 def init_rate_limiter(app) -> Limiter:
     """
     Wire module-level limiter into the Flask app.
-    Configures Redis storage, Werkzeug ProxyFix, storage socket timeouts,
-    and custom 429 response handling.
-    Fails fast in production if Redis storage is unavailable.
+    Configures storage, Werkzeug ProxyFix and custom 429 response handling.
     """
-    from core.app_env import app_env as current_env
-    app_env = current_env()
-    is_testing = app_env == 'testing' or bool(os.environ.get('PYTEST_CURRENT_TEST'))
-    is_production = app_env == 'production'
+    from core.app_env import app_env
+    is_testing = app_env() == 'testing' or bool(os.environ.get('PYTEST_CURRENT_TEST'))
 
     if is_testing and not app.config.get('RATELIMIT_ENABLED', False):
         limiter.enabled = False
         app.config['RATELIMIT_ENABLED'] = False
-
-    redis_url = os.environ.get('REDIS_URL')
-
-    if not redis_url:
-        if is_production:
-            logger.error("rate_limiter_redis_missing_production", extra={"environment": app_env})
-            raise RuntimeError("REDIS_URL is required for production rate limiting")
-        else:
-            logger.warning("rate_limiter_no_redis_dev_fallback", extra={"environment": app_env})
-            storage_uri = 'memory://'
-    else:
-        # Convert redis:// to rediss:// for Upstash TLS if needed
-        if 'upstash.io' in redis_url and redis_url.startswith('redis://'):
-            redis_url = redis_url.replace('redis://', 'rediss://', 1)
-        storage_uri = redis_url
 
     # Configure proxy headers fix for Nginx/ALB/Cloudflare IP extraction
     if not getattr(app, '_proxy_fix_applied', False):
@@ -97,11 +78,9 @@ def init_rate_limiter(app) -> Limiter:
         except Exception as p_err:
             logger.warning("rate_limiter_proxy_fix_failed", extra={"error": str(p_err)})
 
-    app.config["RATELIMIT_STORAGE_URI"] = storage_uri
-    app.config["RATELIMIT_STORAGE_OPTIONS"] = {
-        "socket_connect_timeout": 2,
-        "socket_timeout": 2,
-    }
+    # Counted in memory: in Redis every request cost four commands, most of what a page view used of a plan that
+    # allows 500,000 a month. The two web processes count separately, so a caller can get up to twice a limit.
+    app.config["RATELIMIT_STORAGE_URI"] = 'memory://'
 
     limiter.init_app(app)
 
@@ -109,5 +88,5 @@ def init_rate_limiter(app) -> Limiter:
     if not app._got_first_request:
         app.register_error_handler(429, rate_limit_response)
 
-    logger.info("rate_limiter_initialized_successfully", extra={"storage_uri": storage_uri.split('@')[-1] if '@' in storage_uri else storage_uri})
+    logger.info("rate_limiter_initialized_successfully")
     return limiter

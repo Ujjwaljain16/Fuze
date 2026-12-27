@@ -176,8 +176,8 @@ One SQLAlchemy engine per process, configured by `utils/unified_config.py` (the 
 
 | Setting | Web workers | RQ workers |
 |---|---|---|
-| `pool_size` | 5 (`DB_POOL_SIZE`) | 2 (`DB_WORKER_POOL_SIZE`) |
-| `max_overflow` | 5 (`DB_MAX_OVERFLOW`) | 1 (`DB_WORKER_MAX_OVERFLOW`) |
+| `pool_size` | 3 (`DB_POOL_SIZE`) | 2 (`DB_WORKER_POOL_SIZE`) |
+| `max_overflow` | 2 (`DB_MAX_OVERFLOW`) | 1 (`DB_WORKER_MAX_OVERFLOW`) |
 
 Also: `pool_recycle` 300 s, `pool_timeout` 20 s, connect timeout 5 s, `statement_timeout` 15 s (set per
 connection, so it works through Supabase's pooler), `sslmode=require` in production, and a ping only after a
@@ -236,7 +236,7 @@ request. Isolation has three layers:
 3. **Row-level security.** Migration `0013` enables RLS on every table and removes `anon` and `authenticated`
    privileges, so Supabase's REST API exposes nothing; the backend connects as the table owner.
 
-Per-user and per-IP rate limits use Flask-Limiter with Redis (`middleware/rate_limiting.py`).
+Per-user and per-IP rate limits use Flask-Limiter, counting in memory (`middleware/rate_limiting.py`).
 
 ---
 
