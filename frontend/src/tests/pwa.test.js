@@ -69,7 +69,7 @@ describe('share target (the phone share sheet)', () => {
   })
 
   it('is served by the app: /share is rewritten to the single-page app, not a 404', () => {
-    const rewrite = new RegExp(`^${vercel.rewrites.find((r) => r.destination === '/index.html').source}$`)
+    const rewrite = new RegExp(`^${vercel.rewrites[0].source}$`)
     expect(rewrite.test('/share')).toBe(true)
     expect(rewrite.test('/icons/icon-192.png')).toBe(false)     // real files are served as files
   })
@@ -98,13 +98,6 @@ describe('caching headers', () => {
     expect(cacheControl('/assets/png/hero-abc123.png')).toMatch(/immutable/)
     expect(cacheControl('/icons/icon-192.png')).toBe('public, max-age=86400')
     expect(cacheControl('/favicon.svg')).toBe('public, max-age=86400')
-  })
-
-  it('passes API calls on before the page fallback can answer them, and never caches them', () => {
-    expect(vercel.rewrites[0]).toEqual({
-      source: '/api/:path*', destination: 'https://ujjwaljain16-fuze-backend.hf.space/api/:path*' })
-    const caching = rulesFor('/api/bookmarks').flatMap((r) => r.headers).find((h) => h.key === 'x-vercel-enable-rewrite-caching')
-    expect(caching?.value).toBe('0')
   })
 
   it('lets pages connect only to our own server and Sentry', () => {

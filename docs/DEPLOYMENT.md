@@ -92,10 +92,7 @@ use, or saved keys can no longer be decrypted.
 
 **Frontend (Vercel):** `VITE_API_URL`, the API's origin (for example `https://ujjwaljain16-fuze-backend.hf.space`).
 It is read at build time, so redeploy after changing it, and make sure that origin is allowed by the CSP's
-`connect-src` in `frontend/vercel.json`. Signed-in requests go through the app's own domain instead (the `/api`
-rewrite in the same file), which saves the browser's CORS preflight. Its destination must be the same API.
-Sign-in, requests without a valid token and the live event stream call the API directly, because the API counts
-visitors by IP address there or keeps the connection open.
+`connect-src` in `frontend/vercel.json`.
 
 GitHub Actions secrets (`HF_TOKEN`, the backup passphrase and database URL, keep-alive URLs) are listed in
 [OPERATIONS.md](OPERATIONS.md#repository-secrets-and-variables).
@@ -109,7 +106,7 @@ GitHub Actions secrets (`HF_TOKEN`, the backup passphrase and database URL, keep
 - **Self-hosted (free VM):** [`deploy/`](../deploy/README.md) runs the same image with Docker Compose behind
   Caddy for HTTPS. Its README covers the VM, the hostname, the frontend and the extension's API URL.
 - **Then:** set `VITE_API_URL` on Vercel and redeploy the frontend, add the new origin to the CSP
-  `connect-src`, point the `/api` rewrite at it (both in `frontend/vercel.json`), and check `/health/readiness`.
+  `connect-src`, and check `/health/readiness`.
 - Browser-based page fetching was removed to fit Hugging Face; [RE_ENABLE_ON_NEW_HOST.md](RE_ENABLE_ON_NEW_HOST.md)
   lists what to restore on a host that allows it. A database region move is in [REGION_MOVE.md](REGION_MOVE.md).
 
