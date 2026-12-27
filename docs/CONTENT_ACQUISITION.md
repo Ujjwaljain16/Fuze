@@ -89,7 +89,7 @@ Documented, keyless endpoints only:
 | Stack Exchange | API 2.3 | Question and top 3 answers |
 | dev.to | Forem API | Article markdown |
 | Hacker News | Firebase API | Item text; follows link posts to the article |
-| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The description comes from the watch page's JSON-LD `VideoObject` or its description meta tag, only if robots.txt allows `/watch` (it does today) |
+| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The description comes from the watch page's JSON-LD `VideoObject` or its description meta tag, and the length from its meta tag, only if robots.txt allows `/watch` (it does today). Then [the video itself](#youtube-videos) |
 | Reddit | `<post>.json` | Post text, top comments, link-post target |
 | Reddit (fallback) | `reddit.com/oembed` | Title, author, subreddit. Reddit has answered unauthenticated `.json` with 403 since mid-2026 (confirmed by the smoke run) |
 | Medium | `medium.com/feed/@user`, `/feed/<publication>` | Full HTML of the author's or publication's latest stories. Older stories fall through |
@@ -295,6 +295,26 @@ in under a second from a home connection and from a GitHub Actions runner, so da
 who drops the traffic is not known. Until a worker on another host does the reading (`INSTAGRAM_OWN_WORKER`,
 [deploy/README.md](../deploy/README.md#instagram-worker-on-its-own-host)), Reels saved there need a note or their
 video, which can both be added on the share page.
+
+### YouTube videos
+
+After storing a video's description, the job asks Gemini what is said and shown in it (`services/video_reader.py`), on
+the user's own key when they have one. Gemini gets the address and fetches the video itself, so Fuze downloads nothing.
+Google calls this a free preview and allows 8 hours of video a day on the free plan; both may change.
+
+- **Up to 3 minutes** (a Short): read like a Reel, with the speech word for word. If Gemini refuses that, notes.
+- **Longer:** notes in English for given times from start to end: one a minute for a short video, every 2 minutes for
+  an hour, at most 40. Told only how many to write, Gemini gave 17 to 35 for the same hour and skipped parts.
+  Not a transcript: asked for every word of a published talk, Gemini refuses, or returns a fragment without saying so.
+  An hour took under 20 seconds and 137,000 input tokens. Over 20 minutes it looks at one picture every 5 seconds, not one a second.
+- **Over 3 hours,** or not public: title and description only (`video_read` is `too_long` or `not_public`).
+- **Imported bookmarks** keep title and description: every video costs a Gemini request, and an import could use up
+  the user's day. Saving the link again has it read.
+- **Out of quota or Gemini down:** tried again as for Reels, above.
+- **Saved from the extension:** read in the same way; the captured page is mostly comments and menus.
+
+The hosted Space gets no answer from YouTube either (27 December 2026: the oEmbed address and a watch page both timed
+out), so YouTube links go to the worker on the other host as well.
 
 **Other ways in, which need no exception.** Save the post from the extension while you are looking at it: it sends
 the text your own browser has rendered, signed in, and a page that publishes its item as structured data is sent as

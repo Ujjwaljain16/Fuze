@@ -88,7 +88,7 @@ use, or saved keys can no longer be decrypted.
 | `SENTRY_DSN` | Error tracking; see [OPERATIONS.md](OPERATIONS.md#error-tracking-sentry) |
 | `LINKEDIN_PUBLIC_FETCH_ENABLED` | `false` turns off reading public LinkedIn posts ([CONTENT_ACQUISITION.md](CONTENT_ACQUISITION.md)) |
 | `INSTAGRAM_PUBLIC_FETCH_ENABLED` | `false` turns off reading public Instagram Reels and posts ([CONTENT_ACQUISITION.md](CONTENT_ACQUISITION.md)) |
-| `INSTAGRAM_OWN_WORKER` | `true` leaves Instagram and `huggingface.co` pages to a worker on another host, because a Hugging Face Space can't reach them ([deploy/README.md](../deploy/README.md#instagram-worker-on-its-own-host)). Set it only once that worker runs |
+| `INSTAGRAM_OWN_WORKER` | `true` leaves Instagram, YouTube and `huggingface.co` pages to a worker on another host, because a Hugging Face Space can't reach them ([deploy/README.md](../deploy/README.md#instagram-worker-on-its-own-host)). Set it only once that worker runs |
 
 **Frontend (Vercel):** `VITE_API_URL`, the API's origin (for example `https://ujjwaljain16-fuze-backend.hf.space`).
 It is read at build time, so redeploy after changing it, and make sure that origin is allowed by the CSP's

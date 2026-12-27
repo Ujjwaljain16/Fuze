@@ -44,7 +44,7 @@ export function Privacy() {
       <Section title="What Fuze stores">
         <ul>
           <li><strong>Your account:</strong> username, email address and a hash of your password. With Google sign-in, also the name, picture and account id that Google sends.</li>
-          <li><strong>What you save:</strong> links, titles, notes, tags, the text of the pages, and for Instagram Reels the caption, what is said and what is written on screen. Video files are not kept.</li>
+          <li><strong>What you save:</strong> links, titles, notes, tags, the text of the pages, and for Instagram Reels the caption, what is said and what is written on screen. For YouTube videos, the description and notes on what is said and shown. Video files are not kept.</li>
           <li><strong>What you make:</strong> projects, tasks, and your ratings of suggestions.</li>
           <li><strong>Your Gemini key,</strong> if you add one, encrypted.</li>
           <li><strong>Server logs:</strong> requests with their IP address and browser, to keep Fuze running and to stop abuse.</li>
@@ -63,9 +63,9 @@ export function Privacy() {
       </Section>
       <Section title="Who else handles it">
         <ul>
-          <li><strong>Google Gemini</strong> gets page text, Reel videos, projects and your questions, to describe pages and write answers. On Google&apos;s free plan, Google may use this to improve its products, and people there may read it. See <Out href="https://ai.google.dev/gemini-api/terms">Google&apos;s terms</Out>. Don&apos;t save anything confidential.</li>
+          <li><strong>Google Gemini</strong> gets page text, Reel videos, the links of YouTube videos, projects and your questions, to describe pages and write answers. On Google&apos;s free plan, Google may use this to improve its products, and people there may read it. See <Out href="https://ai.google.dev/gemini-api/terms">Google&apos;s terms</Out>. Don&apos;t save anything confidential.</li>
           <li><strong>Supabase</strong> hosts the database (in the United States) and handles Google sign-in.</li>
-          <li><strong>Hugging Face, Northflank and Upstash</strong> run the servers, the Reel reader and the cache.</li>
+          <li><strong>Hugging Face, Northflank and Upstash</strong> run the servers, the video reader and the cache.</li>
           <li><strong>Vercel</strong> hosts this website and counts page views without cookies. It gets the page&apos;s address without anything you saved or searched for.</li>
           <li><strong>Google Fonts</strong> delivers fonts, and sees your IP address.</li>
           <li><strong>GitHub</strong> keeps encrypted backups. <strong>Sentry</strong> may get a report when something breaks.</li>

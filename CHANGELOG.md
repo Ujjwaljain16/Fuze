@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A saved YouTube video is found by what is said and shown in it, not only by its title: Shorts word for word, longer
+  videos up to 3 hours as notes with times, in English whatever the language.
 - Live updates no longer stop at 80 open tabs: all tabs of a web process share one Redis connection, and an idle tab
   uses no Redis commands of its own (it used 144 an hour). People who share an address can open more of them.
 - A page that someone else already saved with the same text is not embedded or described by Gemini a second time.
