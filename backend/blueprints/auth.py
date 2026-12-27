@@ -108,8 +108,10 @@ def check_username():
         return error_response('internal_error', 'Service temporarily unavailable', 500, available=False)
 
 
+# Sign-up and login are counted per address, which a whole college or office can share. Guessing passwords is
+# stopped per account by core.login_throttle.
 @auth_bp.route('/register', methods=['POST'])
-@limiter.limit("10 per hour")
+@limiter.limit("60 per hour")
 def register():
     """Production-grade registration endpoint with validation and rate limiting"""
     try:
@@ -195,7 +197,7 @@ def verify_token():
 
 
 @auth_bp.route('/login', methods=['POST'])
-@limiter.limit("5 per 15 minutes")
+@limiter.limit("50 per 15 minutes")
 def login():
     """Production-grade login with timing-safe auth, account lockout, and token families."""
     start_time = time.time()

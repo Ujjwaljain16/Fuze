@@ -44,8 +44,8 @@ At the time, the remaining time was mostly the database link; the database has s
   (default 15) of disuse and replaces it if the ping fails. With the idle ping on, `pool_pre_ping` is turned
   off in the engine options (`utils/unified_config.py`). `DB_PING_IDLE_SECONDS=0` restores a ping on every
   checkout. Tested in `tests/test_db_pool.py`.
-- **Pool sizes** are per process and set by role: web workers default to `DB_POOL_SIZE=5`,
-  `DB_MAX_OVERFLOW=5` (`utils/unified_config.py`, `.env.example`). The connection budget is in
+- **Pool sizes** are per process and set by role: web workers default to `DB_POOL_SIZE=3`,
+  `DB_MAX_OVERFLOW=2` (`utils/unified_config.py`, `.env.example`). The connection budget is in
   [OPERATIONS.md](OPERATIONS.md).
 - **Cooperative DB waits.** The gunicorn workers use gevent, and `psycogreen` makes Postgres waits yield
   (`gunicorn.conf.py`), so a slow query does not block other requests in the same worker.

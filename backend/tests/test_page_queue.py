@@ -107,7 +107,8 @@ def test_a_page_that_breaks_does_not_stop_the_others(app):
         assert _run(app, limit=2) == 2
     embed.assert_called_once_with(fine, user_id)
     with app.app_context():
-        assert db.session.get(SavedContent, broken).scrape_status == 'FAILED'
+        # Not FAILED, which nothing tries again: the error was ours, not the page's.
+        assert db.session.get(SavedContent, broken).scrape_status == 'FAILED_FETCH'
 
 
 def test_a_retryable_failure_is_left_to_the_reconciler(app):
@@ -233,7 +234,7 @@ def test_outside_the_page_worker_nothing_is_embedded_inline():
 @pytest.mark.parametrize('queued_for, queued_ago, being_read_ago, requeued', [
     (None, timedelta(hours=2), None, False),                # an import waiting its turn
     (None, timedelta(days=2), None, True),                  # nobody is taking pages on this host
-    ('fetch', timedelta(minutes=5), None, False),
+    ('fetch', timedelta(minutes=30), None, False),          # a busy hour is not a dead worker
     ('fetch', timedelta(hours=2), None, True),              # a single save never waits this long
     (None, None, timedelta(minutes=1), False),              # the page worker is reading it now
     (None, None, timedelta(hours=1), True),                 # the page worker died while reading it
@@ -251,6 +252,9 @@ def test_the_reconciler_only_takes_over_lost_pages(app, queued_for, queued_ago, 
         _redis().delete(_LOCK_KEY, _ATTEMPTS_KEY.format(bookmark_id))
         with patch('services.task_queue.enqueue_bookmark_processing') as enqueue:
             reconcile(now)
+        # Still queued here too, it would be read twice, and go in front of newer saves.
+        if requeued:
+            assert db.session.query(SavedContent.import_queued_at).filter_by(id=bookmark_id).scalar() is None
     assert (bookmark_id in [call.args[0] for call in enqueue.call_args_list]) is requeued
 
 
@@ -265,3 +269,39 @@ def test_a_full_library_refuses_new_bookmarks_but_still_updates_saved_ones(clien
         refused = client.post('/api/bookmarks', headers=auth_headers, json={'url': 'https://e.com/one-too-many'})
         assert refused.status_code == 409 and 'Delete some' in refused.get_data(as_text=True)
         assert client.post('/api/bookmarks', headers=auth_headers, json={'url': url, 'title': 'New'}).status_code == 200
+
+
+def test_a_full_database_refuses_new_bookmarks(client, auth_headers):
+    saved = f'https://e.com/{uuid.uuid4().hex}'
+    with patch('services.task_queue.process_bookmark_content_async'):
+        assert client.post('/api/bookmarks', headers=auth_headers, json={'url': saved}).status_code == 201
+        with patch('services.bookmark_service.BookmarkService.storage_left', return_value=1):
+            imported = client.post('/api/bookmarks/import', headers=auth_headers, json=[
+                {'url': f'https://e.com/{uuid.uuid4().hex}', 'title': 'x'} for _ in range(3)]).json
+        assert (imported['added'], imported['skip_reasons']) == (1, {'storage_full': 2})
+        with patch('services.bookmark_service.BookmarkService.storage_left', return_value=0):
+            refused = client.post('/api/bookmarks', headers=auth_headers, json={'url': 'https://e.com/no-room'})
+            assert refused.status_code == 507 and 'run out of room' in refused.get_data(as_text=True)
+            assert client.post('/api/bookmarks', headers=auth_headers, json={'url': saved}).status_code == 200
+
+
+def test_storage_left_counts_pages_nobody_has_read_yet(app):
+    from services.bookmark_service import BYTES_PER_BOOKMARK, BookmarkService
+    from uow.unit_of_work import UnitOfWork
+    with app.app_context():
+        if db.engine.dialect.name != 'postgresql':
+            pytest.skip('SQLite has no size limit')
+        size = db.session.execute(db.text('SELECT pg_database_size(current_database())')).scalar()
+        stop_at = size + 10 * BYTES_PER_BOOKMARK + 200 * 1024
+        with UnitOfWork() as uow:
+            before = BookmarkService(uow).storage_left(stop_at)
+        _waiting(_user(), 4)
+        with UnitOfWork() as uow:
+            assert BookmarkService(uow).storage_left(stop_at) <= before - 4
+            assert BookmarkService(uow).storage_left(size) == 0
+
+
+@pytest.mark.parametrize('path, field', [('/api/bookmarks', 'description'), ('/api/bookmarks/quick-save', 'description')])
+def test_a_note_has_a_length_limit(client, auth_headers, path, field):
+    answer = client.post(path, headers=auth_headers, json={'url': 'https://e.com/long-note', field: 'x' * 10_001})
+    assert answer.status_code == 400

@@ -12,6 +12,7 @@ Usage:
 import os
 import sys
 import socket
+import time
 import argparse
 import multiprocessing
 from rq import Worker
@@ -34,6 +35,8 @@ ALLOWED_QUEUES = {'default', 'high', 'low', 'background_analysis', 'recommendati
 # which used up a month in a day or two. The pipeline reconciler (below) moves due retries instead, every
 # few minutes. The worker's idle heartbeat is also stretched: it renews its registration once per TTL.
 WORKER_TTL_SECONDS = 1800
+# supervisord starts an exited worker again at once, and starting one keeps a processor busy for seconds.
+RESTART_PAUSE_SECONDS = 60
 
 
 class FuzeWorker(Worker):
@@ -71,6 +74,7 @@ def run_single_worker(args, worker_index: int = 1):
 
     if not rq_redis:
         logger.error("worker_redis_connection_failed")
+        time.sleep(RESTART_PAUSE_SECONDS)
         sys.exit(1)
 
     worker_name = f"fuze-worker-{args.queue}-{socket.gethostname()}-{os.getpid()}-{worker_index}"
@@ -87,6 +91,7 @@ def run_single_worker(args, worker_index: int = 1):
         logger.info("worker_flask_context_ready", worker_name=worker_name)
     except Exception as e:
         logger.error("worker_flask_context_failed", error=str(e))
+        time.sleep(RESTART_PAUSE_SECONDS)
         sys.exit(1)
 
     # RQ forks a work horse per job, and the fork inherits the parent's connection pool. The

@@ -7,7 +7,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import merged_into, scrape_url_summary
 from services import page_queue, task_queue
 from services.bookmark_saving import save_page, update_notes
-from services.bookmark_service import MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull
+from services.bookmark_service import (IMPORTS_STOP_AT_BYTES, MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull,
+                                       StorageFull)
 from services.cache_invalidation_service import cache_invalidator
 from services.multi_user_api_manager import has_gemini_allowance
 from services.task_queue import INSTAGRAM_QUEUE, enqueue_bookmarks_bulk, is_rq_available, queue_for_page
@@ -91,6 +92,9 @@ def _save_response(data, tags=None, category='other', refetch_duplicate=False):
     except LibraryFull:
         return error_response('library_full', f'You have {MAX_BOOKMARKS_PER_USER:,} bookmarks, which is the most an account '
                               'can hold. Delete some to save more.', 409)
+    except StorageFull:
+        return error_response('storage_full', 'Fuze has run out of room for new bookmarks for now. The ones you '
+                              'have are safe.', 507)
     except IntegrityError:
         logger.exception(f"Bookmark insert failed for user {user_id} with no existing row")
         return error_response('insert_conflict_unresolved', 'Failed to save bookmark', 500)
@@ -265,11 +269,14 @@ def bulk_import_bookmarks():
 
         if new_rows:
             with UnitOfWork() as uow:
-                room = max(0, BookmarkService(uow).room_left(user_id))
-            if len(new_rows) > room:
-                skip_reasons['library_full'] = len(new_rows) - room
-                skipped_count += len(new_rows) - room
-                new_rows = new_rows[:room]
+                service = BookmarkService(uow)
+                limits = {'library_full': max(0, service.room_left(user_id)),
+                          'storage_full': service.storage_left(IMPORTS_STOP_AT_BYTES)}
+            for reason, room in limits.items():
+                if len(new_rows) > room:
+                    skip_reasons[reason] = len(new_rows) - room
+                    skipped_count += len(new_rows) - room
+                    new_rows = new_rows[:room]
 
         if new_rows:
             created_ids_urls = _insert_import_rows(new_rows, skip_reasons)

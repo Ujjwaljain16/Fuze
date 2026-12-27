@@ -673,8 +673,9 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 
 | Endpoint Pattern | Limit | Window | Scope |
 |------------------|-------|--------|-------|
-| `/api/auth/login`, `/api/auth/set-password`, `/api/auth/reset-password` | 5 requests | 15 minutes | Per user, else per IP |
-| `/api/auth/register` | 10 requests | 1 hour | Per user, else per IP |
+| `/api/auth/login` | 50 requests | 15 minutes | Per IP (5 wrong passwords per account and IP: `core/login_throttle.py`) |
+| `/api/auth/set-password`, `/api/auth/reset-password` | 5 requests | 15 minutes | Per user, else per IP |
+| `/api/auth/register` | 60 requests | 1 hour | Per IP |
 | `/api/auth/check-username` | 30 requests | 1 minute | Per IP |
 | `/api/auth/fork-session` | 20 requests | 1 hour | Per IP |
 | `DELETE /api/account` | 5 requests | 15 minutes | Per user |
@@ -685,9 +686,9 @@ Fuze has a robust, user-friendly error handling system that provides consistent 
 | `/api/ask` | 10/min, 100/day | moving window | Per User |
 | All other endpoints | 50/min, 200/hour, 1000/day | moving window | Per user, else per IP |
 
-**Note**: Limits use Redis storage (moving window). In production a missing
-`REDIS_URL` or a limiter setup failure aborts startup; in-memory storage is only used
-outside production. Development and testing use much higher defaults.
+**Note**: Requests are counted in the memory of each web process (moving window). In Redis, counting cost four
+commands per request. There are two web processes, so a caller can get up to twice a limit, and a restart starts the
+count again. In production a limiter setup failure aborts startup. Development and testing use much higher defaults.
 
 **Gemini usage**: users without their own Gemini key share the system key, up to
 `SYSTEM_GEMINI_DAILY_LIMIT_PER_USER` uses a day each (default 30); after that they

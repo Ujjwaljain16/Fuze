@@ -125,7 +125,8 @@ after the newest backup was taken, the head check fails until the next night's b
 
 Production reaches Postgres through the Supabase session pooler. In session mode every connection
 in an app pool holds one pooler connection, and the pooler caps connections per database (the
-"Pool Size" under Database settings → Connection pooling; it depends on the compute size). Each
+"Pool Size" under Database settings → Connection pooling). The free compute size starts at 15, which is less than
+Fuze needs: set it to 30. Postgres itself allows 60. Each
 process has its own SQLAlchemy pool, so the worst case is:
 
 ```
@@ -134,21 +135,19 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
 
 | Process (`supervisord.conf`)         | Count | Settings (defaults)                                  | Connections |
 |--------------------------------------|-------|------------------------------------------------------|-------------|
-| gunicorn workers (`gunicorn.conf.py`) | 2     | `DB_POOL_SIZE` 5 + `DB_MAX_OVERFLOW` 5               | 2 × 10 = 20 |
+| gunicorn workers (`gunicorn.conf.py`) | 2     | `DB_POOL_SIZE` 3 + `DB_MAX_OVERFLOW` 2               | 2 × 5 = 10  |
 | RQ workers (`rq_worker`, `rq_worker_high`) | 2 | `DB_WORKER_POOL_SIZE` 2 + `DB_WORKER_MAX_OVERFLOW` 1 | 2 × 3 = 6   |
 | Page worker (`page_worker`)          | 1     | the same `DB_WORKER_*` pair, plus one that listens   | 1 × 3 + 1 = 4 |
-| **Total**                            |       |                                                      | **30**      |
+| **Total**                            |       |                                                      | **20**      |
 
 - `backend/worker.py` sets `FUZE_PROCESS_ROLE=worker`, which selects the `DB_WORKER_*` pair; every
   other process uses the web pair. `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` never size worker pools.
 - RQ runs each job in a forked work horse with its own copy of the pool, so while a job runs a
   worker program can hold up to twice its pool (the reconciler thread in the parent plus the horse).
-  Budget `2 × 3` per RQ program if the margin is thin: 20 + 12 + 4 = 36.
+  Budget `2 × 3` per RQ program if the margin is thin: 10 + 12 + 4 = 26.
 - Migrations at boot use a separate, short-lived connection (`NullPool`); scripts run by hand
   (`scripts/*.py`) open their own pool too.
-- If the total exceeds the pooler's limit, lower the settings (for example `DB_POOL_SIZE=3`,
-  `DB_MAX_OVERFLOW=2` gives 2 × 5 = 10 for the web workers) rather than adding gunicorn or RQ
-  processes. A request that can't get a connection waits `DB_POOL_TIMEOUT` (20 s) and then fails.
+- If the total exceeds the pooler's limit, lower the settings rather than adding gunicorn or RQ processes. A request that can't get a connection waits `DB_POOL_TIMEOUT` (20 s) and then fails.
 
 ## Pipeline health
 
@@ -255,9 +254,17 @@ quota). Now:
   | | Before | Now |
   |---|---|---|
   | Import: fetch and index one bookmark (1,000 more waiting before) | 150 | 6 |
-  | Single save: the request, fetch, index and AI description (300 other keys) | 229 | 77 |
+  | Single save: the request, fetch, index and AI description (300 other keys) | 229 | 73 |
 
-  54 of the 77 are the AI description, which is still an RQ job.
+  54 of the 73 are the AI description, which is still an RQ job.
+- Rate limits are counted in memory. In Redis they cost four commands on every request, so listing bookmarks took 7
+  and now takes 3.
+
+## Database storage
+
+Supabase's free plan holds 500 MB, and a bookmark takes about 32 KB. Imports stop at 400 MB and single saves at 470 MB
+(`services/bookmark_service.py`); both count pages that are saved but not read yet. Users then see "Fuze has run out
+of room", and the log has `database_storage_full`. Raise the two numbers after moving to a larger plan.
 
 Check the rate with a read-only sampler (it sees every client: Space, workers, your laptop):
 

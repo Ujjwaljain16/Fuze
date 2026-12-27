@@ -73,4 +73,22 @@ describe('the live event stream', () => {
     expect(opened).toHaveLength(1)
     expect(opened[0].closed).toBeUndefined()
   })
+
+  it('waits longer each time while a busy server keeps ending the stream', async () => {
+    realtimeClient.reconnectDelay = 2000
+    await realtimeClient.connect()
+    const endAfter = async (ms) => {
+      const stream = opened.at(-1)
+      stream.onopen()
+      await vi.advanceTimersByTimeAsync(ms)
+      stream.onerror()
+      const wait = realtimeClient.reconnectDelay
+      await vi.advanceTimersByTimeAsync(wait)
+      return wait
+    }
+    const waits = [await endAfter(10_000), await endAfter(10_000), await endAfter(10_000)]
+    expect(waits[2]).toBeGreaterThan(waits[1])
+    expect(waits[1]).toBeGreaterThan(waits[0])
+    expect(await endAfter(120_000)).toBeLessThan(waits[0] + 1)   // a stream that lasted starts over
+  })
 })

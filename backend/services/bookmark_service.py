@@ -2,19 +2,30 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 from urllib.parse import urlparse
 
+from sqlalchemy import func, text
+
+from core.logging_config import get_logger
 from models import SavedContent
 from scrapers.source_adapters import known_instagram_post
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
 from utils.urls import media_key, normalize_url
 
+logger = get_logger(__name__)
 
-# About 65 MB of the database's 500 MB (32 KB per bookmark, measured on real ones).
-MAX_BOOKMARKS_PER_USER = 2000
+# The free database plan holds 500 MB. Past that Supabase stops the whole project, sign-in included.
+BYTES_PER_BOOKMARK = 32 * 1024                # measured on real ones
+IMPORTS_STOP_AT_BYTES = 400 * 1024 ** 2       # leaves room for single saves
+SAVES_STOP_AT_BYTES = 470 * 1024 ** 2
+MAX_BOOKMARKS_PER_USER = 2000                 # about 65 MB
 
 
 class LibraryFull(Exception):
     """The user already has MAX_BOOKMARKS_PER_USER bookmarks."""
+
+
+class StorageFull(Exception):
+    """The database has no room for more bookmarks from anybody."""
 
 
 class BookmarkService:
@@ -62,6 +73,19 @@ class BookmarkService:
     def room_left(self, user_id: int) -> int:
         """How many more bookmarks the user can save."""
         return MAX_BOOKMARKS_PER_USER - self.uow.bookmarks.count_for_user(user_id)
+
+    def storage_left(self, stop_at: int) -> int:
+        """How many more bookmarks fit before the database reaches `stop_at` bytes. Saved pages that nobody
+        has read yet count at their full size."""
+        session = self.uow.session
+        if session.get_bind().dialect.name != 'postgresql':
+            return MAX_BOOKMARKS_PER_USER
+        size = session.execute(text('SELECT pg_database_size(current_database())')).scalar()
+        waiting = session.query(func.count()).filter(SavedContent.import_queued_at.isnot(None)).scalar()
+        left = max(0, (stop_at - size) // BYTES_PER_BOOKMARK - waiting)
+        if not left:
+            logger.error("database_storage_full", extra={"bytes": size, "waiting": waiting, "stop_at": stop_at})
+        return left
 
     def search_bookmarks(self, user_id: int, query: str, limit: int = 10) -> List[SavedContent]:
         """Search bookmarks"""
@@ -119,6 +143,8 @@ class BookmarkService:
 
         if self.room_left(user_id) <= 0:
             raise LibraryFull
+        if self.storage_left(SAVES_STOP_AT_BYTES) <= 0:
+            raise StorageFull
 
         bookmark = SavedContent(
             user_id=user_id,

@@ -28,7 +28,7 @@ from typing import AbstractSet, Dict, Optional, Set
 from sqlalchemy import delete, or_, select
 
 from core.logging_config import get_logger
-from services.page_queue import given_up_on
+from services.page_queue import given_up_on, hand_over
 
 logger = get_logger(__name__)
 
@@ -179,6 +179,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
             db.session.commit()
             counts["fetch_gave_up"] += 1
             continue
+        hand_over(bookmark_id)
         if enqueue_bookmark_processing(bookmark_id, url, user_id) is not None:
             _count_fetch_attempt(redis_conn, bookmark_id)
             counts["fetch_requeued"] += 1
@@ -200,6 +201,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     for bookmark_id, user_id in due[:BATCH_LIMIT]:
         if is_job_active(embedding_job_id(bookmark_id), redis_conn):
             continue  # already queued or running: waiting is not a failed try
+        hand_over(bookmark_id)
         if orchestrator.enqueue_embedding(bookmark_id, user_id):
             _count_embedding_try(redis_conn, bookmark_id, tries.get(bookmark_id), now)
             counts["embedding_requeued"] += 1

@@ -20,8 +20,6 @@ logger = get_logger(__name__)
 # INPUT SANITIZATION AND VALIDATION
 # ============================================================================
 
-LARGE_TEXT_FIELDS = {'extracted_text', 'content', 'description', 'notes', 'body', 'text'}
-
 
 def is_web_url(url: Any) -> bool:
     """An absolute http(s) address, with no control characters a browser would drop before reading the scheme."""
@@ -50,7 +48,7 @@ def validate_input(data: Any, field_rules: Optional[Dict[str, Any]] = None) -> T
     for key, value in items:
         if isinstance(value, str):
             limit = (field_rules or {}).get(key, {}).get('max_string_length', 10000)
-            if limit is not None and key not in LARGE_TEXT_FIELDS and len(value) > limit:
+            if limit is not None and len(value) > limit:
                 return False, f"Field {key} exceeds maximum length"
         elif isinstance(value, (dict, list)):
             is_valid, error = validate_input(value, field_rules)

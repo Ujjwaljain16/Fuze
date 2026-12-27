@@ -48,6 +48,22 @@ def test_shared_gemini_key_has_a_daily_allowance_per_user(monkeypatch):
         assert mgr._system_key_for(10, for_use=True) == 'system-key'  # other users unaffected
 
 
+def test_the_shared_key_keeps_its_limit_when_redis_refuses_commands(monkeypatch):
+    monkeypatch.setenv('SECRET_KEY', 'x' * 48)
+    monkeypatch.setenv('GEMINI_API_KEY', 'system-key')
+    from services import multi_user_api_manager as mm
+
+    class OverQuota:
+        def incr(self, key):
+            raise RuntimeError('ERR max requests limit exceeded')
+
+    for redis_client in (SimpleNamespace(connected=True, redis_client=OverQuota()), None):
+        mgr = mm.MultiUserAPIManager(redis_client=redis_client)
+        mgr.redis = redis_client
+        with patch.object(mm, 'SYSTEM_KEY_DAILY_LIMIT', 2):
+            assert [mgr._system_key_for(9, for_use=True) for _ in range(3)] == ['system-key'] * 2 + ['']
+
+
 def test_empty_key_disables_gemini_instead_of_falling_back_to_the_system_key():
     from utils.gemini_utils import GeminiAnalyzer
     assert GeminiAnalyzer(api_key='').client is None

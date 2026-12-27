@@ -37,12 +37,10 @@ def test_costly_routes_have_their_own_limit(app, view):
     assert any(name in decorated for decorated in limiter.limit_manager._decorated_limits)
 
 
-def test_production_fails_fast_without_redis(app):
-    """Verify production environment raises RuntimeError if REDIS_URL is missing"""
-    with patch.dict(os.environ, {'APP_ENV': 'production', 'REDIS_URL': ''}):
-        with pytest.raises(RuntimeError) as exc_info:
-            init_rate_limiter(app)
-        assert "REDIS_URL is required for production rate limiting" in str(exc_info.value)
+def test_counting_requests_costs_no_redis_commands(app):
+    with patch.dict(os.environ, {'REDIS_URL': 'redis://127.0.0.1:1/0'}):
+        init_rate_limiter(app)
+    assert app.config['RATELIMIT_STORAGE_URI'] == 'memory://'
 
 
 def test_custom_429_handler(app):

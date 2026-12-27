@@ -7,6 +7,8 @@ import api, { baseURL } from './api'
 
 // Each open stream holds a server connection and keeps polling Redis, so a tab nobody looks at gives its up.
 const HIDDEN_GRACE_MS = 60 * 1000
+// A stream that ends sooner than this was refused by a busy server, so the next wait gets longer.
+const STABLE_MS = 60 * 1000
 
 class RealtimeClient {
   constructor() {
@@ -16,6 +18,7 @@ class RealtimeClient {
     this.isConnecting = false
     this.reconnectTimer = null
     this.reconnectDelay = 2000
+    this.openedAt = null
     this.attempt = 0 // changes on every connect and disconnect, so a slow connect can tell it is no longer wanted
     this.pauseTimer = null
     this.paused = false
@@ -88,11 +91,13 @@ class RealtimeClient {
 
       this.eventSource.onopen = () => {
         this.isConnecting = false
-        this.reconnectDelay = 2000
+        this.openedAt = Date.now()
       }
 
       this.eventSource.onerror = () => {
         this.isConnecting = false
+        if (this.openedAt && Date.now() - this.openedAt >= STABLE_MS) this.reconnectDelay = 2000
+        this.openedAt = null
         this.disconnect()
         this.scheduleReconnect()
       }

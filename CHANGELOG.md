@@ -5,9 +5,15 @@
 - A page that someone else already saved with the same text is not embedded or described by Gemini a second time.
 - Saved pages wait in Postgres instead of Redis, single saves ahead of bulk imports, and people importing at the same
   time take turns (migrations 0021 and 0022). Redis commands for one bookmark: 6 instead of 150 to fetch and index an
-  imported one, 77 instead of 229 for a single save with its AI description.
+  imported one, 73 instead of 229 for a single save with its AI description.
 - Clearing a user's caches no longer scans every key in Redis.
-- An account holds at most 2,000 bookmarks.
+- An account holds at most 2,000 bookmarks, and nobody can save more once the database is nearly full.
+- Requests are counted in memory for rate limiting, which saves four Redis commands on every request.
+- Scoring recommendations and previewing a page no longer hold up other people's requests.
+- Up to 60 sign-ups an hour and 50 logins in 15 minutes from one address, so an office or college can share one.
+  Five wrong passwords still block an address from that account.
+- Notes and descriptions hold at most 10,000 characters.
+- A page that failed because of an error in Fuze is tried again later.
 - Search is exact and takes about 40% less space per bookmark: the vector, word and title indexes that covered every
   user's rows are gone, and passage vectors are stored in half precision (migration 0020).
 - At most the first 100,000 characters of a page are stored, which is all that search reads.
