@@ -88,6 +88,13 @@ def test_a_preview_does_not_ask_instagram(client, auth_headers, url):
     assert response.status_code == 200 and response.json['title'] == '' and response.json['success'] is False
 
 
+def test_a_page_that_cannot_be_read_has_no_title_to_offer(client, auth_headers):
+    with patch('scrapers.acquisition_engine.is_safe_url', return_value=True), \
+            patch('scrapers.fetchers.http_fetcher.safe_get', side_effect=ConnectionError('reset')):
+        response = client.post('/api/bookmarks/extract-url', json={'url': PAGE}, headers=auth_headers)
+    assert response.json['title'] == 'Untitled'
+
+
 def test_a_caption_and_a_video_stored_at_the_same_time_are_both_kept(app, test_user, fetch):  # noqa: F811
     """The caption is stored by one worker and the video its owner added by another."""
     from models import SavedContent, db

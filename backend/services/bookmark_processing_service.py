@@ -138,7 +138,7 @@ def scrape_url_summary(url: str) -> Dict[str, Any]:
     content = doc.markdown_content or ""
     headings = [line.lstrip("#").strip() for line in content.splitlines() if line.startswith("#")]
     return {
-        "title": doc.metadata.title or "",
+        "title": (doc.metadata.title or "") if doc.outcome == "ok" else "",
         "content": content,
         "headings": headings[:20],
         "meta_description": doc.metadata.description or "",
