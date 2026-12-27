@@ -143,3 +143,16 @@ def test_the_reconciler_only_takes_over_lost_imports(app, queued_ago, being_read
         with patch('services.task_queue.enqueue_bookmark_processing') as enqueue:
             reconcile(now)
     assert (bookmark_id in [call.args[0] for call in enqueue.call_args_list]) is requeued
+
+
+def test_a_full_library_refuses_new_bookmarks_but_still_updates_saved_ones(client, auth_headers):
+    url = f'https://e.com/{uuid.uuid4().hex}'
+    with patch('services.bookmark_service.MAX_BOOKMARKS_PER_USER', 2), \
+         patch('services.task_queue.process_bookmark_content_async'):
+        assert client.post('/api/bookmarks', headers=auth_headers, json={'url': url}).status_code == 201
+        imported = client.post('/api/bookmarks/import', headers=auth_headers, json=[
+            {'url': f'https://e.com/{uuid.uuid4().hex}', 'title': 'x'} for _ in range(3)]).json
+        assert (imported['added'], imported['skip_reasons']) == (1, {'library_full': 2})
+        refused = client.post('/api/bookmarks', headers=auth_headers, json={'url': 'https://e.com/one-too-many'})
+        assert refused.status_code == 409 and 'Delete some' in refused.get_data(as_text=True)
+        assert client.post('/api/bookmarks', headers=auth_headers, json={'url': url, 'title': 'New'}).status_code == 200
