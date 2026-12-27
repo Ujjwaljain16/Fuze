@@ -27,6 +27,7 @@ from core.events import (
     FetchStarted, FetchCompleted, ParsingStarted, ParsingCompleted, NormalizationCompleted
 )
 from core.logging_config import get_logger
+from utils.cooperative import run_cpu_bound
 
 logger = get_logger(__name__)
 
@@ -243,7 +244,7 @@ class ContentAcquisitionEngine:
     def _extract(self, raw_result: RawFetchResult,
                  bookmark_id: Optional[int]) -> Tuple[NormalizedDocument, QualityMetrics, Dict[str, str]]:
         """Stages 3-4 for an HTML page: extractor plugins, normalization, quality score."""
-        parsed_doc = self.extractor_pipeline.process(raw_result)
+        parsed_doc = run_cpu_bound(self.extractor_pipeline.process, raw_result)
         plugin_versions = {res.plugin_name: res.plugin_version for res in parsed_doc.plugin_results}
 
         if bookmark_id:
@@ -402,6 +403,11 @@ class ContentAcquisitionEngine:
                 logger.info("acquisition_disallowed_by_robots", extra={"url": url})
                 return self._unfetched(url, "disallowed", retryable=False, note="Disallowed by robots.txt")
             allowed, wait_time = self.rate_limiter.acquire(url)
+            if not allowed and bookmark_id:
+                # A background job has time. Turned away here, an import of many links to one site would
+                # leave most of them unread for an hour.
+                time.sleep(wait_time)
+                allowed, wait_time = self.rate_limiter.acquire(url)
             if not allowed:
                 logger.info("acquisition_rate_limited", extra={"url": url, "wait_time": wait_time})
                 return self._unfetched(url, "failed", retryable=True, note="Per-domain rate limit")

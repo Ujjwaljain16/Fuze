@@ -3,6 +3,7 @@ import threading
 from typing import List, Optional
 
 from core.logging_config import get_logger
+from utils.cooperative import run_cpu_bound
 
 logger = get_logger(__name__)
 
@@ -32,6 +33,10 @@ def _get_model():
 
 def rerank_passages(query: str, passages: List[str]) -> Optional[List[float]]:
     """Relevance scores for (query, passage) pairs, or None if the reranker is unavailable."""
+    return run_cpu_bound(_score, query, passages)
+
+
+def _score(query: str, passages: List[str]) -> Optional[List[float]]:
     model = _get_model()
     if model is None or not passages:
         return None

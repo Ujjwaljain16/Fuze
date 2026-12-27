@@ -533,3 +533,18 @@ def test_html_and_text_responses_are_still_parsed(tiers_on, content_type):
         doc = engine.acquire_and_normalize("https://example.com/post")
     reader.assert_not_called()
     assert doc.outcome == "ok" and doc.fetch_metadata.strategy == "HTTP"
+
+
+@pytest.mark.parametrize("bookmark_id, waits", [(5, True), (None, False)])
+def test_a_background_job_waits_for_a_site_that_is_being_read_too_fast(bookmark_id, waits):
+    from scrapers.acquisition_engine import ContentAcquisitionEngine
+    engine = ContentAcquisitionEngine()
+    with patch("scrapers.acquisition_engine.is_safe_url", return_value=True), \
+         patch.object(engine, "_acquire_from_source_api", return_value=None), \
+         patch.object(engine.robots_manager, "can_fetch", return_value=True), \
+         patch.object(engine.rate_limiter, "acquire", side_effect=[(False, 3.5), (True, 0.0)]) as acquire, \
+         patch.object(engine.fetch_policy, "get_strategy_plan", return_value=[]), \
+         patch("scrapers.acquisition_engine.time.sleep") as sleep:
+        engine.acquire_and_normalize("https://example.com/post", bookmark_id=bookmark_id)
+    assert acquire.call_count == (2 if waits else 1)
+    assert [c.args for c in sleep.call_args_list] == ([(3.5,)] if waits else [])
