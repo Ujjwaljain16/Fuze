@@ -21,6 +21,8 @@ _INSTAGRAM_HOSTS = {'instagram.com', 'm.instagram.com'}
 # /reel/<code>, /reels/<code>, /p/<code>, /tv/<code>, each optionally after a username. Nine characters is
 # shorter than any real code and keeps out section pages such as /reels/audio/<id>.
 _INSTAGRAM_POST = re.compile(r'^/(?:(?!share/)[A-Za-z0-9._]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]{9,64})/?$')
+# What the app's share button gives: /share/<token>, /share/reel/<token>. It redirects to the post.
+_INSTAGRAM_SHARE = re.compile(r'^/share/(?:(?:reels?|p|tv)/)?[A-Za-z0-9_-]{6,64}/?$')
 
 
 def _host(parsed) -> str:
@@ -52,10 +54,17 @@ def instagram_code(url: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
-def is_instagram_post(url: str) -> bool:
-    """Any address of a post, also one that hides its code (/share/reel/<token>). The web app has the same rule."""
+def is_instagram_share(url: str) -> bool:
+    """An address that hides the post's code: only Instagram can tell which post it is."""
     parsed = urlparse(url)
-    return _host(parsed) in _INSTAGRAM_HOSTS and re.search(r'/(?:reels?|p|tv)/[A-Za-z0-9_-]{9,}', parsed.path) is not None
+    return _host(parsed) in _INSTAGRAM_HOSTS and _INSTAGRAM_SHARE.match(parsed.path) is not None
+
+
+def is_instagram_post(url: str) -> bool:
+    """Any address of a post, also a share link. The web app has the same rule."""
+    parsed = urlparse(url)
+    return is_instagram_share(url) or (
+        _host(parsed) in _INSTAGRAM_HOSTS and re.search(r'/(?:reels?|p|tv)/[A-Za-z0-9_-]{9,}', parsed.path) is not None)
 
 
 def media_key(url: str) -> Optional[Tuple[str, str]]:
