@@ -632,15 +632,26 @@ def _ask_instagram(read: Callable[[], T]) -> T:
     return found
 
 
+def _share_cache_key(url: str) -> str:
+    return f"instagram_share:{urlparse(url).path.strip('/')}"
+
+
+def known_instagram_post(url: str) -> Optional[str]:
+    """The address of the post behind a share link that was followed before, without asking Instagram."""
+    if not is_instagram_share(url):
+        return None
+    from utils.redis_utils import redis_cache
+    code = redis_cache.get_cache(_share_cache_key(url))
+    return f"https://www.instagram.com/p/{code}/" if code else None
+
+
 def _instagram_post_code(url: str) -> Optional[str]:
-    code = instagram_code(url)
+    code = instagram_code(known_instagram_post(url) or url)
     if code or not is_instagram_share(url):
         return code
     from utils.redis_utils import redis_cache
-    cache_key = f"instagram_share:{urlparse(url).path.strip('/')}"
-    code = redis_cache.get_cache(cache_key)
-    if not code and (code := _ask_instagram(lambda: _follow_instagram_share(url))):
-        redis_cache.set_cache(cache_key, code, ttl=_INSTAGRAM_SHARE_SECONDS)
+    if (code := _ask_instagram(lambda: _follow_instagram_share(url))):
+        redis_cache.set_cache(_share_cache_key(url), code, ttl=_INSTAGRAM_SHARE_SECONDS)
     return code
 
 

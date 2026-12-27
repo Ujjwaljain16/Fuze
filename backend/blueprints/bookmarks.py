@@ -4,7 +4,7 @@ from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from services.bookmark_processing_service import scrape_url_summary
+from services.bookmark_processing_service import merged_into, scrape_url_summary
 from services import task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
@@ -399,6 +399,7 @@ def set_bookmark_notes(bookmark_id):
 def add_bookmark_video(bookmark_id):
     """Take the video of an Instagram bookmark, as the request body, for when Fuze could not get it itself."""
     user_id = int(get_jwt_identity())
+    bookmark_id = merged_into(bookmark_id)
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark or bookmark.user_id != user_id:
