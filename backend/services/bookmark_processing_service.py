@@ -42,6 +42,12 @@ def _keeps_its_text(bookmark) -> bool:
     return has_captured_content(bookmark) or (bookmark.strategy_used == INSTAGRAM and bool(bookmark.extracted_text))
 
 
+def _lock_row(uow, bookmark) -> None:
+    """Wait for, then see, what another job is writing to this bookmark: its page and its video may be read on
+    different workers, and each adds to the text that is there."""
+    uow.session.refresh(bookmark, with_for_update=True)
+
+
 def _record_failed_fetch(bookmark_id: int, user_id: int, doc: ContentDocument, pipeline_run_id: str) -> bool:
     """Keep what the user saved, mark the fetch as failed and still make the bookmark searchable.
 
@@ -301,6 +307,8 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             if not bookmark or getattr(bookmark, 'scrape_status', None) == 'CANCELLED':
                 logger.info("bg_bookmark_cancelled_during_acquisition", extra={"bookmark_id": bookmark_id})
                 return
+            if strategy_used == INSTAGRAM:
+                _lock_row(uow, bookmark)
 
             if strategy_used == INSTAGRAM and (video_text := video_part(bookmark.extracted_text)):
                 # Its owner added the video while this fetch was waiting its turn.
@@ -443,6 +451,7 @@ def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark or bookmark.user_id != user_id:
             return
+        _lock_row(uow, bookmark)
         _store_video(uow, bookmark, video)
         if needs_title(bookmark.title):
             words = (video.on_screen or [video.speech or video.shows])[0]
@@ -496,6 +505,8 @@ def _read_reel_video(bookmark_id: int, user_id: int, find_address) -> bool:
         return False
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        if bookmark:
+            _lock_row(uow, bookmark)
         meta = uow.session.get(BookmarkMetadata, bookmark_id)
         if not bookmark or not meta or meta.jsonb_payload.get('video_read') == 'ok':
             return False  # deleted, or its owner added the video meanwhile

@@ -1,0 +1,15 @@
+# Only the worker that reads Instagram posts, for when the main host can't reach Instagram.
+# See "Instagram worker on its own host" in README.md.
+services:
+  instagram-worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["python", "backend/worker.py", "--queue", "instagram"]
+    env_file: .env
+    restart: unless-stopped
+    # RQ finishes the running job on SIGTERM; jobs may run up to 10 minutes.
+    stop_grace_period: 630s
+    # The image's health check asks the web server, which does not run here.
+    healthcheck:
+      disable: true

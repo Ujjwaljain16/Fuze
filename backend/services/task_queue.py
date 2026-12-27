@@ -14,6 +14,7 @@ from rq.job import Job, JobStatus
 from rq.exceptions import NoSuchJobError
 from redis import Redis, RedisError
 from core.logging_config import get_logger
+from utils.urls import is_instagram_post
 
 logger = get_logger(__name__)
 
@@ -176,15 +177,30 @@ def enqueue_unique(queue: Queue, func, job_id: str, *, args: tuple = (), kwargs:
         return None
 
 
+INSTAGRAM_QUEUE = 'instagram'
+
+
+def instagram_has_own_worker() -> bool:
+    """INSTAGRAM_OWN_WORKER (default off): a worker on another host reads Instagram, because this host can't reach
+    it. See deploy/README.md."""
+    return os.environ.get('INSTAGRAM_OWN_WORKER', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def queue_for_page(url: str) -> str:
+    """The queue of the jobs that request this page from its site."""
+    return INSTAGRAM_QUEUE if instagram_has_own_worker() and is_instagram_post(url) else 'default'
+
+
 def bookmark_job_id(bookmark_id: int) -> str:
     return f"bookmark_process_{bookmark_id}"
 
 
-def enqueue_bookmark_processing(bookmark_id: int, url: str, user_id: int, queue_name: str = 'default') -> Optional[Job]:
+def enqueue_bookmark_processing(bookmark_id: int, url: str, user_id: int) -> Optional[Job]:
     """
     Enqueue a bookmark processing task asynchronously using RQ.
     Prevents duplicate enqueueing and avoids job ID collisions.
     """
+    queue_name = queue_for_page(url)
     queue = get_queue(queue_name)
     if not queue:
         logger.warning("rq_queue_unavailable", extra={"bookmark_id": bookmark_id})
@@ -235,25 +251,28 @@ def enqueue_bookmarks_bulk(items) -> int:
     items = list(items)
     if not items:
         return 0
-    queue = get_queue('default')
-    if not queue:
+    by_queue: Dict[str, list] = {}
+    for item in items:
+        by_queue.setdefault(queue_for_page(item[1]), []).append(item)
+    queues = {name: queue for name in by_queue if (queue := get_queue(name))}
+    if len(queues) < len(by_queue):
         return 0
     try:
         from services.bookmark_processing_service import process_bookmark_content_task
-        datas = [
-            Queue.prepare_data(process_bookmark_content_task, args=(bookmark_id, url, user_id),
-                               timeout=600, job_id=bookmark_job_id(bookmark_id),
-                               retry=Retry(max=2, interval=[60, 300]))
-            for bookmark_id, url, user_id in items
-        ]
-        with queue.connection.pipeline() as pipe:
-            jobs = queue.enqueue_many(datas, pipeline=pipe)
+        with next(iter(queues.values())).connection.pipeline() as pipe:
+            for name, group in by_queue.items():
+                queues[name].enqueue_many([
+                    Queue.prepare_data(process_bookmark_content_task, args=(bookmark_id, url, user_id),
+                                       timeout=600, job_id=bookmark_job_id(bookmark_id),
+                                       retry=Retry(max=2, interval=[60, 300]))
+                    for bookmark_id, url, user_id in group
+                ], pipeline=pipe)
             pipe.execute()
     except Exception as e:
         logger.error("rq_bulk_enqueue_failed", extra={"count": len(items), "error": str(e)})
         return 0
-    logger.info("rq_jobs_enqueued_bulk", extra={"count": len(jobs)})
-    return len(jobs)
+    logger.info("rq_jobs_enqueued_bulk", extra={"count": len(items)})
+    return len(items)
 
 
 def enqueue_project_ml_job(
