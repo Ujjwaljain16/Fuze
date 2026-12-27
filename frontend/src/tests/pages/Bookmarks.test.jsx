@@ -230,10 +230,16 @@ describe('Bookmarks page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Couldn't read this page/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Add the video' }))
     const file = new File(['x'], 'reel.mp4', { type: 'video/mp4' })
+    const cleared = vi.spyOn(screen.getByLabelText("The Reel's video"), 'value', 'set')
 
     api.put.mockRejectedValueOnce({ response: { status: 415 } })
     fireEvent.change(screen.getByLabelText("The Reel's video"), { target: { files: [file] } })
     expect(await screen.findByRole('alert')).toHaveTextContent("isn't a video")
+    expect(cleared).toHaveBeenCalledWith('') // so that the browser reports the same file when it is picked again
+
+    api.put.mockRejectedValueOnce({ response: { status: 429, data: { error: 'ai_quota_used_up', message: 'Your Gemini quota is used up.' } } })
+    fireEvent.change(screen.getByLabelText("The Reel's video"), { target: { files: [file] } })
+    expect(await screen.findByText('Your Gemini quota is used up.')).toBeInTheDocument()
 
     api.put.mockResolvedValueOnce({ data: {} })
     fireEvent.change(screen.getByLabelText("The Reel's video"), { target: { files: [file] } })

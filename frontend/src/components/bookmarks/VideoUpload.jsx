@@ -5,6 +5,7 @@ const MAX_MB = 50
 
 const problemWith = (error) => {
   const status = error.response?.status
+  if (error.response?.data?.error === 'ai_quota_used_up') return error.response.data.message
   if (status === 413) return `That video is larger than ${MAX_MB} MB.`
   if (status === 415) return "That file isn't a video Fuze can read. Use an MP4, MOV or WebM file."
   if (status === 429) return 'That was a lot of videos in one hour. Try again later.'
@@ -28,6 +29,7 @@ export default function VideoUpload({ bookmark, onDone }) {
   const send = async (e) => {
     const file = e.target.files[0]
     if (!file) return
+    e.target.value = '' // or picking the same file again after a failure counts as "cancel", not as a change
     if (file.size > MAX_MB * 1024 * 1024) {
       setProblem(problemWith({ response: { status: 413 } }))
       return
