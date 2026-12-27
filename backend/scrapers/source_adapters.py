@@ -21,7 +21,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, TypeVar
 from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
@@ -29,7 +29,7 @@ import requests
 from core.logging_config import get_logger
 from scrapers.instagram import InstagramPost, parse_embed_page, parse_oembed, post_text, post_title
 from scrapers.safe_http import SafeResponse, safe_get
-from utils.urls import instagram_code, youtube_id
+from utils.urls import instagram_code, is_instagram_share, youtube_id
 
 logger = get_logger(__name__)
 
@@ -553,8 +553,10 @@ def linkedin(url: str) -> Optional[SourceContent]:
 
 _INSTAGRAM_MIN_SECONDS_BETWEEN_REQUESTS = 3.0
 _INSTAGRAM_CACHE_SECONDS = 7 * 24 * 3600
+_INSTAGRAM_SHARE_SECONDS = 30 * 24 * 3600
 _INSTAGRAM_PAUSE_SECONDS = 4 * 3600
 _instagram_lock = threading.Lock()
+T = TypeVar("T")
 _instagram_last_request = 0.0
 
 
@@ -596,11 +598,57 @@ def _read_instagram_post(code: str) -> InstagramPost:
     raise SourceUnavailable(f"refused: embed {page.status_code}, oembed {answer.status_code}")
 
 
+def _follow_instagram_share(url: str) -> Optional[str]:
+    """The code of the post a share link redirects to; None when it leads to something else, such as a profile."""
+    page = _instagram_get(url)
+    for address in (*page.redirect_chain, page.url):
+        if (code := instagram_code(address)):
+            return code
+    unknown = is_instagram_share(page.url)  # Instagram answers a link it does not know with a page, not a redirect
+    if page.status_code == 200 and not unknown and "/accounts/login" not in page.url:
+        return None
+    raise SourceUnavailable(f"share link not followed: {page.status_code}", gone=unknown and page.status_code in (200, 404))
+
+
+def _ask_instagram(read: Callable[[], T]) -> T:
+    """Run one read, unless Instagram has refused several times lately."""
+    from core.circuit_breaker import RedisCircuitBreaker
+    from core.job_timeout import JobTimeoutException
+    breaker = RedisCircuitBreaker(name="source_instagram", failure_threshold=3,
+                                  recovery_timeout=_INSTAGRAM_PAUSE_SECONDS, window_seconds=6 * 3600)
+    if not breaker.allow_request():
+        raise SourceUnavailable("pausing after refusals")
+    try:
+        found = read()
+    except JobTimeoutException:
+        breaker.release_probe()
+        raise
+    except (SourceUnavailable, requests.RequestException, ValueError) as e:
+        gone = isinstance(e, SourceUnavailable) and e.gone
+        breaker.record_success() if gone else breaker.record_failure()
+        logger.warning("instagram_read", extra={"outcome": "gone" if gone else "blocked", "error": str(e)})
+        raise e if isinstance(e, SourceUnavailable) else SourceUnavailable(str(e)) from e
+    breaker.record_success()
+    return found
+
+
+def _instagram_post_code(url: str) -> Optional[str]:
+    code = instagram_code(url)
+    if code or not is_instagram_share(url):
+        return code
+    from utils.redis_utils import redis_cache
+    cache_key = f"instagram_share:{urlparse(url).path.strip('/')}"
+    code = redis_cache.get_cache(cache_key)
+    if not code and (code := _ask_instagram(lambda: _follow_instagram_share(url))):
+        redis_cache.set_cache(cache_key, code, ttl=_INSTAGRAM_SHARE_SECONDS)
+    return code
+
+
 def fresh_instagram_video(url: str) -> Optional[str]:
     """The current address of a post's video, None when it has none: the one in the cached post stops working within
     hours. SourceUnavailable when Instagram did not tell."""
     from utils.redis_utils import redis_cache
-    redis_cache.delete_cache(f"instagram_post:{instagram_code(url)}")
+    redis_cache.delete_cache(f"instagram_post:{_instagram_post_code(url)}")
     content = instagram(url)
     if content is None or content.raw["partial"]:
         raise SourceUnavailable("no video details")
@@ -608,11 +656,8 @@ def fresh_instagram_video(url: str) -> Optional[str]:
 
 
 def instagram(url: str) -> Optional[SourceContent]:
-    code = instagram_code(url)
-    if code is None or not instagram_fetch_enabled():
+    if not instagram_fetch_enabled() or (code := _instagram_post_code(url)) is None:
         return None
-    from core.circuit_breaker import RedisCircuitBreaker
-    from core.job_timeout import JobTimeoutException
     from utils.redis_utils import redis_cache
 
     cache_key = f"instagram_post:{code}"
@@ -620,21 +665,7 @@ def instagram(url: str) -> Optional[SourceContent]:
     if cached:
         post = InstagramPost(**cached)
     else:
-        breaker = RedisCircuitBreaker(name="source_instagram", failure_threshold=3,
-                                      recovery_timeout=_INSTAGRAM_PAUSE_SECONDS, window_seconds=6 * 3600)
-        if not breaker.allow_request():
-            raise SourceUnavailable("pausing after refusals")
-        try:
-            post = _read_instagram_post(code)
-        except JobTimeoutException:
-            breaker.release_probe()
-            raise
-        except (SourceUnavailable, requests.RequestException, ValueError) as e:
-            gone = isinstance(e, SourceUnavailable) and e.gone
-            breaker.record_success() if gone else breaker.record_failure()
-            logger.warning("instagram_read", extra={"outcome": "gone" if gone else "blocked", "error": str(e)})
-            raise e if isinstance(e, SourceUnavailable) else SourceUnavailable(str(e)) from e
-        breaker.record_success()
+        post = _ask_instagram(lambda: _read_instagram_post(code))
         redis_cache.set_cache(cache_key, asdict(post), ttl=3600 if post.partial else _INSTAGRAM_CACHE_SECONDS)
         logger.info("instagram_read", extra={"outcome": "ok", "kind": post.kind, "has_caption": bool(post.caption),
                                              "has_video_url": bool(post.video_url)})

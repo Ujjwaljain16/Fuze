@@ -13,6 +13,7 @@ from tests.test_instagram import URL, add_bookmark, answer, embed_page, fetch, m
 
 PAGE = 'https://example.com/a'
 SHARE_LINK = 'https://www.instagram.com/share/reel/BAJ1abcdEFg/'
+APP_LINK = 'https://www.instagram.com/share/I8z3lD3S4'
 
 
 @pytest.fixture
@@ -27,6 +28,7 @@ def queues():
 
 @pytest.mark.parametrize('setting,url,queue', [
     (None, URL, 'default'), ('false', URL, 'default'), ('true', URL, 'instagram'), ('true', SHARE_LINK, 'instagram'),
+    ('true', APP_LINK, 'instagram'), ('true', 'https://www.instagram.com/share/', 'default'),
     ('true', PAGE, 'default'), ('true', 'https://www.instagram.com/someone/', 'default'),
 ])
 def test_only_instagram_posts_go_to_the_other_worker_and_only_when_there_is_one(monkeypatch, queues, setting, url, queue):
@@ -83,7 +85,7 @@ def test_the_instagram_worker_needs_no_embedding_model(queue, loads_model):
     assert queue in worker.ALLOWED_QUEUES and load.called is loads_model
 
 
-@pytest.mark.parametrize('url', [URL, SHARE_LINK])
+@pytest.mark.parametrize('url', [URL, SHARE_LINK, APP_LINK])
 def test_a_preview_does_not_ask_instagram(client, auth_headers, url):
     with patch('blueprints.bookmarks.scrape_url_summary') as scrape:
         response = client.post('/api/bookmarks/extract-url', json={'url': url}, headers=auth_headers)

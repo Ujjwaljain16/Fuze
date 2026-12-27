@@ -181,6 +181,52 @@ def fetch(monkeypatch):
         yield get
 
 
+SHARE = 'https://www.instagram.com/share/I8z3lD3S4'
+
+
+def landed(url, status=200, via=()):
+    response = answer(status, SHELL)
+    response.url, response.redirect_chain = url, list(via)
+    return response
+
+
+@pytest.mark.parametrize('share', [SHARE, f'{SHARE}/?igsh=x', 'https://www.instagram.com/share/reel/BAJ1abcdEFg/'])
+@pytest.mark.parametrize('page', [
+    landed(f'https://www.instagram.com/reel/{CODE}/?fqnt=x', via=[SHARE]),
+    landed('https://www.instagram.com/accounts/login/', via=[SHARE, f'https://www.instagram.com/reel/{CODE}/']),
+])
+def test_a_share_link_is_followed_once_to_its_post(fetch, share, page):
+    fetch.side_effect = [page, answer(text=embed_page(media()))]
+    content = sa.fetch_from_source(share)
+    assert content.raw['code'] == CODE and 'Bridge, host and overlay explained.' in content.text
+    assert fetch.call_args.args[0] == f'https://www.instagram.com/p/{CODE}/embed/captioned/'
+    assert sa.fetch_from_source(share).text == content.text and fetch.call_count == 2
+
+
+@pytest.mark.parametrize('page,gone', [
+    (landed(SHARE), True), (landed(SHARE, 404), True), (landed(SHARE, 429), False),
+    (landed('https://www.instagram.com/accounts/login/', via=[SHARE]), False),
+])
+def test_a_share_link_that_leads_nowhere_is_not_saved_as_a_page(fetch, page, gone):
+    fetch.return_value = page
+    with pytest.raises(sa.SourceUnavailable) as error:
+        sa.fetch_from_source(SHARE)
+    assert error.value.gone is gone
+    assert fetch.breaker.record_failure.called is not gone
+
+
+def test_a_shared_profile_is_left_to_the_ordinary_reader(fetch):
+    fetch.return_value = landed('https://www.instagram.com/devopsdaily/', via=[SHARE])
+    assert sa.fetch_from_source(SHARE) is None
+
+
+def test_a_new_video_address_is_found_from_a_share_link(fetch):
+    fetch.side_effect = [landed(f'https://www.instagram.com/reel/{CODE}/', via=[SHARE])] + [
+        answer(text=embed_page(media(video_url=f'https://cdn.example/{n}.mp4'))) for n in (1, 2)]
+    assert sa.fetch_from_source(SHARE).raw['video_url'].endswith('/1.mp4')
+    assert sa.fresh_instagram_video(SHARE).endswith('/2.mp4')
+
+
 def test_a_reel_is_read_with_one_honest_request_and_then_from_the_cache(fetch):
     fetch.return_value = answer(text=embed_page(media()))
     content = sa.fetch_from_source(URL)
