@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from sqlalchemy import func
 
 from models import SavedContent, User, db
 from services import bookmark_processing_service as pipeline
@@ -13,9 +14,14 @@ from services import import_queue
 
 
 @pytest.fixture(autouse=True)
-def nothing_else_waiting(app):
+def only_its_own_rows(app):
     with app.app_context():
         db.session.query(SavedContent).update({SavedContent.import_queued_at: None})
+        db.session.commit()
+        last = db.session.query(func.max(SavedContent.id)).scalar() or 0
+    yield
+    with app.app_context():     # the reconciler would pick these up in other tests
+        db.session.query(SavedContent).filter(SavedContent.id > last).delete()
         db.session.commit()
 
 
