@@ -35,7 +35,7 @@ referenced by `DATABASE_URL` and `REDIS_URL`.
 Hugging Face gets no answer from Instagram ([details](../docs/CONTENT_ACQUISITION.md)). Everything else can stay there
 while one worker on another host reads Instagram posts: it takes them from their own queue in the same Redis and
 stores them in the same database. It opens no port, so it needs no domain, no Caddy and no ingress rules. It
-uses about 550 MB of memory plus the video it is reading (up to 50 MB), so take a host with 2 GB.
+fits in 512 MB of memory and 0.2 CPU, also with a video close to the 50 MB limit.
 
 1. **Check the host first.** This must print `200`, or the worker won't help:
    ```bash
