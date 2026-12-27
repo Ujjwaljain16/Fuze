@@ -47,7 +47,7 @@ def youtube():
 
 @pytest.fixture(autouse=True)
 def no_browser_around():
-    """Redis is shared with the other tests, and one of them may have asked as a browser does."""
+    """test_task_queue leaves a mock as the Redis connection, and a mock finds every key."""
     with patch('services.browser_transcripts._redis', return_value=None):
         yield
 
