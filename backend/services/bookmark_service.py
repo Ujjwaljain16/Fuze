@@ -9,6 +9,14 @@ from core.events import BookmarkCreated, BookmarkDeleted
 from utils.urls import media_key, normalize_url
 
 
+# About 65 MB of the database's 500 MB (32 KB per bookmark, measured on real ones).
+MAX_BOOKMARKS_PER_USER = 2000
+
+
+class LibraryFull(Exception):
+    """The user already has MAX_BOOKMARKS_PER_USER bookmarks."""
+
+
 class BookmarkService:
     """
     Orchestrates the persistence of Bookmark/SavedContent aggregates.
@@ -50,6 +58,10 @@ class BookmarkService:
             if normalize_url(bookmark.url) == normalized_url:
                 return bookmark, 'normalized'
         return None, None
+
+    def room_left(self, user_id: int) -> int:
+        """How many more bookmarks the user can save."""
+        return MAX_BOOKMARKS_PER_USER - self.uow.bookmarks.count_for_user(user_id)
 
     def search_bookmarks(self, user_id: int, query: str, limit: int = 10) -> List[SavedContent]:
         """Search bookmarks"""
@@ -104,6 +116,9 @@ class BookmarkService:
         existing = self.uow.bookmarks.get_by_url(user_id, clean_url)
         if existing:
             return existing
+
+        if self.room_left(user_id) <= 0:
+            raise LibraryFull
 
         bookmark = SavedContent(
             user_id=user_id,

@@ -19,6 +19,7 @@ from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core import cache_keys
 from core.events import ScrapingCompleted, ScrapingSkipped
+from services.import_queue import importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.captured_content import fetch_beats_capture, has_captured_content
 from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_instagram_video, read_video,
@@ -685,6 +686,9 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                 bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
                 if bookmark:
                     bookmark.embedding_status = 'FAILED'
+
+    if importing():
+        return  # the import worker clears the caches once for many bookmarks, and the reconciler paces the analyses
 
     # Selective cache invalidation
     try:

@@ -2,7 +2,7 @@
 
 A tiny synthetic BEIR-format corpus and a bag-of-words embedder stand in for the real dataset
 and model, so this runs in seconds on both lanes (SQLite: document vectors; Postgres: passage
-chunks + HNSW) and keeps the harness from rotting.
+chunks) and keeps the harness from rotting.
 """
 import hashlib
 import json
@@ -105,11 +105,5 @@ def test_end_to_end_on_a_tiny_corpus(app, tmp_path):
     mu = out["multi_user"]
     assert mu["metrics"]["leaked_results"] == 0
     assert mu["queries"] + mu["dropped_queries"] == 3
-    if db.engine.dialect.name == "postgresql":
-        for group in ("single_user", "multi_user"):
-            assert out["ann_recall"][group]["planner"]["mean_recall_vs_exact"] == pytest.approx(1.0)
-            forced = out["ann_recall"][group]["forced_hnsw"]
-            assert forced["plan_uses_hnsw"] and forced["mean_recall_vs_exact"] > 0.9
-
     md = er.markdown_summary({"generated_at": "now", "git": {"sha": "abc", "dirty": False}, **out})
     assert "nDCG@10" in md and "mmr0.5_template" in md

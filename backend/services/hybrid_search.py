@@ -53,7 +53,7 @@ def index_content_chunks(session, content_id: int) -> int:
     session.execute(
         text(
             "INSERT INTO content_chunks (content_id, user_id, chunk_index, text, embedding, embedding_model) "
-            "VALUES (:content_id, :user_id, :idx, :text, CAST(:emb AS vector), :model)"
+            "VALUES (:content_id, :user_id, :idx, :text, CAST(:emb AS halfvec), :model)"
         ),
         [
             {"content_id": content_id, "user_id": user_id, "idx": i, "text": p, "emb": _vec_literal(v),
@@ -66,8 +66,8 @@ def index_content_chunks(session, content_id: int) -> int:
 
 
 # Nearest passages for one query vector. Called once per query vector; results are merged in Python.
-# The inner query keeps the shape HNSW needs (ORDER BY distance LIMIT k on the filtered table); the
-# join then adds each bookmark's title, url, notes and date, so showing results needs no second query.
+# The inner query sorts one user's rows by distance, which is exact; the join then adds each bookmark's
+# title, url, notes and date, so showing results needs no second query.
 # A 'profile' row (Gemini's description of the item: "Useful when: ... Key concepts: ...") helps rank its
 # bookmark, but is never shown as the bookmark's passage: its text is swapped for the page's first passage.
 _ANN_SQL = """
@@ -77,10 +77,10 @@ SELECT x.content_id, CASE WHEN x.kind = 'profile' THEN COALESCE((
            ORDER BY p.chunk_index LIMIT 1), s.notes, '') ELSE x.text END AS text,
        x.similarity, s.title, s.url, s.notes, s.saved_at, x.kind
 FROM (
-    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
+    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS halfvec)) AS similarity
     FROM content_chunks c
     WHERE c.user_id = :uid AND c.embedding_model = :model
-    ORDER BY c.embedding <=> CAST(:emb AS vector)
+    ORDER BY c.embedding <=> CAST(:emb AS halfvec)
     LIMIT :k
 ) x
 JOIN saved_content s ON s.id = x.content_id AND s.user_id = :uid
@@ -92,59 +92,9 @@ SELECT id, title, url, notes, saved_at FROM saved_content WHERE user_id = :uid A
 """
 
 
-def configure_filtered_ann(session, k: int) -> None:
-    """Make the next HNSW queries in this transaction return k rows despite a per-user filter.
-
-    HNSW returns at most ef_search candidates before the WHERE clause runs, so a filter on
-    user_id can leave a user with fewer than k results (or none). With iterative scan
-    (pgvector >= 0.8) the index keeps scanning until k rows pass the filter. Settings are
-    transaction-local (set_config(..., true)). Postgres only.
-
-    Every statement is a network round trip (about 250 ms between a Hugging Face Space and a Supabase
-    project in another region), so this is one statement, and it is skipped when the current
-    transaction already has the settings with an ef_search at least this large (a request that runs
-    several ANN queries used to repeat both set_config calls before each of them).
-    """
-    ef = max(k, 40)
-    real = _real_session(session)
-    if _connection_covers(real, ef):
-        return  # the database's own defaults already give this connection what the next query needs
-    transaction = real.get_transaction()
-    configured = real.info.get("ann_config")
-    if transaction is not None and configured is not None and configured[0] is transaction and configured[1] >= ef:
-        return
-    session.execute(
-        text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.ef_search', :ef, true)"),
-        {"ef": str(ef)})
-    real.info["ann_config"] = (real.get_transaction(), ef)
-
-
-def _connection_covers(real, ef: int) -> bool:
-    """Whether this connection already runs with iterative HNSW scan and ef_search >= ef.
-
-    Migration 0015 sets both as database defaults, and each new connection records what it actually got
-    (web/database.py: `ann_defaults`), so a search spends no round trip on settings. Anything unexpected
-    (a database without the defaults, a different pooler mode, a mock) answers False and the settings
-    are sent per transaction as before: slower, never wrong.
-    """
-    try:
-        defaults = real.connection().connection.info.get("ann_defaults")
-    except Exception:
-        return False
-    return (isinstance(defaults, tuple) and len(defaults) == 2
-            and defaults[0] == "relaxed_order" and isinstance(defaults[1], int) and defaults[1] >= ef)
-
-
-def _real_session(session):
-    """The Session behind a Flask-SQLAlchemy scoped_session (which proxies only some Session methods)."""
-    from sqlalchemy.orm import scoped_session
-    return session() if isinstance(session, scoped_session) else session
-
-
 # Passages and the not-yet-chunked bookmarks in ONE round trip (each statement costs a network round
-# trip, ~215 ms between a Hugging Face Space and a Supabase project in another region). Each branch is a
-# LIMITed subquery so HNSW still drives it; 'p' rows are passages (with their bookmark's details), 'd' rows
-# are bookmarks with a document embedding but no chunks yet (still processing, or chunking failed).
+# trip, ~215 ms between a Hugging Face Space and a Supabase project in another region). 'p' rows are
+# passages (with their bookmark's details), 'd' rows are bookmarks with a document embedding but no chunks yet (still processing, or chunking failed).
 # Only the start of each passage is returned (the result list shows 300 characters): 60 whole passages are
 # 60-140 KB, which takes several round trips to move over a link this slow. Reranking, which needs whole
 # passages, does not use this statement.
@@ -155,10 +105,10 @@ SELECT 'p' AS src, x.content_id AS id, left(CASE WHEN x.kind = 'profile' THEN CO
            ORDER BY p.chunk_index LIMIT 1), s.notes, '') ELSE x.text END, 700) AS passage, x.similarity, s.title, s.url,
        s.notes, s.saved_at, true AS has_content, x.kind
 FROM (
-    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
+    SELECT c.content_id, c.kind, c.text, 1 - (c.embedding <=> CAST(:emb AS halfvec)) AS similarity
     FROM content_chunks c
     WHERE c.user_id = :uid AND c.embedding_model = :model
-    ORDER BY c.embedding <=> CAST(:emb AS vector)
+    ORDER BY c.embedding <=> CAST(:emb AS halfvec)
     LIMIT :k
 ) x
 JOIN saved_content s ON s.id = x.content_id AND s.user_id = :uid
@@ -198,7 +148,6 @@ def retrieve_with_unchunked(session, user_id: int, query_vector, k: int = CANDID
     The first list has the shape of retrieve() (one entry per bookmark, best passage, plus the bookmark's
     title/url/notes/saved_at); the second the shape of SearchService._document_hits().
     """
-    configure_filtered_ann(session, max(k, doc_limit))
     rows = session.execute(text(_COMBINED_SQL), {
         "emb": _vec_literal(query_vector), "uid": user_id, "k": k, "doc_limit": doc_limit,
         "model": active_embedding_model_name(),
@@ -227,17 +176,16 @@ def user_has_chunks(session, user_id: int) -> bool:
 # Nearest saved-text passages only. The 'profile' row is Gemini's own description of an item: right for
 # matching intent, wrong as evidence for an answer that must come from what the user actually saved.
 _PASSAGES_SQL = """
-SELECT c.content_id, c.chunk_index, c.text, 1 - (c.embedding <=> CAST(:emb AS vector)) AS similarity
+SELECT c.content_id, c.chunk_index, c.text, 1 - (c.embedding <=> CAST(:emb AS halfvec)) AS similarity
 FROM content_chunks c
 WHERE c.user_id = :uid AND c.embedding_model = :model AND c.kind = 'passage'
-ORDER BY c.embedding <=> CAST(:emb AS vector)
+ORDER BY c.embedding <=> CAST(:emb AS halfvec)
 LIMIT :k
 """
 
 
 def nearest_passages(session, user_id: int, query_vector, k: int = CANDIDATES_PER_QUERY) -> List[Dict[str, Any]]:
     """Every nearest passage (several per bookmark allowed), best first. For answering, not ranking."""
-    configure_filtered_ann(session, k)
     rows = session.execute(text(_PASSAGES_SQL), {
         "emb": _vec_literal(query_vector), "uid": user_id, "k": k, "model": active_embedding_model_name(),
     })
@@ -247,8 +195,6 @@ def nearest_passages(session, user_id: int, query_vector, k: int = CANDIDATES_PE
 
 def retrieve(session, user_id: int, query_vectors: Sequence, k: int = CANDIDATES_PER_QUERY) -> List[Dict[str, Any]]:
     """Union of nearest passages across query vectors; one entry per bookmark with its best passage."""
-    configure_filtered_ann(session, k)
-
     model = active_embedding_model_name()
     best: Dict[int, Dict[str, Any]] = {}
     for vec in query_vectors:
@@ -266,8 +212,6 @@ def retrieve_each(session, user_id: int, query_vectors: Sequence, k: int = CANDI
     retrieve() merges the vectors into one list, which loses which query a bookmark answered; this keeps them
     apart so the caller can give each query its share. One SQL statement per vector, as retrieve() does.
     """
-    configure_filtered_ann(session, k)
-
     model = active_embedding_model_name()
     lists: List[List[Dict[str, Any]]] = []
     for vec in query_vectors:

@@ -1,15 +1,16 @@
-"""Import enqueues its new bookmarks in one Redis transaction, not several round trips each."""
+"""Import enqueues the pages another host reads in one Redis transaction, not several round trips each."""
 from unittest.mock import MagicMock, patch
 
 
 def _import(client, auth_headers, n=3):
     return client.post('/api/bookmarks/import', headers=auth_headers, json=[
-        {'url': f'https://example.com/bulk-{i}', 'title': f'Bulk {i}'} for i in range(n)])
+        {'url': f'https://huggingface.co/blog/bulk-{i}', 'title': f'Bulk {i}'} for i in range(n)])
 
 
-def test_import_enqueues_all_new_bookmarks_in_one_call(client, auth_headers):
-    with patch('services.task_queue.is_rq_available', return_value=True), \
-         patch('services.task_queue.enqueue_bookmarks_bulk', return_value=3) as bulk, \
+def test_import_enqueues_pages_for_the_other_host_in_one_call(client, auth_headers, monkeypatch):
+    monkeypatch.setenv('INSTAGRAM_OWN_WORKER', 'true')
+    with patch('blueprints.bookmarks.is_rq_available', return_value=True), \
+         patch('blueprints.bookmarks.enqueue_bookmarks_bulk', return_value=3) as bulk, \
          patch('services.task_queue.process_bookmark_content_async') as one_by_one:
         resp = _import(client, auth_headers)
     assert resp.status_code == 200 and resp.json['added'] == 3
@@ -18,9 +19,10 @@ def test_import_enqueues_all_new_bookmarks_in_one_call(client, auth_headers):
     one_by_one.assert_not_called()
 
 
-def test_import_falls_back_to_one_at_a_time_when_the_batch_fails(client, auth_headers):
-    with patch('services.task_queue.is_rq_available', return_value=True), \
-         patch('services.task_queue.enqueue_bookmarks_bulk', return_value=0), \
+def test_import_falls_back_to_one_at_a_time_when_the_batch_fails(client, auth_headers, monkeypatch):
+    monkeypatch.setenv('INSTAGRAM_OWN_WORKER', 'true')
+    with patch('blueprints.bookmarks.is_rq_available', return_value=True), \
+         patch('blueprints.bookmarks.enqueue_bookmarks_bulk', return_value=0), \
          patch('services.task_queue.process_bookmark_content_async') as one_by_one:
         resp = _import(client, auth_headers)
     assert resp.status_code == 200 and resp.json['added'] == 3

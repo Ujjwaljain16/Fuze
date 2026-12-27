@@ -63,6 +63,9 @@ class BookmarkRepository:
             )
         ).all()
 
+    def count_for_user(self, user_id: int) -> int:
+        return self._session.query(func.count(SavedContent.id)).filter(SavedContent.user_id == user_id).scalar()
+
     def get_mentioning(self, user_id: int, text: str) -> List[SavedContent]:
         """Bookmarks whose address contains `text`, such as a video's id."""
         pattern = sanitize_like_query(text)

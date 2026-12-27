@@ -13,8 +13,8 @@ round trips. The database has since moved next to the backend (about 4 ms per ro
 
 | Change | Where |
 |---|---|
-| The HNSW settings (`hnsw.iterative_scan`, `hnsw.ef_search`) are database or role defaults (migrations `0015` to `0018`, for example `0015_ann_database_defaults` and `0017_ann_role_defaults`). Each new connection reads what it received (`ann_defaults`, in `run_production.py`, in the same round trip that sets `statement_timeout`), and a search sends the settings only if the connection lacks them. | `hybrid_search.configure_filtered_ann` |
-| One statement returns the nearest passages, their bookmark's title, url, notes and date, and the not-yet-chunked bookmarks (`UNION ALL`, each branch `LIMIT`ed so HNSW still drives it). Reranking keeps the two-step path. | `hybrid_search.retrieve_with_unchunked` |
+| Vector and word search read one user's rows and sort them, with no HNSW or GIN index (migration `0020`), and passage vectors are stored as `halfvec`. Results are exact, a search sends no index settings, and the passages table is less than half the size. The HNSW settings of migrations `0015` to `0018` are no longer used. | `hybrid_search`, `search_service` |
+| One statement returns the nearest passages, their bookmark's title, url, notes and date, and the not-yet-chunked bookmarks (`UNION ALL`). Reranking keeps the two-step path. | `hybrid_search.retrieve_with_unchunked` |
 | Passage text is trimmed in SQL (`left(x.text, 700)`); the result list shows 300 characters, and 60 whole passages were 60-140 KB per search. | `hybrid_search._COMBINED_SQL` |
 | Within one transaction, the settings statement is sent once, however many ANN queries follow. | `hybrid_search.configure_filtered_ann` |
 

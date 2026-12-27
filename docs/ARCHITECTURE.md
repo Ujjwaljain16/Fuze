@@ -162,11 +162,11 @@ Defined in the models and migrations; the ones that matter most:
 - **User scoping:** `saved_content (user_id, saved_at)`, `(user_id, quality_score)`; `projects (user_id, created_at)`;
   `tasks (project_id, created_at)`; `content_chunks (user_id, embedding_model)`; unique `(user_id, url)` on
   `saved_content`.
-- **Vectors (pgvector HNSW, cosine, `m = 16`, `ef_construction = 64`):** `content_chunks.embedding` and
-  `saved_content.embedding`. `hnsw.iterative_scan` and `hnsw.ef_search` are set as database or role defaults
-  (migrations `0015`, `0017`) so a per-user filter still returns enough rows.
-- **Text search:** a `tsvector` index and a trigram index on `saved_content` (migration `0014`); a GIN index on
-  `bookmark_metadata.jsonb_payload`.
+- **Vectors and text have no index of their own** (migration `0020`). Every search is for one user, so it reads that
+  user's rows through the indexes above and sorts them, which is exact. On a copy of real content for 20 users (5,080
+  bookmarks, 37,160 passages), the HNSW index returned 94% of the true top 10. Without it, and with passage vectors
+  stored as `halfvec`, the passages table went from 183 MB to 77 MB. One user holding all 37,160 passages would wait
+  about 65 ms for the vector query. Revisit this if one user's library grows far beyond that.
 - **Case-insensitive lookup:** `lower(username)` and `lower(email)` on `users`.
 
 ### Connection pooling
@@ -228,7 +228,7 @@ request. Isolation has three layers:
    (deleting a bookmark, projects, tasks) load the row by id and then compare its owner (a task through its
    project), answering 404 either way so another user's ids are not confirmed.
 2. **Database.** Foreign keys cascade on delete, `saved_content` is unique per `(user_id, url)`, and indexes lead
-   with `user_id`. Vector queries are filtered by `user_id` in the same statement as the HNSW search.
+   with `user_id`. Vector queries are filtered by `user_id` in the same statement that ranks them.
 3. **Row-level security.** Migration `0013` enables RLS on every table and removes `anon` and `authenticated`
    privileges, so Supabase's REST API exposes nothing; the backend connects as the table owner.
 
@@ -252,9 +252,14 @@ graph LR
 - **RQ workers** (`backend/worker.py`, `services/task_queue.py`): one on `default`, one on `high`, supervised by
   `supervisord.conf` next to Gunicorn. Each loads the embedding model in the parent process before forking so
   work horses share it.
+- **Bulk imports** don't use Redis jobs. Their rows wait in Postgres (`saved_content.import_queued_at`) and
+  `backend/import_worker.py` takes one bookmark from each waiting user in turn, then fetches and embeds it itself
+  (`services/import_queue.py`). Instagram and Hugging Face pages still go to the `instagram` queue when another host
+  reads them. The reconciler asks for the AI descriptions at the user's daily pace, and takes over a bookmark the
+  worker died on after 15 minutes, or one that nobody took for a day.
 - **Jobs.** `enqueue_unique()` uses one job id per bookmark and stage, so re-enqueueing is safe. Fetch jobs
   (`default`) retry twice (after 1 min, then 5 min); embedding jobs and login-triggered cache warming run on
-  `high`, so a fetched bookmark becomes searchable without waiting behind a bulk import. Project intent jobs
+  `high`, so a fetched bookmark becomes searchable without waiting behind other fetches. Project intent jobs
   retry three times. Job timeout is 10 minutes (cache warming 30 s). Enqueueing never raises: if Redis is down
   the bookmark stays `PENDING` and the reconciler enqueues it later. Web enqueues use a 5 s socket timeout.
 - **Pipeline stages** are recorded on the row (`scrape_status`, `embedding_status`, `analysis_status`).
@@ -296,7 +301,7 @@ graph LR
     subgraph Write
         Text[Extracted text] --> Chunks[Overlapping passages] --> PEmb[Passage embeddings]
         Text --> Profile[Gemini content profile] --> ProfEmb[Profile embedding]
-        PEmb --> CC[(content_chunks, HNSW)]
+        PEmb --> CC[(content_chunks)]
         ProfEmb --> CC
     end
     subgraph Read

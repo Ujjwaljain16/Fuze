@@ -236,7 +236,7 @@ document to match a query directly.
 | Embedding model | BAAI/bge-small-en-v1.5 |
 | Embedding dimensions | 384 |
 | Vector storage | PostgreSQL + pgvector |
-| Vector index | HNSW |
+| Vector search | Exact, over one user's passages |
 | Retrieval unit | Overlapping document passages |
 | Result context | Best-matching passage |
 
@@ -374,7 +374,7 @@ before forking to avoid repeatedly initializing it for individual jobs.
 | Frontend | React 19, Vite |
 | Backend | Python 3.11, Flask |
 | Database | PostgreSQL, pgvector |
-| Semantic retrieval | Sentence Transformers, BGE-small-en-v1.5, HNSW |
+| Semantic retrieval | Sentence Transformers, BGE-small-en-v1.5, pgvector |
 | Generative AI | Google Gemini |
 | Background processing | Redis, RQ |
 | Database migrations | Alembic |

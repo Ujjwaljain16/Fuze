@@ -7,6 +7,7 @@ from services.bookmark_service import BookmarkService
 @pytest.mark.unit
 def test_bookmark_service_invariants_and_events():
     mock_uow = MagicMock()
+    mock_uow.bookmarks.count_for_user.return_value = 0
     service = BookmarkService(mock_uow)
 
     # 1. Validation error on missing URL
