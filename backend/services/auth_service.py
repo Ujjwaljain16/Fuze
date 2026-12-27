@@ -229,7 +229,7 @@ class AuthService:
             if self.uow.users.get_by_email(email):
                 raise AccountLinkRequired(
                     "An account with this email already exists. Sign in with your password, "
-                    "then connect Google from your profile."
+                    "then connect Google from your profile. Forgot the password? Reset it with Google."
                 )
             username = self.generate_unique_username(email)
             user = User(
@@ -274,6 +274,35 @@ class AuthService:
         self.uow.users.add(user)
         self.uow.flush()
         return user
+
+    def reset_password_with_google(self, supa_user: dict, new_password: str) -> Tuple[User, str, str]:
+        """Set a new password for whoever proves, through Google, that the account's email is theirs.
+
+        Whoever held the account before keeps nothing: every session ends, and this Google account
+        replaces any other one connected to it. Returns a new session, because the failed attempts
+        that led here may have used up this client's logins. The caller has checked the password's strength.
+        """
+        from core.sessions import revoke_user_sessions
+
+        email, provider_id = self._verified_identity(supa_user)
+        # Supabase can confirm an email without proving it (sign-up with a password while its
+        # confirmation emails are off). Only an address that Google itself vouches for counts here.
+        identities = _supabase_field(supa_user, 'identities') or []
+        details = [i.get('identity_data') or {} for i in identities if i.get('provider') == 'google']
+        if not any(d.get('email_verified') is True and (d.get('email') or '').lower().strip() == email for d in details):
+            raise AuthenticationFailed("Google has not verified that this email address is yours.")
+
+        user = self.uow.users.get_by_provider_id(provider_id, provider_name='google') or self.uow.users.get_by_email(email)
+        if not user:
+            raise AuthenticationFailed("No Fuze account uses that Google account's email address.")
+        user.password_hash = self.hash_password(new_password)
+        user.provider_name = 'google'
+        user.provider_user_id = provider_id
+        user.user_metadata = {**(user.user_metadata or {}), 'password_set': True}
+        self.record_successful_login(user)  # a locked account opens again
+        revoke_user_sessions(self.uow, user.id, reason='password_reset')
+        self.uow.flush()
+        return self.handle_supabase_oauth(supa_user)
 
     @staticmethod
     def _verified_identity(supa_user: dict) -> Tuple[str, str]:

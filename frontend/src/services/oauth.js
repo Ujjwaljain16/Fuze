@@ -10,7 +10,31 @@ import { getSafeInternalRedirect } from '../utils/urlSafety'
 const PENDING_KEY = 'fuze_oauth_pending'
 const PENDING_MAX_AGE_MS = 10 * 60 * 1000
 
-export const OAUTH_MODES = { SIGN_IN: 'signin', LINK: 'link' }
+export const OAUTH_MODES = { SIGN_IN: 'signin', LINK: 'link', RESET: 'reset' }
+
+// Proof of the account's email while a new password is being chosen. Kept in memory only: it is as good as a
+// password for resetting one, so it goes with the tab.
+let resetProof = null
+export const getResetProof = () => resetProof
+export const clearResetProof = () => { resetProof = null }
+
+const storeSession = ({ user, access_token: token, refresh_token: refreshToken } = {}) => {
+  const fullUser = {
+    ...(user || {}),
+    ...(token ? { token, access_token: token } : {}),
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
+  }
+  localStorage.setItem('user', JSON.stringify(fullUser))
+  window.dispatchEvent(new CustomEvent('userLoggedIn', { detail: { user: fullUser } }))
+  return fullUser
+}
+
+/** Set a new password with the proof from a `reset` redirect, and sign in. Throws the request's error. */
+export const resetPassword = async (newPassword) => {
+  const res = await api.post('/api/auth/reset-password', { access_token: resetProof, new_password: newPassword })
+  clearResetProof()
+  return storeSession(res.data)
+}
 
 // `redirect` is where the user was going (a shared link, say); it rides along with the pending marker and is only
 // ever used after getSafeInternalRedirect has checked it again on the way back.
@@ -56,6 +80,7 @@ export const hasOAuthRedirect = () => {
  * Finish a Google redirect. Resolves to one of:
  *   { status: 'signed_in', user, redirect } new session stored; redirect is where the user was going, or null
  *   { status: 'linked' }                    Google connected to the signed-in account
+ *   { status: 'reset' }                     email proven; resetPassword() can now set a new password
  *   { status: 'error', code, message }      nothing changed
  */
 export const completeOAuth = async ({ accessToken, error }) => {
@@ -74,21 +99,18 @@ export const completeOAuth = async ({ accessToken, error }) => {
     }
   }
 
+  if (pending.mode === OAUTH_MODES.RESET) {
+    resetProof = accessToken
+    return { status: 'reset' }
+  }
+
   try {
     if (pending.mode === OAUTH_MODES.LINK) {
       await api.post('/api/auth/link-oauth', { access_token: accessToken })
       return { status: 'linked' }
     }
     const res = await api.post('/api/auth/supabase-oauth', { access_token: accessToken })
-    const { user, access_token: token, refresh_token: refreshToken } = res.data || {}
-    const fullUser = {
-      ...(user || {}),
-      ...(token ? { token, access_token: token } : {}),
-      ...(refreshToken ? { refresh_token: refreshToken } : {}),
-    }
-    localStorage.setItem('user', JSON.stringify(fullUser))
-    window.dispatchEvent(new CustomEvent('userLoggedIn', { detail: { user: fullUser } }))
-    return { status: 'signed_in', user: fullUser, redirect: getSafeInternalRedirect(pending.redirect, null) }
+    return { status: 'signed_in', user: storeSession(res.data), redirect: getSafeInternalRedirect(pending.redirect, null) }
   } catch (err) {
     const data = err.response?.data || {}
     return {
