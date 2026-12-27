@@ -36,7 +36,7 @@ CACHE_CLEAR_SECONDS = 30
 RESTART_AFTER = 500            # bookmarks; a fresh process gives back whatever the page parsers kept
 # The reconciler takes over a bookmark that has waited this long, in case no page worker runs on this host.
 GIVE_UP_AFTER = timedelta(days=1)          # imported
-GIVE_UP_ON_SAVE_AFTER = timedelta(minutes=15)
+GIVE_UP_ON_SAVE_AFTER = timedelta(hours=1)
 
 
 class Waiting(NamedTuple):
@@ -108,6 +108,24 @@ def given_up_on(now: datetime):
                and_(SavedContent.queued_for.isnot(None), SavedContent.import_queued_at < now - GIVE_UP_ON_SAVE_AFTER))
 
 
+def hand_over(bookmark_id: int) -> None:
+    """Take a bookmark off this queue, because RQ is about to process it."""
+    from models import SavedContent
+    from uow.unit_of_work import UnitOfWork
+    with UnitOfWork() as uow:
+        uow.session.query(SavedContent).filter(SavedContent.id == bookmark_id).update(
+            {SavedContent.import_queued_at: None, SavedContent.queued_for: None}, synchronize_session=False)
+
+
+def _try_again_later(bookmark_id: int) -> None:
+    """An error of ours says nothing about the page, so leave it to the reconciler's retries."""
+    from models import SavedContent
+    from uow.unit_of_work import UnitOfWork
+    with UnitOfWork() as uow:
+        uow.session.query(SavedContent).filter(SavedContent.id == bookmark_id, SavedContent.scrape_status == 'FAILED').update(
+            {SavedContent.scrape_status: 'FAILED_FETCH'}, synchronize_session=False)
+
+
 def claim_next(after_user: int = 0) -> Optional[Waiting]:
     """Take the oldest waiting bookmark of the next user after `after_user`, going round all waiting users:
     first those with a page they just saved, then those with an import."""
@@ -156,6 +174,9 @@ def process(bookmark: Waiting) -> None:
                     if not bookmark.imported:
                         enqueue_bookmark_processing(bookmark.id, bookmark.url, bookmark.user_id)  # RQ retries soon
                     # An import's failure is recorded on the bookmark, and the reconciler tries again later.
+                except Exception:
+                    _try_again_later(bookmark.id)
+                    raise
             if work.embed:
                 pipeline.generate_embedding_task(bookmark.id, bookmark.user_id)
     except Exception:
