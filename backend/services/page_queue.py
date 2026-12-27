@@ -4,7 +4,8 @@ A page that went through RQ cost about 200 Redis commands, and the free Redis pl
 large Chrome imports would use it up, and then nothing could be queued until the month ended. The rows are in the
 database anyway, so saved_content is the queue: import_queued_at is set while a bookmark waits, and queued_for says
 what for. page_worker.py takes pages people just saved first, then one imported page from each waiting user in turn,
-so a big import holds up neither a single save nor a small import.
+so a big import holds up neither a single save nor a small import. The AI descriptions wait here too, and are
+written in a thread of their own.
 
 A bookmark leaves the queue before it is processed. If the process dies meanwhile, the row is PENDING like any
 other and the pipeline reconciler queues it again, through RQ, so that a page still gets read when this worker is
@@ -17,7 +18,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple, Optional, Set
+from typing import Any, Dict, NamedTuple, Optional, Set
 
 from sqlalchemy import and_, case, func, or_, text
 
@@ -28,6 +29,7 @@ logger = get_logger(__name__)
 # What a saved bookmark waits for (saved_content.queued_for). An imported one has neither: it waits to be fetched.
 FETCH = 'fetch'
 INDEX = 'index'                # its text is here already: the extension sent it, or a note changed
+DESCRIBE = 'describe'          # indexed, and Gemini has yet to say what it is about
 
 CHANNEL = 'page_queue'
 PAGE_TIMEOUT_SECONDS = 600     # what an RQ job gets for the same work
@@ -58,6 +60,7 @@ class _Work:
         self.embed = bookmark.queued_for == INDEX
 
 
+_description_waiting = threading.Event()   # set in this process only; another process's are found within IDLE_SECONDS
 _work: ContextVar[Optional[_Work]] = ContextVar('page_queue_work', default=None)
 
 
@@ -100,6 +103,22 @@ def add(bookmark_id: int, queued_for: str) -> bool:
         return False
 
 
+def add_description(bookmark_id: int) -> None:
+    """Queue the AI description of an indexed bookmark, unless the bookmark waits to be read or indexed again:
+    that ends in a description of its own. If this fails, the reconciler queues it later."""
+    from models import SavedContent
+    from uow.unit_of_work import UnitOfWork
+    try:
+        with UnitOfWork() as uow:
+            uow.session.query(SavedContent).filter(
+                SavedContent.id == bookmark_id, SavedContent.import_queued_at.is_(None)).update(
+                {SavedContent.queued_for: DESCRIBE, SavedContent.import_queued_at: datetime.utcnow()},
+                synchronize_session=False)
+        _description_waiting.set()
+    except Exception:
+        logger.exception("description_not_queued", extra={"bookmark_id": bookmark_id})
+
+
 def given_up_on(now: datetime):
     """SQL: this bookmark is not waiting here, or has waited so long that nobody is taking it."""
     from models import SavedContent
@@ -126,25 +145,29 @@ def _try_again_later(bookmark_id: int) -> None:
             {SavedContent.scrape_status: 'FAILED_FETCH'}, synchronize_session=False)
 
 
-def claim_next(after_user: int = 0) -> Optional[Waiting]:
+def claim_next(after_user: int = 0, describe: bool = False) -> Optional[Waiting]:
     """Take the oldest waiting bookmark of the next user after `after_user`, going round all waiting users:
-    first those with a page they just saved, then those with an import."""
+    first those with a page they just saved, then those with an import. With `describe`, take from those
+    waiting for a description instead."""
     from models import SavedContent, db
     while True:
         row = (db.session.query(SavedContent.id, SavedContent.url, SavedContent.user_id, SavedContent.queued_for)
-               .filter(SavedContent.import_queued_at.isnot(None))
+               .filter(SavedContent.import_queued_at.isnot(None),
+                       SavedContent.queued_for == DESCRIBE if describe
+                       else SavedContent.queued_for.is_distinct_from(DESCRIBE))
                .order_by(SavedContent.queued_for.is_(None), SavedContent.user_id <= after_user,
                          SavedContent.user_id, SavedContent.id)
                .first())
         if row is None:
             db.session.rollback()
             return None
-        # scraped_at tells the reconciler that this one is being worked on.
+        changes: Dict[Any, Any] = {SavedContent.import_queued_at: None, SavedContent.queued_for: None}
+        if not describe:
+            changes[SavedContent.scraped_at] = datetime.utcnow()  # tells the reconciler it is being worked on
         taken = (db.session.query(SavedContent)
                  .filter(SavedContent.id == row.id, SavedContent.import_queued_at.isnot(None),
                          SavedContent.queued_for.is_not_distinct_from(row.queued_for))
-                 .update({SavedContent.import_queued_at: None, SavedContent.queued_for: None,
-                          SavedContent.scraped_at: datetime.utcnow()}, synchronize_session=False))
+                 .update(changes, synchronize_session=False))
         db.session.commit()
         if taken:
             return Waiting(*row)
@@ -159,8 +182,8 @@ def _time_limit(seconds: int):
 
 
 def process(bookmark: Waiting) -> None:
-    """Fetch and index one bookmark here. The AI description is a job of its own: right away for a page someone
-    just saved, at the reconciler's pace for an import."""
+    """Fetch and index one bookmark. Its AI description is queued next: right away for a page someone just saved,
+    at the reconciler's pace for an import."""
     from services import bookmark_processing_service as pipeline
     from services.task_queue import enqueue_bookmark_processing
     work = _Work(bookmark)
@@ -224,6 +247,28 @@ def _clear_caches(user_ids: Set[int]) -> None:
     for user_id in user_ids:
         cache_invalidator.invalidate_user_cache(user_id)
     user_ids.clear()
+
+
+def describe(app, stop: threading.Event) -> None:
+    """Write the waiting AI descriptions, one at a time. Runs beside run(), because Gemini can take a minute."""
+    from models import db
+    from services.bookmark_processing_service import analyze_bookmark_task
+    last_user = 0
+    while not stop.is_set():
+        _description_waiting.clear()
+        with app.app_context():
+            try:
+                bookmark = claim_next(last_user, describe=True)
+                if bookmark:
+                    last_user = bookmark.user_id
+                    analyze_bookmark_task(bookmark.id, bookmark.user_id)
+            except Exception:
+                logger.exception("description_failed")
+                bookmark = None
+            finally:
+                db.session.remove()
+        if bookmark is None:
+            _description_waiting.wait(IDLE_SECONDS)
 
 
 def run(app, stop: threading.Event, limit: int = RESTART_AFTER) -> int:

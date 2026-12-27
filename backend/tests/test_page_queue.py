@@ -176,16 +176,75 @@ def test_a_saved_page_goes_before_everyones_imports(app):
     assert seen == [*own, *saved, *imported]
 
 
-def test_a_saved_page_is_described_right_away(app):
+def test_a_saved_page_is_described_next_and_costs_no_redis_job(app):
     with app.app_context():
         [bookmark_id] = _waiting(_user(), 1, queued_for='fetch')
     with patch.object(pipeline, 'extract_article_content', side_effect=_read), \
          patch.object(pipeline, 'get_embedding', return_value=np.ones(384, dtype=np.float32)), \
          patch('services.hybrid_search.get_embeddings_batch', side_effect=lambda texts: np.ones((len(texts), 384))), \
-         patch('services.task_queue.get_queue'), patch('services.task_queue.enqueue_unique') as job:
+         patch('services.task_queue.enqueue_unique') as job:
         _run(app, limit=1)
-    assert [call.args[2] for call in job.call_args_list] == [f'analyze_bookmark_{bookmark_id}']
-    assert _state(app, bookmark_id) == (False, None)
+    job.assert_not_called()
+    assert _state(app, bookmark_id) == (True, 'describe')
+
+
+def _describe(app, until, **patched):
+    """Run the description thread until `until` descriptions were asked for; returns (bookmark, user) in order."""
+    stop, asked = threading.Event(), []
+
+    def analyze(bookmark_id, user_id):
+        asked.append((bookmark_id, user_id))
+        if len(asked) >= until:
+            stop.set()
+        if patched.get('fail'):
+            raise RuntimeError('Gemini said something odd')
+    with patch.object(pipeline, 'analyze_bookmark_task', side_effect=analyze), patch.object(page_queue, 'IDLE_SECONDS', .05):
+        thread = threading.Thread(target=page_queue.describe, args=(app, stop))
+        thread.start()
+        thread.join(20)
+        stop.set()
+    return asked
+
+
+def test_descriptions_take_turns_between_users_and_leave_pages_alone(app):
+    with app.app_context():
+        a, b = sorted((_user(), _user()))
+        many, one = _waiting(a, 3, queued_for='describe'), _waiting(b, 1, queued_for='describe')
+        [page] = _waiting(a, 1, queued_for='fetch')
+    assert _describe(app, until=4) == [(many[0], a), (one[0], b), (many[1], a), (many[2], a)]
+    assert _state(app, page) == (True, 'fetch')
+    with app.app_context():
+        assert db.session.get(SavedContent, many[0]).scraped_at is None    # it says when the page was read
+        assert page_queue.claim_next().id == page
+        assert page_queue.claim_next() is None
+
+
+def test_a_description_that_breaks_does_not_stop_the_others(app):
+    with app.app_context():
+        _waiting(_user(), 2, queued_for='describe')
+    assert len(_describe(app, until=2, fail=True)) == 2
+
+
+def test_the_page_worker_does_not_read_a_page_that_only_waits_for_its_description(app):
+    with app.app_context():
+        _waiting(_user(), 1, queued_for='describe')
+        assert page_queue.claim_next() is None
+
+
+@pytest.mark.parametrize('waits_for, then', [(None, None), ('fetch', 'fetch'), ('index', 'index')])
+def test_a_description_does_not_replace_reading_or_indexing(app, waits_for, then):
+    """Both end in a description of their own, made from the newer text."""
+    with app.app_context():
+        [bookmark_id] = _waiting(_user(), 1, queued_for=waits_for)
+        page_queue.add_description(bookmark_id)
+    assert _state(app, bookmark_id) == (True, then)
+
+
+def test_a_new_note_is_indexed_although_the_old_one_waits_for_its_description(app):
+    with app.app_context():
+        [bookmark_id] = _waiting(_user(), 1, queued_for='describe')
+        page_queue.add(bookmark_id, page_queue.INDEX)
+    assert _state(app, bookmark_id) == (True, 'index')
 
 
 def test_a_saved_page_that_may_work_soon_is_retried_by_rq(app):

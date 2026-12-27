@@ -435,7 +435,7 @@ def test_a_note_added_during_the_embedding_is_embedded_next(app, test_user):
             update_notes(test_user['id'], bookmark_id, 'docker networking')
         return [0.1] * 768
     with app.app_context(), patch.object(service, 'generate_comprehensive_embedding', side_effect=embed), \
-            patch.object(service, 'validate_embedding', return_value=True), patch('services.task_queue.enqueue_unique') as analysis:
+            patch.object(service, 'validate_embedding', return_value=True), patch.object(service, 'add_description') as analysis:
         service.generate_embedding_task(bookmark_id, test_user['id'])
     assert statuses(app, bookmark_id) == ('docker networking', 'PENDING', 'PENDING')
     analysis.assert_not_called()

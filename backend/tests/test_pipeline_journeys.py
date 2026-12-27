@@ -180,15 +180,10 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
     # 2-3. The worker fetches each page, which requests the embedding, which the worker runs.
     # The embedding job enqueues the AI analysis as a job of its own (it no longer runs inline); capture
     # those too, to run them below the way a worker would.
-    analysis_jobs = []
-
-    def capture_analysis(queue, func, job_id, *, args=(), kwargs=None, **options):
-        analysis_jobs.append((func, job_id, kwargs))
-        return MagicMock(id=job_id)
+    to_describe = []
 
     patches = worker.queue_patches() + [
-        patch('services.task_queue.get_queue', return_value=MagicMock()),
-        patch('services.task_queue.enqueue_unique', side_effect=capture_analysis)]
+        patch('services.bookmark_processing_service.add_description', side_effect=to_describe.append)]
     for p in patches:
         p.start()
     try:
@@ -198,7 +193,7 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
             p.stop()
     assert ran == {'fetch': 3, 'embed': 3, 'transient': 0}
     assert stub_analysis.call_count == 0  # embedding no longer waits for Gemini
-    assert sorted(job_id for _, job_id, _ in analysis_jobs) ==         sorted(f"analyze_bookmark_{row['id']}" for row in _rows(app, test_user['id']).values())
+    assert sorted(to_describe) == sorted(row['id'] for row in _rows(app, test_user['id']).values())
 
     rows = _rows(app, test_user['id'])
     for url, row in rows.items():
@@ -208,8 +203,8 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
     assert rows[target]['title'] == 'Tuning HNSW indexes in pgvector'  # 'Untitled' replaced by the page title
     from services.bookmark_processing_service import analyze_bookmark_task
     with app.app_context():
-        for _, _, job_kwargs in analysis_jobs:
-            analyze_bookmark_task(**job_kwargs)  # the queued analysis jobs, run as the worker would
+        for bookmark_id in to_describe:
+            analyze_bookmark_task(bookmark_id, test_user['id'])  # as the page worker would
     assert stub_analysis.call_count == 3  # Gemini analysis was triggered, and stubbed
 
     # 4. Semantic search over the user's bookmarks ranks the pgvector article first.

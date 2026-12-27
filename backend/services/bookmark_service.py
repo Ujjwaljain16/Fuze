@@ -7,6 +7,7 @@ from sqlalchemy import func, text
 from core.logging_config import get_logger
 from models import SavedContent
 from scrapers.source_adapters import known_instagram_post
+from services.page_queue import DESCRIBE
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
 from utils.urls import media_key, normalize_url
@@ -81,7 +82,8 @@ class BookmarkService:
         if session.get_bind().dialect.name != 'postgresql':
             return MAX_BOOKMARKS_PER_USER
         size = session.execute(text('SELECT pg_database_size(current_database())')).scalar()
-        waiting = session.query(func.count()).filter(SavedContent.import_queued_at.isnot(None)).scalar()
+        waiting = session.query(func.count()).filter(
+            SavedContent.import_queued_at.isnot(None), SavedContent.queued_for.is_distinct_from(DESCRIBE)).scalar()
         left = max(0, (stop_at - size) // BYTES_PER_BOOKMARK - waiting)
         if not left:
             logger.error("database_storage_full", extra={"bytes": size, "waiting": waiting, "stop_at": stop_at})

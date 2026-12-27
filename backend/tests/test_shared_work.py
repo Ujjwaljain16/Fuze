@@ -48,10 +48,10 @@ def _embed(bookmark_id, user_id):
     with patch.object(pipeline, 'get_embedding', return_value=np.ones(384, dtype=np.float32)), \
          patch('utils.embedding_utils.get_embedding', return_value=np.ones(384, dtype=np.float32)), \
          patch('services.hybrid_search.get_embeddings_batch', side_effect=batch), \
-         patch('services.task_queue.get_queue'), patch('services.task_queue.enqueue_unique') as job:
+         patch.object(pipeline, 'add_description') as describe:
         pipeline.generate_embedding_task(bookmark_id, user_id)
     db.session.expire_all()
-    return encoded, job.called
+    return encoded, describe.called
 
 
 def _url():
