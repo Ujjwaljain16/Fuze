@@ -422,3 +422,39 @@ def test_the_profile_goes_with_the_note_it_was_made_from(app, test_user):
         analyze_content(bookmark_id, test_user['id'])
         assert ContentAnalysis.query.filter_by(content_id=bookmark_id).count() == 0
     assert statuses(app, bookmark_id)[2] == 'SKIPPED'
+
+
+# ---------------------------------------------------------------- saved from the extension
+
+CAPTURED = {'text': 'Log in Sign up ' + 'nice one bro ' * 100}
+
+
+def test_a_reel_saved_from_the_extension_is_read_like_any_other(app, client, auth_headers, fetch):
+    from models import SavedContent, db
+    from services.bookmark_processing_service import process_bookmark_content_task
+    with patch('services.task_queue.process_bookmark_content_async') as fetch_page, \
+            patch('services.bookmark_saving.request_indexing') as index:
+        body = client.post('/api/bookmarks/quick-save', json={'url': URL, 'captured': CAPTURED}, headers=auth_headers).get_json()
+    bookmark_id, url, user_id = fetch_page.call_args.args
+    assert bookmark_id == body['bookmark']['id']
+    index.assert_not_called()  # after the reading, once
+    for page, expected in ((answer(403), 'nice one bro'), (answer(text=embed_page(media())), 'Bridge, host and overlay')):
+        fetch.side_effect, fetch.return_value = None, page
+        with app.app_context(), patch('scrapers.acquisition_engine.is_safe_url', return_value=True), \
+                patch('services.bookmark_processing_service.PipelineOrchestrator') as orchestrator:
+            process_bookmark_content_task(bookmark_id, url, user_id)
+            db.session.expire_all()
+            row = db.session.get(SavedContent, bookmark_id)
+            assert expected in row.extracted_text and row.scrape_status == 'SUCCESS'
+            assert orchestrator.return_value.request_embedding.called or orchestrator.return_value.handle_event.called
+
+
+def test_the_extension_does_not_replace_a_reel_that_was_read(app, client, auth_headers, test_user):
+    from models import SavedContent, db
+    bookmark_id = add_bookmark(app, test_user['id'], extracted_text='Instagram Reel by @a\n\nSaid in the video: use git switch',
+                               strategy_used='API:instagram')
+    with patch('services.task_queue.process_bookmark_content_async') as fetch_page:
+        client.post('/api/bookmarks/quick-save', json={'url': URL, 'captured': CAPTURED}, headers=auth_headers)
+    fetch_page.assert_not_called()
+    with app.app_context():
+        assert 'use git switch' in db.session.get(SavedContent, bookmark_id).extracted_text
