@@ -69,16 +69,6 @@ export default defineConfig({
           if (id.includes('node_modules/lucide-react')) {
             return 'icons-vendor'
           }
-          // Large page components
-          if (id.includes('/pages/Dashboard')) {
-            return 'dashboard'
-          }
-          if (id.includes('/pages/ProjectDetail')) {
-            return 'project-detail'
-          }
-          if (id.includes('/pages/Recommendations')) {
-            return 'recommendations'
-          }
         },
         // Optimize chunk file names
         chunkFileNames: 'assets/js/[name]-[hash].js',
