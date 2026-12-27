@@ -7,6 +7,8 @@ import { ToastProvider } from './contexts/ToastContext'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import UpdateNotice from './components/UpdateNotice.jsx'
 import * as Sentry from "@sentry/react";
+import { Analytics } from '@vercel/analytics/react'
+import { pageOnly } from './utils/analytics'
 
 // Initialize Sentry before any other application code
 if (import.meta.env.VITE_SENTRY_DSN) {
@@ -103,5 +105,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>
+    {import.meta.env.PROD && <Analytics beforeSend={pageOnly} />}
   </React.StrictMode>,
 )
