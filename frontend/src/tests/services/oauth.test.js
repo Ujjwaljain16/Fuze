@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import api from '../../services/api'
-import { completeOAuth, OAUTH_MODES } from '../../services/oauth'
+import { clearResetProof, completeOAuth, getResetProof, OAUTH_MODES, resetPassword } from '../../services/oauth'
 
 const markPending = (mode = OAUTH_MODES.SIGN_IN, ageMs = 0) =>
   localStorage.setItem('fuze_oauth_pending', JSON.stringify({ mode, at: Date.now() - ageMs }))
@@ -97,5 +97,37 @@ describe('Google OAuth remembers where the user was going', () => {
     markPending()
     vi.spyOn(api, 'post').mockResolvedValue({ data: { user: { id: 1 } } })
     expect((await completeOAuth({ accessToken: 'supa' })).redirect).toBeNull()
+  })
+})
+
+describe('resetting a password with Google', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    clearResetProof()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the proof in memory and changes nothing until a password is chosen', async () => {
+    markPending(OAUTH_MODES.RESET)
+    const post = vi.spyOn(api, 'post')
+    expect(await completeOAuth({ accessToken: 'supa' })).toEqual({ status: 'reset' })
+    expect(post).not.toHaveBeenCalled()
+    expect(getResetProof()).toBe('supa')
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain('supa')
+  })
+
+  it('takes no proof this browser did not ask for', async () => {
+    expect((await completeOAuth({ accessToken: 'attacker-token' })).status).toBe('error')
+    expect(getResetProof()).toBeNull()
+  })
+
+  it('sets the password, signs in and drops the proof', async () => {
+    markPending(OAUTH_MODES.RESET)
+    await completeOAuth({ accessToken: 'supa' })
+    vi.spyOn(api, 'post').mockResolvedValue({ data: { user: { id: 7 }, access_token: 'a1', refresh_token: 'r1' } })
+    await resetPassword('new-password-1')
+    expect(api.post).toHaveBeenCalledWith('/api/auth/reset-password', { access_token: 'supa', new_password: 'new-password-1' })
+    expect(JSON.parse(localStorage.getItem('user'))).toMatchObject({ id: 7, token: 'a1', refresh_token: 'r1' })
+    expect(getResetProof()).toBeNull()
   })
 })

@@ -118,8 +118,8 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config
     
-    // Handle token expiration (ignore auth endpoints: login, logout, refresh, supabase-oauth)
-    const AUTH_BYPASS_URLS = ['/api/auth/login', '/api/auth/logout', '/api/auth/refresh', '/api/auth/supabase-oauth']
+    // Handle token expiration (ignore auth endpoints: login, logout, refresh, supabase-oauth, reset-password)
+    const AUTH_BYPASS_URLS = ['/api/auth/login', '/api/auth/logout', '/api/auth/refresh', '/api/auth/supabase-oauth', '/api/auth/reset-password']
     const isAuthUrl = AUTH_BYPASS_URLS.some((path) => originalRequest.url?.includes(path))
 
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthUrl) {

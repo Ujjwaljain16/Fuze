@@ -31,6 +31,10 @@ export default function OAuthCallback() {
           navigate('/profile?google=connected', { replace: true })
           return
         }
+        if (result.status === 'reset') {
+          navigate('/reset-password', { replace: true })
+          return
+        }
         if (result.status === 'error') {
           setErrorCode(result.code)
           setError(result.message)
@@ -67,6 +71,9 @@ export default function OAuthCallback() {
             <a href="/login" className={cx(buttonClass({ variant: 'primary' }), 'mt-5')}>
               {errorCode === 'account_link_required' ? 'Log in with your password' : 'Back to log in'}
             </a>
+            {errorCode === 'account_link_required' && (
+              <a href="/reset-password" className={cx(buttonClass(), 'ml-2 mt-5')}>Reset password</a>
+            )}
           </>
         ) : (
           <div className="flex items-center gap-3">

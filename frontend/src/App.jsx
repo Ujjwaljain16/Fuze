@@ -9,6 +9,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import OnboardingModal from './components/OnboardingModal';
 import Loader from './components/Loader';
 import OAuthCallback from './pages/OAuthCallback';
+import ResetPassword from './pages/ResetPassword';
 import { hasOAuthRedirect } from './services/oauth';
 import './App.css';
 import * as Sentry from "@sentry/react";
@@ -25,6 +26,11 @@ const Ask = lazy(() => import('./pages/Ask'));
 const SaveContent = lazy(() => import('./pages/SaveContent'));
 const ShareHandler = lazy(() => import('./pages/ShareHandler'));
 const ExtensionDownload = lazy(() => import('./pages/ExtensionDownload'));
+const Privacy = lazy(() => import('./pages/Legal').then((m) => ({ default: m.Privacy })));
+const Terms = lazy(() => import('./pages/Legal').then((m) => ({ default: m.Terms })));
+
+// Public pages that keep their own layout for someone who is signed in too.
+const PAGES_WITHOUT_SIDEBAR = ['/', '/login', '/reset-password', '/privacy', '/terms'];
 
 function AppContent() {
   const { user, loading, isAuthenticated } = useAuth();
@@ -40,8 +46,7 @@ function AppContent() {
     }
   }, [location.pathname, location.hash]);
   
-  // Don't show sidebar on landing page or login page
-  const showSidebar = user && location.pathname !== '/' && location.pathname !== '/login';
+  const showSidebar = user && !PAGES_WITHOUT_SIDEBAR.includes(location.pathname);
 
   // Debug: Log initial state (development only)
   // Logging removed for production
@@ -234,6 +239,9 @@ function AppContent() {
                 path="/oauth/callback" 
                 element={<OAuthCallback />} 
               />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/privacy" element={<Privacy />} />
+              <Route path="/terms" element={<Terms />} />
 
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>

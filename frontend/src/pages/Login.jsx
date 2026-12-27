@@ -341,6 +341,11 @@ export default function FuzeAuth() {
                 onClick={() => setShowPassword(!showPassword)}
               />
             </div>
+            {isLogin && (
+              <Link to="/reset-password" className={cx('mt-1.5 inline-block rounded-sm text-small text-accent hover:underline', focusRing)}>
+                Forgot your password?
+              </Link>
+            )}
           </FormField>
 
           {!isLogin && formData.password && (
@@ -375,6 +380,13 @@ export default function FuzeAuth() {
             {busy ? (isLogin ? 'Logging in…' : 'Creating your account…') : (isLogin ? 'Log in' : 'Create account')}
           </Button>
         </form>
+        {!isLogin && (
+          <p className="mt-3 text-small text-muted">
+            By creating an account, by email or with Google, you agree to the{' '}
+            <Link to="/terms" className={cx('rounded-sm text-accent hover:underline', focusRing)}>terms</Link> and{' '}
+            <Link to="/privacy" className={cx('rounded-sm text-accent hover:underline', focusRing)}>privacy policy</Link>.
+          </p>
+        )}
 
         <div className="my-5 flex items-center gap-3 text-meta text-faint" aria-hidden="true">
           <span className="h-px flex-1 bg-rule" />

@@ -43,6 +43,12 @@ describe('after Google sign-in', () => {
     expect((await findByTestId('where')).textContent).toBe('/dashboard')
   })
 
+  it('goes on to choose a new password after a reset', async () => {
+    completeOAuth.mockResolvedValue({ status: 'reset' })
+    const { findByTestId } = renderCallback()
+    expect((await findByTestId('where')).textContent).toBe('/reset-password')
+  })
+
   it('never follows an off-site destination', async () => {
     completeOAuth.mockResolvedValue({ status: 'signed_in', redirect: 'https://evil.tld/phish' })
     const { findByTestId } = renderCallback()

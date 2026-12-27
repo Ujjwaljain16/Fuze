@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import MarkedText from '../components/ui/MarkedText';
@@ -140,6 +140,8 @@ export default function FuzeLanding() {
             <li><a href="mailto:jainujjwal1609@gmail.com" className={linkClass}>Email</a></li>
             <li><a href="https://github.com/ujjwaljain16" target="_blank" rel="noopener noreferrer" className={linkClass}>GitHub</a></li>
             <li><a href="https://www.linkedin.com/in/ujjwal-jain-306b60323/" target="_blank" rel="noopener noreferrer" className={linkClass}>LinkedIn</a></li>
+            <li><Link to="/privacy" className={linkClass}>Privacy</Link></li>
+            <li><Link to="/terms" className={linkClass}>Terms</Link></li>
           </ul>
         </div>
       </footer>
