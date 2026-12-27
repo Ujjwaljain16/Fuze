@@ -4,11 +4,9 @@ import { v4 as uuidv4 } from 'uuid'
 const DEFAULT_PROD_API_URL = 'https://Ujjwaljain16-fuze-backend.hf.space'
 
 // Get base URL from environment or automatically detect
+const isDevelopment = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+
 const getBaseURL = () => {
-  // Check if we're in development (localhost or 127.0.0.1)
-  const isDevelopment = window.location.hostname === 'localhost' || 
-                       window.location.hostname === '127.0.0.1'
-  
   if (isDevelopment) {
     // Development: Use HTTP localhost
     return import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000'
@@ -66,6 +64,12 @@ const tokenExpiresWithin = (token, seconds) => {
   }
 }
 
+// Calling the API on its own domain makes the browser ask for permission first, a whole extra round trip for
+// every new address. Through our own domain (the /api rewrite in vercel.json) it doesn't. Only for requests with a
+// valid token: the API counts the others per IP address, and through Vercel all visitors would share one.
+const goesThroughOurDomain = (url, token) =>
+  !isDevelopment && url?.startsWith('/api/') && !url.startsWith('/api/auth/') && !tokenExpiresWithin(token, 30)
+
 // Request interceptor: correlation ID + bearer token
 api.interceptors.request.use(
   async (config) => {
@@ -77,6 +81,7 @@ api.interceptors.request.use(
     if (token && !config.headers['Authorization']) {
       config.headers['Authorization'] = `Bearer ${token}`
     }
+    config.baseURL = token && goesThroughOurDomain(config.url, token) ? '' : baseURL
     return config
   },
   (error) => {
