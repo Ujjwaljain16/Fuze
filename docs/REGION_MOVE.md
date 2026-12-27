@@ -119,5 +119,7 @@ about 1.5 s after the code change alone, and about 0.5 s with the database in th
 - Server time of single authenticated requests (`X-Server-Timing: 1`, first request after the restart, before →
   after): `/api/projects` 1,377 → 49 ms, `/api/projects/<id>` 2,945 → 24 ms, `/api/profile` 454 → 17 ms. A warm
   semantic search took 243 ms in the server, of which the database was 16 ms and embedding the query 214 ms.
-- These are single requests, not the 30-sample benchmark; `scripts/bench_live.py` has not been rerun yet.
+- The 30-sample benchmark (`scripts/bench_live.py`, run 9 in [perf/README.md](perf/README.md)): semantic search
+  p50 704 ms, of which 58 ms in the server (1,358 ms before); keyword search 18 ms in the server (699 ms before).
+  The network floor in that run was 653 ms, so most of what a user waits for is now the network.
 - The old project is paused, not deleted, so it can be resumed as a fallback.
