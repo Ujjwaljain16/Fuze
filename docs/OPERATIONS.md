@@ -257,6 +257,10 @@ quota). Now:
   | Single save: the request, fetch, index and AI description (300 other keys) | 229 | 29 |
 
   About 14 of the 29 are the AI description. As an RQ job it took 54.
+- Each web process waits for live events with one blocking read for all its open tabs (`utils/live_events.py`): 60
+  commands an hour while any tab is open. One read per tab took 144 an hour for every idle tab, because Upstash also
+  counts a wait that ends with nothing, so 100 open tabs would have used the month's commands in 35 hours. Opening a
+  tab adds a few commands, and an event costs one read by the process that has the tab.
 - Rate limits are counted in memory. In Redis they cost four commands on every request, so listing bookmarks took 7
   and now takes 3.
 
