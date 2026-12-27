@@ -4,12 +4,14 @@ from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from services.bookmark_processing_service import merged_into, scrape_url_summary
+from services.bookmark_processing_service import merged_into, scrape_url_summary, take_transcript
 from services import page_queue, task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import (IMPORTS_STOP_AT_BYTES, MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull,
                                        StorageFull)
+from services.browser_transcripts import videos_for_browser
 from services.cache_invalidation_service import cache_invalidator
+from services.captured_content import CaptureRejected, clean_transcript
 from services.multi_user_api_manager import has_gemini_allowance
 from services.task_queue import INSTAGRAM_QUEUE, enqueue_bookmarks_bulk, is_rq_available, queue_for_page
 from services.video_reader import video_mime
@@ -432,6 +434,29 @@ def add_bookmark_video(bookmark_id):
     if not queued:
         return error_response('queue_unavailable', "The video can't be read right now. Try again later.", 503)
     return jsonify({'message': 'Reading the video'}), 202
+
+
+@bookmarks_bp.route('/videos-for-browser', methods=['GET'])
+@jwt_required()
+def list_videos_for_browser():
+    """YouTube videos whose transcript the user's Chrome extension can fetch. Asking tells Fuze that it does so."""
+    with UnitOfWork() as uow:
+        return jsonify({'videos': videos_for_browser(uow.session, int(get_jwt_identity()))}), 200
+
+
+@bookmarks_bp.route('/<int:bookmark_id>/transcript', methods=['PUT'])
+@limiter.limit("60 per hour")
+@jwt_required()
+@validate_request_data(required_fields=['transcript'], field_rules=CAPTURE_FIELD_RULES)
+def set_video_transcript(bookmark_id):
+    """Take the transcript of a waiting YouTube video from the user's browser; '' says that it has none."""
+    try:
+        transcript = clean_transcript(json_object()['transcript'])
+    except CaptureRejected as e:
+        return error_response('invalid_transcript', str(e), e.status)
+    if not take_transcript(merged_into(bookmark_id), int(get_jwt_identity()), transcript):
+        return error_response('bookmark_not_found', 'No such YouTube bookmark', 404)
+    return jsonify({'message': 'Transcript received'}), 200
 
 
 @bookmarks_bp.route('/<int:bookmark_id>', methods=['DELETE'])
