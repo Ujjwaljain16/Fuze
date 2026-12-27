@@ -15,15 +15,16 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
-from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
+from scrapers.instagram import STRATEGY as INSTAGRAM, VIDEO_SAID, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
-from services.content_profile import reuse_profile
+from services.content_profile import reuse_profile, use_video_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
-from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VIDEO_SOURCES, YOUTUBE, VideoContent, read_instagram_video,
-                                   read_video, read_youtube_video, reading_record, video_part, with_video)
+from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, READ, VIDEO_SOURCES, YOUTUBE, VideoContent,
+                                   read_instagram_video, read_video, read_youtube_video, reading_record, video_part,
+                                   with_video, youtube_notes_of_another_bookmark)
 from utils.content_version import bump_lists_version
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
@@ -371,7 +372,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 read_already = True
                 extracted_text = f"{extracted_text}{video_text}"
                 content_hash = compute_content_hash(extracted_text)
-                provider_raw_payload.update(reading_record('ok'))
+                provider_raw_payload.update(_record_of_kept_video(uow, bookmark_id, strategy_used))
 
             # Idempotency check: Content hash unchanged?
             needs_embedding = bookmark.embedding_status != 'SUCCESS'
@@ -429,8 +430,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                              lambda post: read_instagram_video(address(), post.get('duration'), user_id))
         elif strategy_used == YOUTUBE and not is_skipped and not read_already and not (imported or importing()):
             # One Gemini request per video: a large import would use up its owner's day.
-            _read_post_video(bookmark_id, user_id,
-                             lambda post: read_youtube_video(post['video_id'], post.get('duration'), user_id))
+            _read_post_video(bookmark_id, user_id, lambda post: _notes_on_youtube_video(post, user_id))
 
         # Step 4: Publish Scraping Events & Trigger Pipeline Orchestrator
         orchestrator = PipelineOrchestrator()
@@ -524,7 +524,7 @@ def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
     _index_with_video(bookmark_id, user_id)
 
 
-def _store_video(uow, bookmark, video: VideoContent) -> None:
+def _store_video(uow, bookmark, video: VideoContent, outcome: str = 'ok') -> None:
     from models import BookmarkMetadata
     bookmark.extracted_text = with_video(bookmark.extracted_text, video)
     bookmark.content_hash = compute_content_hash(bookmark.extracted_text)
@@ -532,7 +532,17 @@ def _store_video(uow, bookmark, video: VideoContent) -> None:
     bookmark.analysis_status = 'PENDING'
     meta = uow.session.get(BookmarkMetadata, bookmark.id)
     if meta:
-        meta.jsonb_payload = {**meta.jsonb_payload, **reading_record('ok')}  # nothing left to retry
+        # Nothing left to retry
+        meta.jsonb_payload = {**meta.jsonb_payload, **reading_record(outcome), 'video_profile': video.profile}
+
+
+def add_transcript(uow, bookmark, transcript: str) -> bool:
+    """Put the transcript from its owner's browser in place of notes on a stored video. False when it has one."""
+    if VIDEO_SAID in video_part(bookmark.extracted_text):
+        return False
+    _lock_row(uow, bookmark)
+    _store_video(uow, bookmark, VideoContent(transcript), 'from_browser')
+    return True
 
 
 def _index_with_video(bookmark_id: int, user_id: int) -> None:
@@ -554,7 +564,7 @@ def _read_post_video(bookmark_id: int, user_id: int,
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         meta = uow.session.get(BookmarkMetadata, bookmark_id)
-        if not bookmark or bookmark.user_id != user_id or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+        if not bookmark or bookmark.user_id != user_id or not meta or meta.jsonb_payload.get('video_read') in READ:
             return False
         earlier = dict(meta.jsonb_payload)
         meta.jsonb_payload = {**earlier, **reading_record('interrupted', earlier)}
@@ -572,13 +582,33 @@ def _read_post_video(bookmark_id: int, user_id: int,
         if bookmark:
             _lock_row(uow, bookmark)
         meta = uow.session.get(BookmarkMetadata, bookmark_id)
-        if not bookmark or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+        if not bookmark or not meta or meta.jsonb_payload.get('video_read') in READ:
             return False  # deleted, or its owner added the video meanwhile
         if video is None:
             meta.jsonb_payload = {**meta.jsonb_payload, **reading_record(outcome, earlier)}
             return False
         _store_video(uow, bookmark, video)
     return True
+
+
+def _record_of_kept_video(uow, bookmark_id: int, strategy: str) -> Dict[str, Any]:
+    """The reading record of a video whose text outlives a new fetch of its page. A YouTube video counts as read by
+    Gemini, and may be reused for other people, only when it is on record: the extension's text could say anything."""
+    from models import BookmarkMetadata
+    meta = uow.session.get(BookmarkMetadata, bookmark_id)
+    earlier = (meta.jsonb_payload or {}) if meta else {}
+    if strategy == YOUTUBE and earlier.get('video_read') != 'ok':
+        return reading_record('from_browser')
+    return {**reading_record('ok'), 'video_profile': earlier.get('video_profile')}
+
+
+def _notes_on_youtube_video(post: Dict[str, Any], user_id: int) -> Tuple[Optional[VideoContent], str]:
+    with UnitOfWork() as uow:
+        video = youtube_notes_of_another_bookmark(uow.session, post['video_id'])
+    if video:
+        logger.info("video_read", extra={"outcome": "reused", "source": "youtube"})
+        return video, 'ok'
+    return read_youtube_video(post['video_id'], post.get('duration'), user_id)
 
 
 def retry_reel_video_task(bookmark_id: int, user_id: int) -> None:
@@ -590,7 +620,7 @@ def retry_reel_video_task(bookmark_id: int, user_id: int) -> None:
 
     def read(post):
         if post.get('video_id'):
-            return read_youtube_video(post['video_id'], post.get('duration'), user_id)
+            return _notes_on_youtube_video(post, user_id)
         return read_instagram_video(fresh_instagram_video(url), post.get('duration'), user_id)
     if _read_post_video(bookmark_id, user_id, read):
         _index_with_video(bookmark_id, user_id)
@@ -708,7 +738,7 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                 bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
                 if bookmark and bookmark.analysis_status != 'SUCCESS':
                     _lock_row(uow, bookmark)  # a note added meanwhile must be described too
-                    described = reuse_profile(uow.session, bookmark)
+                    described = use_video_profile(uow.session, bookmark) or reuse_profile(uow.session, bookmark)
         except Exception:
             logger.exception("bg_profile_reuse_failed", extra={"bookmark_id": bookmark_id})
         if described:

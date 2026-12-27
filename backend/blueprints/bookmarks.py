@@ -51,6 +51,7 @@ def url_error(url):
 CAPTURE_FIELD_RULES = {
     'text': {'max_string_length': None},
     'html': {'max_string_length': None},
+    'transcript': {'max_string_length': None},
 }
 
 

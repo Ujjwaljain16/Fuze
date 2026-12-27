@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from core.logging_config import get_logger
 from models import SavedContent
 from services import task_queue
-from services.bookmark_processing_service import needs_title, truncate_title
+from services.bookmark_processing_service import add_transcript, needs_title, truncate_title
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
 from services.captured_content import CAPTURE_STRATEGY, capture_replaces, store_captured_document
@@ -38,7 +38,8 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     refetch_duplicate: fetch a page again that was already saved.
     """
     url = url.strip()
-    note_changed = already_read = False
+    index_now = already_read = False
+    transcript = captured.provider_raw_payload.pop('transcript', None) if captured is not None else None
     # Its page is mostly comments and menus: what the extension captured is kept only if the post or video can't be read.
     is_post = is_instagram_post(url) or youtube_id(url) is not None
     try:
@@ -49,7 +50,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                 if title and not needs_title(title):
                     bookmark.title = truncate_title(title)
                 if notes:
-                    note_changed = service.set_notes(bookmark, notes)
+                    index_now = service.set_notes(bookmark, notes)
                 if tags is not None:
                     bookmark.tags = tags
                 # A post does not change, but it may be gone by now, and that would mark the bookmark unreadable.
@@ -57,7 +58,10 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                 if already_read and bookmark.strategy_used == YOUTUBE:
                     # Saving it again is how the video of an imported link gets read.
                     already_read = bool(video_part(bookmark.extracted_text))
-                store = captured is not None and not already_read and capture_replaces(bookmark, captured)
+                if transcript and bookmark.extracted_text and bookmark.strategy_used == YOUTUBE:
+                    index_now = add_transcript(uow, bookmark, transcript) or index_now
+                    already_read = True
+                store = captured is not None and not already_read and (bool(transcript) or capture_replaces(bookmark, captured))
             else:
                 bookmark = service.create_bookmark(
                     user_id=user_id, url=url, title=truncate_title(title), notes=notes, tags=tags,
@@ -85,7 +89,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     else:
         cache_invalidator.after_content_save(page.id, user_id)
         bump_lists_version(user_id)
-    if note_changed or (page.content_captured and not fetching):
+    if index_now or (page.content_captured and not fetching):
         request_indexing(page.id, user_id)
     return page
 

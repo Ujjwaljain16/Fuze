@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 
 from core.logging_config import get_logger
 from models import MAX_PAGE_TEXT
+from scrapers.instagram import VIDEO_SAID
+from utils.urls import youtube_id
 
 logger = get_logger(__name__)
 
@@ -51,6 +53,7 @@ class CapturedPage:
     html: Optional[str] = None
     canonical_url: Optional[str] = None
     lang: Optional[str] = None
+    transcript: str = ''  # of a video, as its page shows it
 
 
 def _utf8_len(value: str) -> int:
@@ -96,18 +99,23 @@ def parse_captured(raw: Any) -> Optional[CapturedPage]:
 
     text = raw.get('text')
     html = raw.get('html')
+    transcript = raw.get('transcript') or ''
     if text is None:
         text = ''
     if not isinstance(text, str):
         raise CaptureRejected('captured.text must be a string')
     if html is not None and not isinstance(html, str):
         raise CaptureRejected('captured.html must be a string')
+    if not isinstance(transcript, str):
+        raise CaptureRejected('captured.transcript must be a string')
 
     # Sizes are checked on what was sent, before any cleanup could shrink it.
     if _utf8_len(text) > MAX_CAPTURED_TEXT_BYTES:
         raise CaptureRejected(f'captured.text is larger than {MAX_CAPTURED_TEXT_BYTES} bytes', status=413)
     if html is not None and _utf8_len(html) > MAX_CAPTURED_HTML_BYTES:
         raise CaptureRejected(f'captured.html is larger than {MAX_CAPTURED_HTML_BYTES} bytes', status=413)
+    if _utf8_len(transcript) > MAX_CAPTURED_TEXT_BYTES:
+        raise CaptureRejected(f'captured.transcript is larger than {MAX_CAPTURED_TEXT_BYTES} bytes', status=413)
 
     text = clean_captured_text(text)
     html = html.replace('\x00', '') if html else None
@@ -119,6 +127,7 @@ def parse_captured(raw: Any) -> Optional[CapturedPage]:
         html=html or None,
         canonical_url=_clean_canonical(raw.get('canonical_url')),
         lang=_clean_lang(raw.get('lang')),
+        transcript=clean_captured_text(transcript),
     )
 
 
@@ -132,6 +141,12 @@ def build_captured_document(url: str, page: CapturedPage, title: Optional[str] =
     from scrapers.models import ContentDocument, FetchMetadata, NormalizedMetadata, RawFetchResult, compute_content_hash
     from scrapers.normalizer import MetadataNormalizer
     from scrapers.quality_evaluator import QualityEvaluator
+
+    if page.transcript and youtube_id(url):
+        # The page around a video is comments and suggestions. The labels let the fetch add the description later.
+        page = replace(page, text=f"{(title or '').strip() or 'YouTube video'}\n\n{VIDEO_SAID} {page.transcript}", html=None)
+    else:
+        page = replace(page, transcript='')
 
     fetch_meta = FetchMetadata(strategy=CAPTURE_STRATEGY, attempts=0, http_status=200, redirected=False,
                                robots_checked=False)
@@ -163,6 +178,8 @@ def build_captured_document(url: str, page: CapturedPage, title: Optional[str] =
         reading_time_minutes=metadata.reading_time_minutes or (max(1, round(words / 200)) if words else 0),
     )
     quality = QualityEvaluator().evaluate(html=page.html or '', clean_text=body, title=metadata.title)
+    if page.transcript:
+        payload['transcript'] = page.transcript
     payload['capture'] = {
         'source': 'extension',
         'canonical_url': page.canonical_url,
