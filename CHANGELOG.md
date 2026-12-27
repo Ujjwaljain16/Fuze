@@ -5,7 +5,8 @@
 - A page that someone else already saved with the same text is not embedded or described by Gemini a second time.
 - Saved pages wait in Postgres instead of Redis, single saves ahead of bulk imports, and people importing at the same
   time take turns (migrations 0021 and 0022). Redis commands for one bookmark: 6 instead of 150 to fetch and index an
-  imported one, 73 instead of 229 for a single save with its AI description.
+  imported one, 29 instead of 229 for a single save with its AI description.
+- AI descriptions wait in Postgres too, and are written beside the pages, so a slow Gemini holds up neither.
 - Clearing a user's caches no longer scans every key in Redis.
 - An account holds at most 2,000 bookmarks, and nobody can save more once the database is nearly full.
 - Requests are counted in memory for rate limiting, which saves four Redis commands on every request.

@@ -261,9 +261,11 @@ graph LR
   (`services/page_queue.py`). Single saves go first; imports take turns, one bookmark per waiting user. Postgres
   `NOTIFY` wakes the worker, and it also looks every 10 seconds. RQ takes a single save over when its fetch fails for
   a passing reason or the row can't be queued. Instagram and Hugging Face pages go to the RQ queue `instagram` when
-  another host reads them. An import's AI descriptions come from the reconciler at the user's daily pace. The
-  reconciler also takes over a bookmark the worker died on, or a single save nobody took, after 15 minutes, and an
-  import nobody took after a day.
+  another host reads them. The reconciler takes over a bookmark the worker died on after 15 minutes, a single save
+  nobody took after an hour, and an import nobody took after a day.
+- **AI descriptions** wait in the same rows (`queued_for = 'describe'`) and a second thread of the page worker writes
+  them, so a slow Gemini does not hold up the pages. A single save's description is queued as soon as it is
+  indexed; an import's come from the reconciler at the user's daily pace.
 - **Jobs.** `enqueue_unique()` uses one job id per bookmark and stage, so re-enqueueing is safe. Fetch jobs
   (`default`, for the pages RQ takes over) retry twice (after 1 min, then 5 min); their embedding jobs and
   login-triggered cache warming run on `high`. Project intent jobs
@@ -273,8 +275,8 @@ graph LR
   `process_bookmark_content_task` fetches through the acquisition engine
   ([CONTENT_ACQUISITION.md](CONTENT_ACQUISITION.md)). A failed or blocked fetch keeps the user's title and
   notes and is stored as `FAILED_FETCH`, `BLOCKED` or `DISALLOWED`, never as content; transient failures raise so
-  RQ retries them. `generate_embedding_task` stores the document embedding, indexes passage chunks, and runs the
-  Gemini analysis (the user's own key, or the shared system key up to `SYSTEM_GEMINI_DAILY_LIMIT_PER_USER` uses a
+  RQ retries them. `generate_embedding_task` stores the document embedding, indexes passage chunks, and queues
+  the Gemini analysis (the user's own key, or the shared system key up to `SYSTEM_GEMINI_DAILY_LIMIT_PER_USER` uses a
   day).
 - **Reconciler** (`services/pipeline_reconciler.py`): a thread in the `default` worker, one pass every 5 minutes
   under a Redis lock. It re-enqueues fetches stuck in `PENDING` for 15+ minutes, retries `FAILED_FETCH` after
