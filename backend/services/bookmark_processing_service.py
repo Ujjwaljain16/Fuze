@@ -21,6 +21,7 @@ from core import cache_keys
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.import_queue import importing
 from services.pipeline_orchestrator import PipelineOrchestrator
+from services.content_profile import reuse_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
 from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_instagram_video, read_video,
                                    reading_record, video_part, with_video)
@@ -687,6 +688,19 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
                 if bookmark:
                     bookmark.embedding_status = 'FAILED'
 
+    described = False
+    if has_content and is_embedded:
+        try:
+            with UnitOfWork() as uow:
+                bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+                if bookmark and bookmark.analysis_status != 'SUCCESS':
+                    _lock_row(uow, bookmark)  # a note added meanwhile must be described too
+                    described = reuse_profile(uow.session, bookmark)
+        except Exception:
+            logger.exception("bg_profile_reuse_failed", extra={"bookmark_id": bookmark_id})
+        if described:
+            logger.info("bg_profile_reused", extra={"bookmark_id": bookmark_id})
+
     if importing():
         return  # the import worker clears the caches once for many bookmarks, and the reconciler paces the analyses
 
@@ -703,7 +717,7 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
     # Gemini call (30 s or more, or all of its retries) while the next bookmarks waited to be
     # embedded, and a slow or failing Gemini slowed search for everything imported after it.
     # If the enqueue fails the bookmark stays PENDING and the reconciler enqueues it.
-    if has_content and is_embedded:
+    if has_content and is_embedded and not described:
         try:
             from services.pipeline_reconciler import ANALYSIS_TASK, analysis_job_id
             from services.task_queue import enqueue_unique, get_queue

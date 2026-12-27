@@ -9,6 +9,7 @@ caller records a failed (retryable) analysis.
 """
 
 import json
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.logging_config import get_logger
@@ -160,6 +161,36 @@ def store_profile(session, content, profile: Dict[str, Any], model_name: Optiona
     row.difficulty_level = profile["audience_level"]
     row.technology_tags = ", ".join(profile["technologies"])
     return row
+
+
+def reuse_profile(session, content) -> bool:
+    """Take the profile of a bookmark that would have produced the same prompt, instead of asking Gemini again.
+
+    Only when title, address and text are the same and neither owner wrote a note: the profile then describes
+    nothing that this bookmark's owner doesn't have. Returns whether one was found."""
+    from sqlalchemy import func
+    from models import ContentAnalysis, SavedContent
+
+    if not content.content_hash or (content.notes or "").strip():
+        return False
+    data = (session.query(ContentAnalysis.analysis_data)
+            .join(SavedContent, SavedContent.id == ContentAnalysis.content_id)
+            .filter(SavedContent.content_hash == content.content_hash, SavedContent.id != content.id,
+                    SavedContent.analysis_status == 'SUCCESS', func.coalesce(SavedContent.notes, '') == '',
+                    SavedContent.url == content.url, SavedContent.title == content.title,
+                    SavedContent.extracted_text == content.extracted_text,
+                    SavedContent.strategy_used == content.strategy_used)
+            .limit(1).scalar())
+    if not data or data.get("profile_version") != PROFILE_VERSION:
+        return False
+    profile = parse_profile(data)
+    if profile is None:
+        return False
+    store_profile(session, content, profile, data.get("model"))
+    index_profile_chunk(session, content.id, content.user_id, content.title or "", profile)
+    content.analysis_status = 'SUCCESS'
+    content.analyzed_at = datetime.utcnow()
+    return True
 
 
 def remove_profile(session, content_id: int) -> None:

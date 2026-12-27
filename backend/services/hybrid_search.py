@@ -33,6 +33,21 @@ def _vec_literal(vec) -> str:
     return "[" + ",".join(f"{float(x):.6f}" for x in np.asarray(vec, dtype=np.float32)) + "]"
 
 
+def _vectors_of_same_text(session, content_id: int, passages: List[str], model: str) -> Dict[str, str]:
+    """Vectors already computed for exactly these passages, from another bookmark with the same title and text.
+
+    A vector depends on nothing but the passage and the model, so it says nothing about who else saved the page."""
+    return dict(session.execute(text("""
+        SELECT c.text, c.embedding::text FROM content_chunks c
+        WHERE c.kind = 'passage' AND c.embedding_model = :model AND c.text = ANY(:passages) AND c.content_id = (
+            SELECT same.id FROM saved_content mine
+            JOIN saved_content same ON same.content_hash = mine.content_hash AND same.title = mine.title
+                                   AND same.id <> mine.id AND same.embedding_status = 'SUCCESS'
+                                   AND same.embedding_metadata ->> 'model' = :model
+            WHERE mine.id = :id LIMIT 1)"""),
+        {"id": content_id, "model": model, "passages": passages}).all())
+
+
 def index_content_chunks(session, content_id: int) -> int:
     """(Re)build passage chunks + embeddings for one bookmark. Returns the number of chunks written."""
     row = session.execute(
@@ -48,18 +63,20 @@ def index_content_chunks(session, content_id: int) -> int:
     if not passages:
         return 0
 
-    vectors = get_embeddings_batch(passages)
     model = active_embedding_model_name()
+    known = _vectors_of_same_text(session, content_id, passages, model)
+    new = [p for p in passages if p not in known]
+    known.update((p, _vec_literal(v)) for p, v in zip(new, get_embeddings_batch(new)) if np.any(v))
     session.execute(
         text(
             "INSERT INTO content_chunks (content_id, user_id, chunk_index, text, embedding, embedding_model) "
             "VALUES (:content_id, :user_id, :idx, :text, CAST(:emb AS halfvec), :model)"
         ),
         [
-            {"content_id": content_id, "user_id": user_id, "idx": i, "text": p, "emb": _vec_literal(v),
+            {"content_id": content_id, "user_id": user_id, "idx": i, "text": p, "emb": known[p],
              "model": model}
-            for i, (p, v) in enumerate(zip(passages, vectors))
-            if np.any(v)
+            for i, p in enumerate(passages)
+            if p in known
         ],
     )
     return len(passages)

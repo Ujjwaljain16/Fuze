@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A page that someone else already saved with the same text is not embedded or described by Gemini a second time.
 - Bulk imports wait in Postgres instead of Redis and people importing at the same time take turns (migration 0021).
   An imported bookmark costs 6 Redis commands instead of 267, not counting its AI description.
 - An account holds at most 2,000 bookmarks.

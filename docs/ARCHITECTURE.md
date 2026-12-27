@@ -227,6 +227,10 @@ request. Isolation has three layers:
    from the request body. List, search and recommendation queries filter on it in SQL. Some single-item routes
    (deleting a bookmark, projects, tasks) load the row by id and then compare its owner (a task through its
    project), answering 404 either way so another user's ids are not confirmed.
+   Two background steps read another user's rows on purpose. When a page's text is identical, its passage vectors are
+   copied instead of computed (`hybrid_search._vectors_of_same_text`). When title, address and text are identical and
+   neither owner wrote a note, so is the AI description (`content_profile.reuse_profile`). Both are results of input
+   the second user already has, so nothing private crosses over.
 2. **Database.** Foreign keys cascade on delete, `saved_content` is unique per `(user_id, url)`, and indexes lead
    with `user_id`. Vector queries are filtered by `user_id` in the same statement that ranks them.
 3. **Row-level security.** Migration `0013` enables RLS on every table and removes `anon` and `authenticated`
