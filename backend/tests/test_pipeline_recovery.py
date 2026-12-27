@@ -1,4 +1,5 @@
 """Failed fetches are recorded honestly, retried when that can help, and nothing stays stuck."""
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -438,6 +439,42 @@ def _engine_with(robots_ok=True, rate_ok=True):
         patch.object(engine.fetchers['HTTP'], 'fetch'),
     ]
     return engine, patches
+
+
+@contextmanager
+def _busy_site():
+    """A site that was read too often just now, and lets the next request through after 3.5 seconds."""
+    html = f"<html><head><title>Post</title></head><body><article><p>{'Indexes trade space for time. ' * 60}</p></article></body></html>"
+    page = RawFetchResult(url='https://example.com/a', final_url='https://example.com/a', http_status=200, headers={},
+                          raw_content=html.encode(),
+                          fetch_metadata=FetchMetadata(strategy='HTTP', attempts=1, http_status=200, redirected=False))
+    with patch('scrapers.acquisition_engine.is_safe_url', return_value=True), \
+         patch('scrapers.source_adapters.fetch_from_source', return_value=None), \
+         patch('scrapers.robots_manager.RobotsManager.can_fetch', return_value=True), \
+         patch('core.circuit_breaker.RedisCircuitBreaker.allow_request', return_value=True), \
+         patch('scrapers.fetchers.http_fetcher.HTTPFetcher.fetch', return_value=page), \
+         patch('scrapers.rate_limiter.DomainRateLimiter.acquire', side_effect=[(False, 3.5), (True, 0.0)]), \
+         patch('scrapers.acquisition_engine.time.sleep') as sleep:
+        yield sleep
+
+
+def test_a_job_waits_for_its_turn_at_a_busy_site(app, test_user, saved_bookmark):
+    """Turned away instead, most of an import of many links to one site stays unread for an hour."""
+    from services.bookmark_processing_service import process_bookmark_content_task
+    with _busy_site() as sleep, app.app_context(), \
+         patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding'):
+        process_bookmark_content_task(saved_bookmark, 'https://example.com/a', test_user['id'])
+    sleep.assert_called_once_with(3.5)
+    bm = _bookmark(app, saved_bookmark)
+    assert bm.scrape_status == 'SUCCESS' and 'Indexes trade space for time.' in bm.extracted_text
+
+
+def test_a_preview_does_not_wait_at_a_busy_site():
+    """Someone is looking at the save form, and a web worker is serving them."""
+    from services.bookmark_processing_service import scrape_url_summary
+    with _busy_site() as sleep:
+        assert scrape_url_summary('https://example.com/a')['content'] == ''
+    sleep.assert_not_called()
 
 
 def test_waiting_as_long_as_the_limiter_says_is_enough():

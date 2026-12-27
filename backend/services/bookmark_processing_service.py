@@ -174,17 +174,18 @@ def truncate_title(title: str, max_len: int = 200) -> str:
     return truncated + "..."
 
 
-def extract_article_content(url: str) -> ContentDocument:
+def extract_article_content(url: str, wait_for_turn: bool = True) -> ContentDocument:
     """
-    Acquires and normalizes content from a URL using ContentAcquisitionEngine.
+    Acquires and normalizes content from a URL using ContentAcquisitionEngine. Pass wait_for_turn=False in a
+    web request: it can't wait for a busy site.
     """
     engine = ContentAcquisitionEngine()
-    return engine.acquire_and_normalize(url)
+    return engine.acquire_and_normalize(url, wait_for_turn=wait_for_turn)
 
 
 def scrape_url_summary(url: str) -> Dict[str, Any]:
     """Run the acquisition engine and return the flat dict shape used by previews and scripts."""
-    doc = extract_article_content(url)
+    doc = extract_article_content(url, wait_for_turn=False)
     content = doc.markdown_content or ""
     headings = [line.lstrip("#").strip() for line in content.splitlines() if line.startswith("#")]
     return {
