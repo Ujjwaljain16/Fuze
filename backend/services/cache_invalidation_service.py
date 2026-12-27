@@ -56,9 +56,6 @@ def _dispatch_async(label: str, fn, *args, **kwargs) -> None:
 class _CacheInvalidationMeta(type):
     """Metaclass allowing legacy class-level calls to delegate to global cache_invalidator instance."""
 
-    def invalidate_content_cache(cls, content_id: int) -> bool:
-        return cache_invalidator.invalidate_content_cache(content_id)
-
     def invalidate_user_cache(cls, user_id: int) -> bool:
         return cache_invalidator.invalidate_user_cache(user_id)
 
@@ -109,38 +106,14 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
     def client(self):
         return self._redis if self._redis is not None else redis_cache
 
-    def invalidate_content_cache(self, content_id: int) -> bool:
-        """Invalidate cache related to a specific content item."""
-        try:
-            logger.info("cache_invalidate_content_start", extra={"content_id": content_id})
-            client = self.client
-            if hasattr(client, 'invalidate_content_cache'):
-                client.invalidate_content_cache(content_id)
-            elif hasattr(client, 'delete_cache'):
-                client.delete_cache(f"content_cache:{content_id}")
-            if hasattr(client, 'delete_cache'):
-                client.delete_cache(cache_keys.content_analysis(content_id))
-            logger.info("cache_invalidate_content_success", extra={"content_id": content_id})
-            return True
-        except Exception as e:
-            logger.error("cache_invalidate_content_failed", extra={"content_id": content_id, "error": str(e)})
-            return False
-
     def invalidate_user_cache(self, user_id: int) -> bool:
-        """Invalidate user-specific bookmarks and recommendations cache without global wildcard scans."""
+        """Invalidate everything cached for a user, in three commands."""
         try:
             logger.info("cache_invalidate_user_start", extra={"user_id": user_id})
-            from utils.content_version import bump_content_version
+            from utils.content_version import bump_content_version, bump_lists_version
             bump_content_version(user_id)
-            client = self.client
-            if hasattr(client, 'invalidate_query_cache'):
-                client.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-                client.invalidate_query_cache(cache_keys.projects_pattern(user_id))
-            if hasattr(client, 'invalidate_recommendation_cache'):
-                client.invalidate_recommendation_cache(user_id)
-            if hasattr(client, 'delete_cache'):
-                for key in cache_keys.user_summary_keys(user_id):
-                    client.delete_cache(key)
+            bump_lists_version(user_id)
+            self.client.delete_cache(*cache_keys.user_summary_keys(user_id))
             logger.info("cache_invalidate_user_success", extra={"user_id": user_id})
             return True
         except Exception as e:
@@ -168,8 +141,6 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
             client = self.client
             if user_id:
                 logger.info("cache_invalidate_rec_user_start", extra={"user_id": user_id})
-                if hasattr(client, 'invalidate_recommendation_cache'):
-                    client.invalidate_recommendation_cache(user_id)
                 if hasattr(client, 'delete_cache'):
                     client.delete_cache(f"unified_recommendations:{user_id}")
             else:
@@ -218,24 +189,20 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
         """Hook called after content is saved. Runs in the background -- see
         _dispatch_async's docstring-equivalent comment above for why."""
         logger.info("cache_invalidation_hook_content_saved", extra={"content_id": content_id, "user_id": user_id})
-        _dispatch_async("after_content_save", self._invalidate_content_and_user, content_id, user_id)
+        _dispatch_async("after_content_save", self.invalidate_user_cache, user_id)
         return True
 
     def after_content_update(self, content_id: int, user_id: int) -> bool:
         """Hook called after content is updated (async, see after_content_save)."""
         logger.info("cache_invalidation_hook_content_updated", extra={"content_id": content_id, "user_id": user_id})
-        _dispatch_async("after_content_update", self._invalidate_content_and_user, content_id, user_id)
+        _dispatch_async("after_content_update", self.invalidate_user_cache, user_id)
         return True
 
     def after_content_delete(self, content_id: int, user_id: int) -> bool:
         """Hook called after content is deleted (async, see after_content_save)."""
         logger.info("cache_invalidation_hook_content_deleted", extra={"content_id": content_id, "user_id": user_id})
-        _dispatch_async("after_content_delete", self._invalidate_content_and_user, content_id, user_id)
+        _dispatch_async("after_content_delete", self.invalidate_user_cache, user_id)
         return True
-
-    def _invalidate_content_and_user(self, content_id: int, user_id: int) -> None:
-        self.invalidate_content_cache(content_id)
-        self.invalidate_user_cache(user_id)
 
     def after_project_save(self, project_id: int, user_id: int) -> bool:
         """Hook called after project is saved (async, see after_content_save)."""
@@ -261,10 +228,10 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
 
     def _invalidate_task_lists(self, user_id: int) -> None:
         """Only what shows tasks. Recommendations are keyed by the task's own text, and clearing them on every
-        ticked subtask would scan all of Redis twice more and rebuild them for nothing."""
-        self.client.invalidate_query_cache(cache_keys.projects_pattern(user_id))
-        for key in cache_keys.user_summary_keys(user_id):
-            self.client.delete_cache(key)
+        ticked subtask would rebuild them for nothing."""
+        from utils.content_version import bump_lists_version
+        bump_lists_version(user_id)
+        self.client.delete_cache(*cache_keys.user_summary_keys(user_id))
 
     def after_user_profile_update(self, user_id: int) -> bool:
         """Hook called after user profile is updated (async, see after_content_save)."""
@@ -275,7 +242,7 @@ class CacheInvalidationService(metaclass=_CacheInvalidationMeta):
     def after_analysis_complete(self, content_id: int, user_id: int) -> bool:
         """Hook called after content analysis is completed (async, see after_content_save)."""
         logger.info("cache_invalidation_hook_analysis_complete", extra={"content_id": content_id, "user_id": user_id})
-        _dispatch_async("after_analysis_complete", self._invalidate_content_and_user, content_id, user_id)
+        _dispatch_async("after_analysis_complete", self.invalidate_user_cache, user_id)
         return True
 
 

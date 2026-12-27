@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import MagicMock, patch
+from core import cache_keys
 from services.cache_invalidation_service import CacheInvalidationService
 
 
@@ -8,14 +9,14 @@ def test_cache_invalidation_targeted_keys():
     mock_redis = MagicMock()
     service = CacheInvalidationService(redis_cache=mock_redis)
 
-    # 1. User cache invalidation deletes targeted keys
-    res = service.invalidate_user_cache(user_id=42)
-    assert res is True
-    mock_redis.invalidate_query_cache.assert_any_call('bookmarks:42:*')
-    mock_redis.invalidate_query_cache.assert_any_call('projects:42:*')
-    mock_redis.invalidate_recommendation_cache.assert_called_once_with(42)
-    assert mock_redis.delete_cache.call_count >= 4
-
+    with patch('utils.content_version.bump_content_version') as content, \
+         patch('utils.content_version.bump_lists_version') as lists:
+        assert service.invalidate_user_cache(user_id=42) is True
+    content.assert_called_once_with(42)
+    lists.assert_called_once_with(42)
+    # One command for all the single keys, and no search through everybody's keys.
+    mock_redis.delete_cache.assert_called_once_with(*cache_keys.user_summary_keys(42))
+    mock_redis.invalidate_query_cache.assert_not_called()
 
 
 @pytest.mark.unit
@@ -48,9 +49,10 @@ def test_cache_invalidation_hooks():
 def test_a_task_change_clears_only_what_lists_tasks():
     """Ticking a subtask used to scan all of Redis three times and throw the user's recommendations away."""
     mock_redis = MagicMock()
-    with patch('utils.content_version.bump_content_version') as bump:
+    with patch('utils.content_version.bump_content_version') as bump, \
+         patch('utils.content_version.bump_lists_version') as lists:
         CacheInvalidationService(redis_cache=mock_redis)._invalidate_task_lists(2)
-    mock_redis.invalidate_query_cache.assert_called_once_with('projects:2:*')
-    assert mock_redis.delete_cache.call_count > 0
+    lists.assert_called_once_with(2)
+    mock_redis.delete_cache.assert_called_once()
     mock_redis.invalidate_recommendation_cache.assert_not_called()
     bump.assert_not_called()

@@ -7,13 +7,14 @@ from core import cache_keys
 def test_user_invalidation_clears_the_keys_readers_use(patch_redis_for_tests):
     from services.cache_invalidation_service import CacheInvalidationService
     fake = patch_redis_for_tests
-    for key in (cache_keys.profile(5), cache_keys.dashboard_summary(5), cache_keys.dashboard_stats(5),
-                cache_keys.bookmarks_page(5, 1, 20, '', ''),
-                cache_keys.projects_page(5, 1, 10, True), cache_keys.profile(6)):
+    pages = lambda user: {cache_keys.bookmarks_page(user, 1, 20, '', ''), cache_keys.projects_page(user, 1, 10, True)}  # noqa: E731
+    mine, other = pages(5), pages(6)
+    for key in (cache_keys.profile(5), cache_keys.dashboard_summary(5), cache_keys.dashboard_stats(5), cache_keys.profile(6)):
         fake.store[key] = {'cached': True}
-    with patch('utils.content_version.bump_content_version'):
-        assert CacheInvalidationService(fake).invalidate_user_cache(5)
+    assert CacheInvalidationService(fake).invalidate_user_cache(5)
     assert fake.store == {cache_keys.profile(6): {'cached': True}}  # only user 5's caches went
+    assert not pages(5) & mine              # nobody asks for user 5's old pages again
+    assert pages(6) == other
 
 
 def test_delete_all_clears_the_import_dedupe_cache_immediately(client, auth_headers, test_user):

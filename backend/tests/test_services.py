@@ -87,8 +87,7 @@ class TestCacheInvalidationService:
         from services.cache_invalidation_service import cache_invalidator
         result = cache_invalidator.invalidate_recommendation_cache(1)
         
-        # Should call invalidate_recommendation_cache
-        assert mock_redis_cache.invalidate_recommendation_cache.called
+        mock_redis_cache.delete_cache.assert_called_once()
         assert result is True
     
     @patch('services.cache_invalidation_service.redis_cache')
@@ -103,6 +102,6 @@ class TestCacheInvalidationService:
         result = cache_invalidator.invalidate_user_cache(1)
         
         # Should call various invalidation methods
-        mock_redis_cache.invalidate_query_cache.assert_any_call('bookmarks:1:*')
+        mock_redis_cache.delete_cache.assert_called_once()
         assert result is True
 

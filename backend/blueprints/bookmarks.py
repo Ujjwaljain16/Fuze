@@ -14,6 +14,7 @@ from services.task_queue import INSTAGRAM_QUEUE, enqueue_bookmarks_bulk, is_rq_a
 from services.video_reader import video_mime
 from uow.unit_of_work import UnitOfWork
 from core import cache_keys
+from utils.content_version import bump_lists_version
 from utils.redis_utils import redis_cache
 from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
@@ -206,28 +207,9 @@ def bulk_import_bookmarks():
     redis_cache.set_cache(import_key, progress, ttl=3600)  # Expire in 1 hour
 
     try:
-        # Try to get cached user bookmarks first
-        cached_bookmarks = redis_cache.get_cached_user_bookmarks(user_id)
-        if cached_bookmarks:
-            logger.debug(f"Using cached bookmarks for user {user_id}")
-            existing_urls = set(bm['url'] for bm in cached_bookmarks)
-            normalized_urls = set(normalize_url(bm['url']) for bm in cached_bookmarks)
-        else:
-            # Fallback to database query
-            logger.debug(f"Loading bookmarks from database for user {user_id}")
-
-
-            with UnitOfWork() as uow:
-                service = BookmarkService(uow)
-                existing_bms = service.uow.bookmarks.get_url_index(user_id)
-
-                existing_urls = set(bm.url for bm in existing_bms)
-                normalized_urls = set(normalize_url(bm.url) for bm in existing_bms)
-
-                # Cache the bookmarks for future use
-                bookmarks_data = [{'url': bm.url, 'title': bm.title, 'id': bm.id} for bm in existing_bms]
-
-            redis_cache.cache_user_bookmarks(user_id, bookmarks_data)
+        with UnitOfWork() as uow:
+            existing_urls = {bm.url for bm in uow.bookmarks.get_url_index(user_id)}
+        normalized_urls = {normalize_url(url) for url in existing_urls}
 
         new_rows = []
 
@@ -306,8 +288,7 @@ def bulk_import_bookmarks():
                     except Exception as enqueue_err:
                         logger.warning(f"Could not enqueue bulk processing for bookmark {bm_id}: {enqueue_err}")
 
-            redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-            cache_invalidator.invalidate_recommendation_cache(user_id)
+            cache_invalidator.invalidate_user_cache(user_id)
 
         progress.update({
             'processed': total_count,
@@ -448,10 +429,6 @@ def add_bookmark_video(bookmark_id):
 def delete_bookmark(bookmark_id):
     user_id = int(get_jwt_identity())
     
-    # PRODUCTION OPTIMIZATION: Invalidate query cache before deletion
-    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
-    
-    
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
         bm = service.get_bookmark(bookmark_id)
@@ -496,8 +473,7 @@ def delete_bookmark_by_url(url):
     # Invalidate caches using comprehensive cache invalidation service (outside UoW)
     cache_invalidator.after_content_delete(bookmark_id_for_cache, user_id_for_cache)
     
-    # PRODUCTION OPTIMIZATION: Invalidate query cache for user's bookmarks
-    redis_cache.invalidate_query_cache(cache_keys.bookmarks_pattern(user_id))
+    bump_lists_version(user_id)  # now, for the list this page is about to load
     
     return jsonify({'message': 'Bookmark deleted'}), 200
 

@@ -323,15 +323,15 @@ class TestBookmarks:
         """A URL that lands in the DB after the import read the user's bookmarks hits the unique
         constraint; only that row is skipped, the rest of the batch is still saved."""
         from models import db, SavedContent
+        from repositories.bookmark_repository import BookmarkRepository
         from utils.redis_utils import redis_cache
 
         with app.app_context():
             db.session.add(SavedContent(user_id=test_user['id'], url='https://example.com/raced', title='Raced'))
             db.session.commit()
 
-        # A stale bookmark cache that predates the conflicting row, as when another request saves it mid-import.
-        monkeypatch.setattr(redis_cache, 'get_cached_user_bookmarks',
-                            lambda user_id: [{'url': 'https://example.com/older', 'title': 'Older', 'id': 0}])
+        # The import read the user's bookmarks before another request saved the conflicting one.
+        monkeypatch.setattr(BookmarkRepository, 'get_url_index', lambda self, user_id: [])
         progress = {}
         monkeypatch.setattr(redis_cache, 'set_cache', lambda key, data, ttl=3600: progress.__setitem__(key, data) or True)
         monkeypatch.setattr('services.task_queue.process_bookmark_content_async', lambda *a, **k: None)
@@ -356,14 +356,15 @@ class TestBookmarks:
 
     def test_bulk_import_progress_is_terminal_after_an_exception(self, client, auth_headers, test_user, monkeypatch):
         """The extension polls the progress key; it must not stay 'processing' for an hour when the import fails."""
+        from repositories.bookmark_repository import BookmarkRepository
         from utils.redis_utils import redis_cache
 
         progress = {}
         monkeypatch.setattr(redis_cache, 'set_cache', lambda key, data, ttl=3600: progress.__setitem__(key, data) or True)
 
-        def boom(user_id):
-            raise RuntimeError('redis went away')
-        monkeypatch.setattr(redis_cache, 'get_cached_user_bookmarks', boom)
+        def boom(self, user_id):
+            raise RuntimeError('the database went away')
+        monkeypatch.setattr(BookmarkRepository, 'get_url_index', boom)
 
         response = client.post('/api/bookmarks/import', json=[
             {'url': 'https://example.com/a', 'title': 'A'},

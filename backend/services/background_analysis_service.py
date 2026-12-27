@@ -22,7 +22,6 @@ if backend_dir not in sys.path:
 from models import db, SavedContent
 from core.job_timeout import JobTimeoutException
 from utils.gemini_utils import GeminiAnalyzer
-from utils.redis_utils import RedisCache
 
 _app_instance = None
 
@@ -59,9 +58,6 @@ def get_app():
 class BackgroundAnalysisService:
     """Analyzes a single bookmark with the configured LLM and stores the result."""
 
-    def __init__(self):
-        self.redis_cache = RedisCache()
-
     def _analyze_single_content(self, content: SavedContent, user_id: Optional[int] = None, pipeline_run_id: Optional[str] = None):
         """Analyze a single content item without mutating ORM fields or making duplicate LLM calls."""
         from utils.event_bus import publish_pipeline_event, generate_pipeline_run_id
@@ -82,7 +78,6 @@ class BackgroundAnalysisService:
                 db.session.commit()
                 from services.cache_invalidation_service import cache_invalidator
                 cache_invalidator.after_analysis_complete(content_id, content.user_id)
-                self.redis_cache.invalidate_user_recommendations(content.user_id)
                 return
 
             start_time = time.time()
@@ -199,7 +194,7 @@ class BackgroundAnalysisService:
                 )
                 return
 
-            from services.content_profile import analysis_payload, index_profile_chunk, store_profile
+            from services.content_profile import index_profile_chunk, store_profile
             store_profile(db.session, content, analysis_result, getattr(gemini_analyzer, 'active_model_name', None))
             content.analysis_status = 'SUCCESS'
             content.analyzed_at = datetime.utcnow()
@@ -222,16 +217,9 @@ class BackgroundAnalysisService:
                 content.analysis_status = 'FAILED'
                 db.session.commit()
 
-            analysis_result = analysis_payload(analysis_result, getattr(gemini_analyzer, 'active_model_name', None))
-
-            # Cache in Redis
-            cache_key = f"content_analysis:{content_id}"
-            self.redis_cache.set_cache(cache_key, analysis_result, ttl=86400)
-
             try:
                 from services.cache_invalidation_service import cache_invalidator
                 cache_invalidator.after_analysis_complete(content_id, content.user_id)
-                self.redis_cache.invalidate_user_recommendations(content.user_id)
             except Exception as inv_err:
                 logger.warning("bg_analysis_cache_invalidation_error", extra={"error": str(inv_err)})
 

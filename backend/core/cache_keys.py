@@ -6,6 +6,7 @@ cached as "profile:{id}" but invalidated as "user_profile:{id}", the dashboard a
 "dashboard:v1:summary:{id}" vs "dashboard_summary:{id}", and project lists were never
 invalidated at all. Build keys only through these functions.
 """
+from utils.content_version import get_lists_version
 
 
 def profile(user_id: int) -> str:
@@ -21,7 +22,7 @@ def dashboard_stats(user_id: int) -> str:
 
 
 def bookmarks_page(user_id: int, page, per_page, search, category) -> str:
-    return f"bookmarks:{user_id}:{page}:{per_page}:{search}:{category}"
+    return f"bookmarks:{user_id}:v{get_lists_version(user_id)}:{page}:{per_page}:{search}:{category}"
 
 
 def bookmarks_pattern(user_id: int) -> str:
@@ -29,7 +30,7 @@ def bookmarks_pattern(user_id: int) -> str:
 
 
 def projects_page(user_id: int, page, per_page, include_tasks) -> str:
-    return f"projects:{user_id}:{page}:{per_page}:{include_tasks}"
+    return f"projects:{user_id}:v{get_lists_version(user_id)}:{page}:{per_page}:{include_tasks}"
 
 
 def projects_pattern(user_id: int) -> str:
@@ -42,10 +43,6 @@ def suggested_contexts(user_id: int) -> str:
 
 def recent_contexts(user_id: int) -> str:
     return f"recent_contexts:{user_id}"
-
-
-def content_analysis(content_id: int) -> str:
-    return f"content_analysis:{content_id}"
 
 
 def user_summary_keys(user_id: int):
