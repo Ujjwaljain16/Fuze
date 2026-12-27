@@ -1,5 +1,5 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router';
 import { useAuth } from './contexts/AuthContext';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
@@ -14,6 +14,8 @@ import { hasOAuthRedirect } from './services/oauth';
 import './App.css';
 import * as Sentry from "@sentry/react";
 import { isMobileWidth } from './utils/breakpoints';
+import { getSafeInternalRedirect } from './utils/urlSafety';
+import NotFound from './pages/NotFound';
 
 // Lazy load routes for code splitting
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -36,6 +38,7 @@ function AppContent() {
   const { user, loading, isAuthenticated } = useAuth();
   const { isOpen, isCollapsed, setOpen, setCollapsed } = useSidebar();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const [isMobile, setIsMobile] = useState(isMobileWidth());
   const [showOnboarding, setShowOnboarding] = useState(false);
 
@@ -70,16 +73,9 @@ function AppContent() {
       const handleApiKeyStatus = (event) => {
         const hasApiKey = event.detail?.has_api_key || false;
         
-        // Show onboarding if:
-        // 1. User explicitly requested it (show_onboarding flag), OR
-        // 2. User doesn't have API key (regardless of completion status - they need to set it up)
+        // Show it when asked for, or to a user without a key of their own who hasn't said "don't show again".
         const explicitRequest = localStorage.getItem('show_onboarding') === 'true';
         const notCompleted = localStorage.getItem('onboarding_completed') !== 'true';
-        
-        // If user doesn't have API key, always show onboarding (reset completion if needed)
-        if (!hasApiKey && localStorage.getItem('onboarding_completed') === 'true') {
-          localStorage.removeItem('onboarding_completed');
-        }
         
         const shouldShow = explicitRequest || (!hasApiKey && notCompleted);
         setShowOnboarding(shouldShow);
@@ -161,7 +157,7 @@ function AppContent() {
               />
               <Route 
                 path="/login" 
-                element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Login />} 
+                element={isAuthenticated ? <Navigate to={getSafeInternalRedirect(searchParams.get('redirect'))} replace /> : <Login />} 
               />
               <Route 
                 path="/dashboard" 
@@ -243,7 +239,9 @@ function AppContent() {
               <Route path="/privacy" element={<Privacy />} />
               <Route path="/terms" element={<Terms />} />
 
-              <Route path="*" element={<Navigate to="/" />} />
+              {/* The extension's "Create an account" link */}
+              <Route path="/signup" element={<Navigate to="/login?mode=signup" replace />} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
           </Sentry.ErrorBoundary>
