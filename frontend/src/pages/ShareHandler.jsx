@@ -9,7 +9,11 @@ import { cx, focusRing } from '../components/ui/classes'
 import { Skeleton } from '../components/ui/States'
 import Loader from '../components/Loader'
 import { FormField, TextAreaField } from '../components/ui/Field'
+import { isInstagramPost, sourceOf } from '../components/bookmarks/format'
+import { sendVideo } from '../components/bookmarks/sendVideo'
 import { extractUrl, loginPathForShare, textWithoutUrl, usableTitle } from '../utils/shareRedirect'
+
+const nameOfPost = (url) => (sourceOf(url) === 'Instagram Reel' ? 'Instagram Reel' : 'Instagram post')
 
 const ShareHandler = () => {
   const [searchParams] = useSearchParams()
@@ -20,6 +24,7 @@ const ShareHandler = () => {
   const [sharedTitle, setSharedTitle] = useState('')
   const [sharedText, setSharedText] = useState('')
   const [note, setNote] = useState('')
+  const [video, setVideo] = useState(null)
   const [paramsRead, setParamsRead] = useState(false) // the shared title/text/url have been read from the address
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState(false)
@@ -27,6 +32,8 @@ const ShareHandler = () => {
   const [previewData, setPreviewData] = useState(null)
   const [extracting, setExtracting] = useState(false)
   const extractedUrlRef = useRef(null) // Track which URL we've already extracted
+  // Instagram may take ten seconds to say nothing, so its posts are not previewed: the server names them once read.
+  const isPost = isInstagramPost(sharedUrl)
 
   // Extract shared data from URL parameters
   useEffect(() => {
@@ -44,8 +51,8 @@ const ShareHandler = () => {
     // Set basic preview immediately
     if (url) {
       setPreviewData({
-        title: title || 'Untitled',
-        description: text || '',
+        title: isInstagramPost(url) ? usableTitle(title) || nameOfPost(url) : title || 'Untitled',
+        description: isInstagramPost(url) ? '' : text || '',
         url: url,
         quality_score: 0
       })
@@ -60,7 +67,7 @@ const ShareHandler = () => {
     // 2. We have a URL
     // 3. We're not currently extracting
     // 4. We haven't already extracted this URL
-    if (isAuthenticated && sharedUrl && !extracting && extractedUrlRef.current !== sharedUrl) {
+    if (isAuthenticated && sharedUrl && !isInstagramPost(sharedUrl) && !extracting && extractedUrlRef.current !== sharedUrl) {
       extractedUrlRef.current = sharedUrl // Mark this URL as being extracted
       extractPreview(sharedUrl)
     }
@@ -142,7 +149,7 @@ const ShareHandler = () => {
       const bookmarkData = {
         url: sharedUrl,
         // Nothing usable is sent as nothing, so the server names the bookmark once it has read the page.
-        title: usableTitle(previewData?.title) || usableTitle(sharedTitle),
+        title: (!isPost && usableTitle(previewData?.title)) || usableTitle(sharedTitle),
         // Only the user's own words: the page's text is stored by the server when it reads the page.
         description: note.trim()
       }
@@ -151,6 +158,12 @@ const ShareHandler = () => {
       const response = await api.post('/api/bookmarks/quick-save', bookmarkData)
 
       if (response.data) {
+        const problem = video ? await sendVideo(response.data.bookmark.id, video) : ''
+        if (problem) {
+          setError(`The link is saved, but not the video. ${problem}`)
+          setSaving(false)
+          return
+        }
         setSuccess(true)
         
         // Try to return user to previous app (where they shared from)
@@ -207,7 +220,9 @@ const ShareHandler = () => {
     <div className="page min-h-screen px-4 pb-16 pt-5 md:px-10 md:pt-8">
       <div className="mx-auto max-w-[640px]">
         <h1 className="text-heading font-semibold text-ink">Save to Fuze</h1>
-        <p className="mt-1 text-body text-muted">Fuze reads the page after you save it, then you can search it and ask about it.</p>
+        <p className="mt-1 text-body text-muted">{isPost
+            ? "Fuze reads the caption and the video after you save it. Instagram doesn't always answer, so a note or the video makes sure you can find it again."
+            : 'Fuze reads the page after you save it, then you can search it and ask about it.'}</p>
 
         <div className="mt-6 border-y border-rule py-5" aria-busy={extracting || undefined}>
           {extracting ? (
@@ -245,10 +260,18 @@ const ShareHandler = () => {
           </FormField>
         )}
 
+        {!success && isPost && (
+          <FormField label="Video" optional htmlFor="share-video" className="mt-5"
+            hint="Download it in Instagram first, then pick the file here. Up to 50 MB.">
+            <input id="share-video" type="file" accept="video/*" className="block w-full text-small text-muted file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-solid file:border-rule-strong file:bg-field file:px-3 file:py-2 file:text-small file:font-medium file:text-ink"
+              onChange={(e) => setVideo(e.target.files[0] || null)} />
+          </FormField>
+        )}
+
         {success && (
           <div className="mt-5 flex items-start gap-2 text-body text-ink" role="status">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
-            <p>Saved. Fuze is reading the page now. Taking you back…</p>
+            <p>Saved. Fuze is reading {isPost ? 'it' : 'the page'} now. Taking you back…</p>
           </div>
         )}
 
