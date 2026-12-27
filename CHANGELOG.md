@@ -5,6 +5,7 @@
 - A saved YouTube video is found by what is said in it, not only by its title. The extension sends the transcript that
   YouTube shows in the browser; for a video up to 90 minutes shared from a phone, one Gemini request makes both notes
   with times and the AI description, or none when someone already had it read. The whole description is stored.
+- Videos saved from a phone can get their transcript too: an option in the extension fetches it while Chrome is open.
 - Live updates no longer stop at 80 open tabs: all tabs of a web process share one Redis connection, and an idle tab
   uses no Redis commands of its own (it used 144 an hour). People who share an address can open more of them.
 - A page that someone else already saved with the same text is not embedded or described by Gemini a second time.

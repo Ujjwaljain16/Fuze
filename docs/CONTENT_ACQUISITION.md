@@ -306,12 +306,18 @@ so a video never takes more of them than any other page (`services/video_reader.
 | Anywhere, at once | Title, channel and the whole description, from the watch page | 0 |
 | The extension | The transcript, which YouTube shows to the user's own browser | 1, for the AI description, as for any page |
 | A phone or the web app, when someone else already had the video read | The notes made then, and their description | 0 |
+| A phone or the web app, with *transcripts for phone saves* on in the extension | The transcript, once Chrome is open | 1, for the AI description |
 | A phone or the web app otherwise | Notes with times and the AI description, from one request with the video's address | 1 |
 
-An owner's note adds one request in the last two rows, because the AI description has to take the note into account.
+An owner's note adds one request where Gemini made the notes, because the AI description has to take the note into account.
 
 - **Why servers don't fetch transcripts:** the caption addresses in the watch page answered with an empty body
   (27 December 2026), and robots.txt forbids them. Fuze does not work around that.
+- **Transcripts for phone saves** (`services/browser_transcripts.py`): off until the user turns it on in the extension's
+  options and grants access to youtube.com. While Chrome is open, the extension asks every half hour for videos without
+  their words, opens up to 3 of them one by one in a muted background tab, and sends each transcript. A new video waits
+  for that, findable by its description and without an AI description, so it is described once. Gemini reads it instead
+  after 12 hours, when the page has no transcript, or at once when the extension has not asked for a day.
 - **The transcript** is one line a minute with its time. Text from a browser is never reused for other people, because
   it could say anything. When it is longer than the prompt, the description is made from parts of all of it.
 - **The notes** are in English for given times from start to end: one a minute for a short video, every 2 minutes for
