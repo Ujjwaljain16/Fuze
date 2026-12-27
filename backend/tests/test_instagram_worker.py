@@ -30,8 +30,11 @@ def queues():
     (None, URL, 'default'), ('false', URL, 'default'), ('true', URL, 'instagram'), ('true', SHARE_LINK, 'instagram'),
     ('true', APP_LINK, 'instagram'), ('true', 'https://www.instagram.com/share/', 'default'),
     ('true', PAGE, 'default'), ('true', 'https://www.instagram.com/someone/', 'default'),
+    ('true', 'https://huggingface.co/BAAI/bge-small-en-v1.5', 'instagram'), ('true', 'https://hf.co/papers/2310.06825', 'instagram'),
+    ('false', 'https://huggingface.co/blog/open-r1', 'default'), ('true', 'https://discuss.huggingface.co/latest', 'default'),
+    ('true', 'https://huggingface.co.example.com/a', 'default'),
 ])
-def test_only_instagram_posts_go_to_the_other_worker_and_only_when_there_is_one(monkeypatch, queues, setting, url, queue):
+def test_only_pages_this_host_cannot_reach_go_to_the_other_worker_and_only_when_there_is_one(monkeypatch, queues, setting, url, queue):
     monkeypatch.delenv('INSTAGRAM_OWN_WORKER', raising=False)
     if setting:
         monkeypatch.setenv('INSTAGRAM_OWN_WORKER', setting)
