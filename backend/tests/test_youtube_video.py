@@ -46,6 +46,13 @@ def youtube():
 
 
 @pytest.fixture(autouse=True)
+def no_browser_around():
+    """Redis is shared with the other tests, and one of them may have asked as a browser does."""
+    with patch('services.browser_transcripts._redis', return_value=None):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def forget_videos(app):
     """One test's notes would be reused by the next."""
     yield
