@@ -11,6 +11,7 @@ to treat as data, and the answer's citations are checked against the passages ac
 passage (or the model) cannot point the user at a source that was not provided.
 """
 
+import os
 import re
 import secrets
 from dataclasses import dataclass
@@ -213,8 +214,8 @@ def parse_answer(raw: str, passages: List[Passage]) -> Tuple[str, List[Dict[str,
 
 # ------------------------------------------------------------------ the request
 
-def google_quota_message(seconds: int) -> str:
-    """Say it is Google's quota on the user's key (not a Fuze limit) and when it clears."""
+def google_quota_message(seconds: int, key: Optional[str] = None) -> str:
+    """Say it is Google's quota on the key that was used (not a Fuze limit) and when it clears."""
     if seconds >= 3600:
         hours, minutes = divmod(seconds // 60, 60)
         wait = f"{hours} h {minutes} min" if minutes else f"{hours} h"
@@ -228,6 +229,9 @@ def google_quota_message(seconds: int) -> str:
         # over its limit) is the server's problem and the user's key would not help.
         return (f"The AI service this server uses is unavailable right now (its account is out of credit or over "
                 f"its limit). This is not your key. It will be tried again in about {wait}.")
+    if key and key == os.environ.get('GEMINI_API_KEY'):
+        return (f"The AI key that Fuze shares between users has reached its limit with Google. It should clear in about "
+                f"{wait}. To ask right away, add your own Gemini API key in Settings.")
     return (f"Google says the quota for your Gemini API key is used up (free-tier keys allow only a small number of "
             f"requests per day). It should clear in about {wait}. Fuze's own limits are not the cause; you can also "
             f"use another key or enable billing on this one in Google AI Studio.")
@@ -254,7 +258,7 @@ def answer_question(user_id: int, question: str, limit: int = DEFAULT_PASSAGES) 
         if not api_keys.has_gemini_allowance(user_id):
             google_wait = gemini_quota.cooldown_seconds(user_key)
             if google_wait > 0:
-                raise AskError(429, "gemini_quota_exceeded", google_quota_message(google_wait), retry_after=google_wait)
+                raise AskError(429, "gemini_quota_exceeded", google_quota_message(google_wait, user_key), retry_after=google_wait)
             raise AskError(429, "gemini_quota_exceeded",
                            "You've reached your AI usage limit for now. Try again later, or add your own "
                            "Gemini API key in Settings.", retry_after=60)
@@ -292,7 +296,7 @@ def answer_question(user_id: int, question: str, limit: int = DEFAULT_PASSAGES) 
     if not raw:
         google_wait = gemini_quota.cooldown_seconds(key)  # set by the call itself when Google answered 429
         if google_wait > 0:
-            raise AskError(429, "gemini_quota_exceeded", google_quota_message(google_wait), retry_after=google_wait)
+            raise AskError(429, "gemini_quota_exceeded", google_quota_message(google_wait, key), retry_after=google_wait)
         raise AskError(503, "generation_failed", "The AI couldn't answer right now. Please try again shortly.")
 
     answer, citations = parse_answer(raw, passages)

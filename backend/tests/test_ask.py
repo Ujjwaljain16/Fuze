@@ -398,3 +398,10 @@ def test_with_a_provider_and_no_own_key_the_provider_answers(app, client, test_u
     with _embeddings(), _access(key='k-provider'),          patch('services.multi_user_api_manager.get_own_api_key', return_value=None):
         res = _ask(client, auth_headers)
     assert res.status_code == 200 and gemini.keys == ['k-provider'] and gemini.providers == [None]
+
+
+def test_the_shared_keys_quota_is_not_called_the_users(monkeypatch):
+    from services.ask_service import google_quota_message
+    monkeypatch.setenv('GEMINI_API_KEY', 'system-key')
+    assert 'shares between users' in google_quota_message(900, 'system-key')
+    assert 'your Gemini API key' in google_quota_message(900, 'their-own-key')
