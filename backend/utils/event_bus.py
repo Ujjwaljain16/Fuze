@@ -6,6 +6,7 @@ event translation, and Last-Event-ID replay for real-time SSE consumers.
 
 import json
 import re
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple
@@ -15,6 +16,8 @@ logger = get_logger(__name__)
 
 STREAM_MAX_LEN = 10000
 STREAM_TTL_SECONDS = 24 * 3600  # only replayed to a browser that lost its connection for a while
+EXPIRY_REFRESH_SECONDS = 3600
+_expiry_set: Dict[int, float] = {}  # when this process last renewed each user's stream
 
 def generate_event_id() -> str:
     """Generate a globally unique, time-ordered event ID."""
@@ -105,7 +108,9 @@ def publish_pipeline_event(
                     maxlen=STREAM_MAX_LEN,
                     approximate=True
                 )
-                pipe.expire(user_stream_key, STREAM_TTL_SECONDS)
+                if time.monotonic() - _expiry_set.get(user_id, -STREAM_TTL_SECONDS) > EXPIRY_REFRESH_SECONDS:
+                    pipe.expire(user_stream_key, STREAM_TTL_SECONDS)
+                    _expiry_set[user_id] = time.monotonic()
                 pipe.execute()
         except Exception as redis_err:
             logger.warning(f"redis_stream_xadd_failed: {redis_err}", extra={"event_id": event_id})

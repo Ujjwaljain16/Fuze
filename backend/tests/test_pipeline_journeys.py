@@ -216,6 +216,7 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
 
 def test_import_during_redis_outage_self_heals_after_reconcile(app, client, test_user, auth_headers,
                                                                topic_embeddings, stub_analysis, monkeypatch):
+    from models import SavedContent, db
     from services import pipeline_reconciler
     tag = uuid.uuid4().hex[:8]
     urls = [f'https://import-{tag}.example.com/article/{i}' for i in range(20)]
@@ -245,8 +246,12 @@ def test_import_during_redis_outage_self_heals_after_reconcile(app, client, test
             # Nothing left to do: every counter is zero, whatever passes the reconciler grows.
             assert not any(pipeline_reconciler.reconcile().values())
 
-    # 2. Redis is back. The next reconciler pass after the stale window re-enqueues every row.
+    # 2. Redis is back, but no import worker takes the rows. After a day the reconciler enqueues every one.
     monkeypatch.setattr(pipeline_reconciler, 'BATCH_LIMIT', 10_000)  # other tests' rows may share this DB
+    with app.app_context():
+        db.session.query(SavedContent).filter_by(user_id=test_user['id']).update(
+            {SavedContent.import_queued_at: datetime.utcnow() - timedelta(days=2)})
+        db.session.commit()
     later = datetime.utcnow() + timedelta(minutes=20)
     fake_redis = _FakeRedis()
     patches = [patch.object(pipeline_reconciler, '_redis', return_value=fake_redis)] + worker.queue_patches()
