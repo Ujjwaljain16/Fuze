@@ -89,7 +89,7 @@ Documented, keyless endpoints only:
 | Stack Exchange | API 2.3 | Question and top 3 answers |
 | dev.to | Forem API | Article markdown |
 | Hacker News | Firebase API | Item text; follows link posts to the article |
-| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The description comes from the watch page's JSON-LD `VideoObject` or its description meta tag, and the length from its meta tag, only if robots.txt allows `/watch` (it does today). Then [the video itself](#youtube-videos) |
+| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The whole description and the length come from the player data in the watch page, only if robots.txt allows `/watch` (it does today). Then [the video itself](#youtube-videos) |
 | Reddit | `<post>.json` | Post text, top comments, link-post target |
 | Reddit (fallback) | `reddit.com/oembed` | Title, author, subreddit. Reddit has answered unauthenticated `.json` with 403 since mid-2026 (confirmed by the smoke run) |
 | Medium | `medium.com/feed/@user`, `/feed/<publication>` | Full HTML of the author's or publication's latest stories. Older stories fall through |
@@ -298,20 +298,33 @@ video, which can both be added on the share page.
 
 ### YouTube videos
 
-After storing a video's description, the job asks Gemini what is said and shown in it (`services/video_reader.py`), on
-the user's own key when they have one. Gemini gets the address and fetches the video itself, so Fuze downloads nothing.
-Google calls this a free preview and allows 8 hours of video a day on the free plan; both may change.
+What is said in a video comes from the cheapest source that has it. A free Gemini key may have only 20 requests a day,
+so a video never takes more of them than any other page (`services/video_reader.py`).
 
-- **Up to 3 minutes** (a Short): read like a Reel, with the speech word for word. If Gemini refuses that, notes.
-- **Longer:** notes in English for given times from start to end: one a minute for a short video, every 2 minutes for
-  an hour, at most 40. Told only how many to write, Gemini gave 17 to 35 for the same hour and skipped parts.
-  Not a transcript: asked for every word of a published talk, Gemini refuses, or returns a fragment without saying so.
-  An hour took under 20 seconds and 137,000 input tokens. Over 20 minutes it looks at one picture every 5 seconds, not one a second.
-- **Over 3 hours,** or not public: title and description only (`video_read` is `too_long` or `not_public`).
-- **Imported bookmarks** keep title and description: every video costs a Gemini request, and an import could use up
-  the user's day. Saving the link again has it read.
+| Saved from | What is stored | Gemini requests |
+| --- | --- | --- |
+| Anywhere, at once | Title, channel and the whole description, from the watch page | 0 |
+| The extension | The transcript, which YouTube shows to the user's own browser | 1, for the AI description, as for any page |
+| A phone or the web app, when someone else already had the video read | The notes made then, and their description | 0 |
+| A phone or the web app otherwise | Notes with times and the AI description, from one request with the video's address | 1 |
+
+An owner's note adds one request in the last two rows, because the AI description has to take the note into account.
+
+- **Why servers don't fetch transcripts:** the caption addresses in the watch page answered with an empty body
+  (27 December 2026), and robots.txt forbids them. Fuze does not work around that.
+- **The transcript** is one line a minute with its time. Text from a browser is never reused for other people, because
+  it could say anything. When it is longer than the prompt, the description is made from parts of all of it.
+- **The notes** are in English for given times from start to end: one a minute for a short video, every 2 minutes for
+  an hour, at most 40. Told only how many to write, Gemini gave 17 to 35 for the same hour and skipped parts. They are
+  not a transcript: asked for every word of a published talk, Gemini refuses, or returns a fragment without saying so.
+- **Cost of the notes:** an hour took about 20 seconds and 137,000 input tokens. Over 20 minutes Gemini looks at one
+  picture every 5 seconds, not one a second. Google calls YouTube addresses in Gemini a free preview, up to 8 hours of
+  video a day on the free plan; both may change.
+- **Title and description only:** videos over 90 minutes (more than a free key may send in a minute), live streams, and
+  videos that are not public. `video_read` is `too_long`, `length_unknown` or `not_public`.
+- **Imported bookmarks** keep title and description, or an import could use up the user's day. Saving the link again
+  has the video read.
 - **Out of quota or Gemini down:** tried again as for Reels, above.
-- **Saved from the extension:** read in the same way; the captured page is mostly comments and menus.
 
 The hosted Space gets no answer from YouTube either (27 December 2026: the oEmbed address and a watch page both timed
 out), so YouTube links go to the worker on the other host as well.
