@@ -253,14 +253,9 @@ def _run_analysis_pass(fake, now, allowance=True):
          patch('services.pipeline_orchestrator.PipelineOrchestrator.enqueue_embedding', return_value=True), \
          patch('services.task_queue.get_queue', return_value=queue), \
          patch('services.multi_user_api_manager.has_gemini_allowance', return_value=allowance), \
-         patch('services.task_queue.enqueue_unique', return_value=MagicMock()) as enqueue:
+         patch.object(pipeline_reconciler, 'add_description') as describe:
         counts = pipeline_reconciler.reconcile(now)
-    analysed = set()
-    for call in enqueue.call_args_list:
-        assert call.args[1] == pipeline_reconciler.ANALYSIS_TASK
-        assert call.args[2] == f"analyze_bookmark_{call.kwargs['kwargs']['bookmark_id']}"
-        analysed.add(call.kwargs['kwargs']['bookmark_id'])
-    return counts, analysed
+    return counts, {call.args[0] for call in describe.call_args_list}
 
 
 def test_reconciler_retries_failed_and_deferred_analyses(app, test_user):

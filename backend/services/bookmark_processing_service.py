@@ -18,7 +18,7 @@ from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
-from services.page_queue import importing
+from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
@@ -711,27 +711,15 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
     except Exception as cache_err:
         logger.warning("bg_embedding_cache_invalidation_warning", extra={"bookmark_id": bookmark_id, "error": str(cache_err)})
 
-    # AI analysis is its own job on the default queue. Run inline it held this worker for the whole
-    # Gemini call (30 s or more, or all of its retries) while the next bookmarks waited to be
-    # embedded, and a slow or failing Gemini slowed search for everything imported after it.
-    # If the enqueue fails the bookmark stays PENDING and the reconciler enqueues it.
+    # Not written here: the next bookmarks would wait to become searchable for as long as Gemini takes.
     if has_content and is_embedded and not described:
-        try:
-            from services.pipeline_reconciler import ANALYSIS_TASK, analysis_job_id
-            from services.task_queue import enqueue_unique, get_queue
-            queue = get_queue('default')
-            if queue is not None:
-                enqueue_unique(queue, ANALYSIS_TASK, analysis_job_id(bookmark_id),
-                               kwargs={'bookmark_id': bookmark_id, 'user_id': user_id}, job_timeout=300)
-        except Exception as e:
-            logger.error("bg_embedding_analysis_trigger_failed", extra={"bookmark_id": bookmark_id, "error": str(e)})
+        add_description(bookmark_id)
 
 
 def analyze_bookmark_task(bookmark_id: int, user_id: int):
     """
-    RQ task: run the AI analysis for one bookmark. The pipeline reconciler enqueues it for
-    bookmarks whose analysis failed, was rate limited, or was deferred for lack of Gemini allowance.
+    Run the AI analysis for one bookmark that waited for it in services/page_queue.py.
     """
     from services.background_analysis_service import analyze_content
-    logger.info("bg_analysis_retry_task_started", extra={"bookmark_id": bookmark_id, "user_id": user_id})
+    logger.info("bg_analysis_task_started", extra={"bookmark_id": bookmark_id, "user_id": user_id})
     analyze_content(bookmark_id, user_id)

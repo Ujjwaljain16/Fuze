@@ -357,15 +357,16 @@ def waiting_reel(app, user_id, outcome, tries=0, hours_ago=2.0, **fields):
 def reconcile(app, allowed=True):
     """One pass; returns (the ids whose video was queued, the ids whose analysis was queued, the counts)."""
     from services import pipeline_reconciler as pr
-    queued = []
+    queued, described = [], []
     with app.app_context(), patch.object(pr, '_redis') as redis, patch.object(pr, 'move_due_retries', return_value=0), \
             patch('services.task_queue.get_queue') as queue, patch('services.task_queue.is_job_active', return_value=False), \
-            patch('services.task_queue.enqueue_unique', side_effect=lambda q, task, *a, **k: queued.append((task, k['kwargs']['bookmark_id'])) or True), \
+            patch('services.task_queue.enqueue_unique', side_effect=lambda q, task, *a, **k: queued.append(k['kwargs']['bookmark_id']) or True), \
+            patch.object(pr, 'add_description', side_effect=described.append), \
             patch('services.multi_user_api_manager.has_gemini_allowance', return_value=allowed):
         redis.return_value.mget.side_effect = lambda keys: [None] * len(keys)
         queue.return_value.__len__.return_value = 0
         counts = pr.reconcile()
-    return [i for t, i in queued if t == pr.VIDEO_TASK], [i for t, i in queued if t == pr.ANALYSIS_TASK], counts
+    return queued, described, counts
 
 
 def test_a_video_is_read_again_once_quota_is_back_and_described_only_then(app, test_user):

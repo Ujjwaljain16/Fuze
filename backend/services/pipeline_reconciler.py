@@ -11,7 +11,7 @@ never runs the work twice.
   scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up
   fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed),
                                          backing off to once a day while it keeps failing
-  embedded, analysis PENDING/FAILED   -> enqueue the analysis, backing off 1h, 6h, 24h between
+  embedded, analysis PENDING/FAILED   -> queue the analysis, backing off 1h, 6h, 24h between
                                          tries, only while the user has Gemini allowance left
   Reel stored without its video       -> read the video once the user has allowance again
                                          (services/video_reader.py says which outcomes and when)
@@ -28,7 +28,7 @@ from typing import AbstractSet, Dict, Optional, Set
 from sqlalchemy import delete, or_, select
 
 from core.logging_config import get_logger
-from services.page_queue import given_up_on, hand_over
+from services.page_queue import add_description, given_up_on, hand_over
 
 logger = get_logger(__name__)
 
@@ -44,7 +44,6 @@ _ATTEMPTS_KEY = "fuze:pipeline_reconciler:fetch_attempts:{}"
 DEFAULT_EVENT_RETENTION_DAYS = 30
 EVENT_RETENTION_BATCH = 5000
 _RETENTION_KEY = "fuze:bookmark_events_retention:{}"
-ANALYSIS_TASK = "services.bookmark_processing_service.analyze_bookmark_task"
 VIDEO_TASK = "services.bookmark_processing_service.retry_reel_video_task"
 VIDEO_RETRY_DAYS = 30  # after that a Reel keeps its caption alone, unless its owner adds the video
 ANALYSIS_RETRY_BACKOFF = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]  # wait after try n
@@ -250,10 +249,6 @@ def _count_embedding_try(redis_conn, bookmark_id: int, tried: Optional[tuple], n
                    ex=int(timedelta(days=30).total_seconds()))
 
 
-def analysis_job_id(bookmark_id: int) -> str:
-    return f"analyze_bookmark_{bookmark_id}"
-
-
 def _analysis_state_many(redis_conn, bookmark_ids) -> Dict[int, tuple]:
     """(attempts, last try) for many bookmarks in ONE Redis command."""
     ids = list(bookmark_ids)
@@ -346,36 +341,27 @@ def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]
 def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str, int],
                     skip: AbstractSet[int] = frozenset()) -> None:
     """
-    Re-enqueue analysis for bookmarks that are embedded and have text or a note but no analysis: it failed,
+    Queue again the analysis of bookmarks that are embedded and have text or a note but no analysis: it failed,
     hit a rate limit, or was deferred because the user's daily share of the system Gemini key ran
     out. Newest first, so tries that gave up sink below fresh work instead of filling the window.
     """
     from models import SavedContent, db
     from services.multi_user_api_manager import has_gemini_allowance
-    from services.pipeline_orchestrator import MAX_QUEUE_BACKLOG
-    from services.task_queue import enqueue_unique, get_queue, is_job_active
 
     candidates = (db.session.query(SavedContent.id, SavedContent.user_id)
                   .filter(SavedContent.embedding_status == 'SUCCESS',
                           or_(SavedContent.extracted_text != '', SavedContent.notes != ''),
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
+                          SavedContent.import_queued_at.is_(None),  # not waiting already
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
                   .order_by(SavedContent.saved_at.desc())
                   .limit(CANDIDATE_WINDOW).all())
     if not candidates:
         return
-    queue = get_queue()
-    try:
-        backed_up = queue is not None and len(queue) >= MAX_QUEUE_BACKLOG
-    except Exception:
-        backed_up = False
-    if queue is None or backed_up:
-        counts["deferred"] += len(candidates)
-        return
 
     # Every candidate used to cost four Redis commands each pass (about 450 a pass with a backlog and the
     # Gemini key out of quota, over 100,000 a day). Now: one command for all their counters, and a command
-    # about a job or a user only for a candidate that is actually due.
+    # about a user only for one with a candidate that is actually due.
     state = _analysis_state_many(redis_conn, [c[0] for c in candidates])
     allowance: Dict[int, bool] = {}
     per_user: Dict[int, int] = {}
@@ -395,13 +381,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
         if not allowance[user_id]:
             counts["deferred"] += 1  # not a try: the allowance comes back tomorrow
             continue
-        if is_job_active(analysis_job_id(bookmark_id), redis_conn):
-            continue  # already queued or running: waiting is not a failed try
-        job = enqueue_unique(queue, ANALYSIS_TASK, analysis_job_id(bookmark_id),
-                             kwargs={'bookmark_id': bookmark_id, 'user_id': user_id}, job_timeout=300)
-        if job is None:
-            counts["deferred"] += 1
-            continue
+        add_description(bookmark_id)
         _count_analysis_attempt(redis_conn, bookmark_id, now)
         per_user[user_id] = per_user.get(user_id, 0) + 1
         counts["analysis_requeued"] += 1

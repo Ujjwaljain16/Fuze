@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetches and indexes saved pages (services/page_queue.py). Run by supervisord, which starts it again when it exits."""
+"""Fetches, indexes and describes saved pages (services/page_queue.py). Run by supervisord, which starts it again when it exits."""
 import os
 import signal
 import sys
@@ -12,6 +12,9 @@ if backend_dir not in sys.path:
 from core.logging_config import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
+
+# How long to wait at exit for the description being written; one cut short is queued again by the reconciler.
+DESCRIPTION_SECONDS = 45
 
 
 def main() -> None:
@@ -31,9 +34,14 @@ def main() -> None:
     from utils.embedding_utils import get_embedding_model
     get_embedding_model()
 
-    from services.page_queue import run
+    from services.page_queue import describe, run
+    descriptions = threading.Thread(target=describe, args=(app, stop), name='descriptions', daemon=True)
+    descriptions.start()
     logger.info("page_worker_listening")
-    logger.info("page_worker_exiting", extra={"processed": run(app, stop)})
+    processed = run(app, stop)
+    stop.set()
+    descriptions.join(timeout=DESCRIPTION_SECONDS)
+    logger.info("page_worker_exiting", extra={"processed": processed})
 
 
 if __name__ == '__main__':

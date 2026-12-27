@@ -254,9 +254,9 @@ quota). Now:
   | | Before | Now |
   |---|---|---|
   | Import: fetch and index one bookmark (1,000 more waiting before) | 150 | 6 |
-  | Single save: the request, fetch, index and AI description (300 other keys) | 229 | 73 |
+  | Single save: the request, fetch, index and AI description (300 other keys) | 229 | 29 |
 
-  54 of the 73 are the AI description, which is still an RQ job.
+  About 14 of the 29 are the AI description. As an RQ job it took 54.
 - Rate limits are counted in memory. In Redis they cost four commands on every request, so listing bookmarks took 7
   and now takes 3.
 
