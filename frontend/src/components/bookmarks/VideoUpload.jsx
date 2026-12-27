@@ -1,16 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import api from '../../services/api'
-
-const MAX_MB = 50
-
-const problemWith = (error) => {
-  const status = error.response?.status
-  if (error.response?.data?.error === 'ai_quota_used_up') return error.response.data.message
-  if (status === 413) return `That video is larger than ${MAX_MB} MB.`
-  if (status === 415) return "That file isn't a video Fuze can read. Use an MP4, MOV or WebM file."
-  if (status === 429) return 'That was a lot of videos in one hour. Try again later.'
-  return "Couldn't send the video. Try again."
-}
+import { sendVideo } from './sendVideo'
 
 /** Picks a Reel's video file and sends it to be read, for when Fuze could not get it from Instagram itself. */
 export default function VideoUpload({ bookmark, onDone }) {
@@ -30,23 +19,11 @@ export default function VideoUpload({ bookmark, onDone }) {
     const file = e.target.files[0]
     if (!file) return
     e.target.value = '' // or picking the same file again after a failure counts as "cancel", not as a change
-    if (file.size > MAX_MB * 1024 * 1024) {
-      setProblem(problemWith({ response: { status: 413 } }))
-      return
-    }
     setProblem('')
     setState('sending')
-    try {
-      await api.put(`/api/bookmarks/${bookmark.id}/video`, file, {
-        headers: { 'Content-Type': file.type || 'video/mp4' },
-        timeout: 5 * 60 * 1000,
-      })
-      setState('sent')
-    } catch (error) {
-      console.error('Error sending the video:', error)
-      setProblem(problemWith(error))
-      setState('choosing')
-    }
+    const failed = await sendVideo(bookmark.id, file)
+    setProblem(failed)
+    setState(failed ? 'choosing' : 'sent')
   }
 
   return (

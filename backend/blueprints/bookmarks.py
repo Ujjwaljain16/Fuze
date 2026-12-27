@@ -589,7 +589,13 @@ def extract_url_content():
     
     if (invalid := url_error(url)):
         return invalid
-    
+
+    if is_instagram_post(url):
+        # Only the job that reads a saved post asks Instagram: a preview would spend one more of the few requests it
+        # allows, or wait ten seconds for a host that Instagram does not answer.
+        return jsonify({'title': '', 'description': '', 'url': url, 'success': False,
+                        'message': 'Fuze reads and names Instagram posts after you save them'}), 200
+
     try:
         scraped = scrape_url_summary(url)
         extracted_text = scraped.get('content', '')

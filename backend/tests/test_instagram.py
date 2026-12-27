@@ -458,3 +458,15 @@ def test_the_extension_does_not_replace_a_reel_that_was_read(app, client, auth_h
     fetch_page.assert_not_called()
     with app.app_context():
         assert 'use git switch' in db.session.get(SavedContent, bookmark_id).extracted_text
+
+
+@pytest.mark.parametrize('sent,kept', [
+    ('Instagram', 'Instagram Reel: 3 git commands'), ('Untitled', 'Instagram Reel: 3 git commands'),
+    ('My own title', 'My own title')])
+def test_saving_a_page_again_keeps_its_title_when_the_new_one_says_nothing(app, client, auth_headers, test_user, sent, kept):
+    from models import SavedContent, db
+    bookmark_id = add_bookmark(app, test_user['id'], title='Instagram Reel: 3 git commands')
+    with patch('services.task_queue.process_bookmark_content_async'):
+        client.post('/api/bookmarks', json={'url': URL, 'title': sent}, headers=auth_headers)
+    with app.app_context():
+        assert db.session.get(SavedContent, bookmark_id).title == kept

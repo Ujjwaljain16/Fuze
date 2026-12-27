@@ -27,7 +27,7 @@ if backend_dir not in sys.path:
 if parent_dir not in sys.path:
     sys.path.insert(0, parent_dir)
 
-ALLOWED_QUEUES = {'default', 'high', 'low', 'background_analysis', 'recommendations'}
+ALLOWED_QUEUES = {'default', 'high', 'low', 'background_analysis', 'recommendations', 'instagram'}
 
 # Redis is metered (Upstash's free plan allows 500,000 commands a month), so an idle worker must stay quiet.
 # RQ's own scheduler woke every second to look for due retries: two commands a second, all day, per worker,
@@ -106,15 +106,17 @@ def run_single_worker(args, worker_index: int = 1):
     # Load the embedding model once in this parent process. RQ forks a work horse per job, and
     # each fork shares the loaded model copy-on-write instead of loading ~130 MB again.
     # One torch thread per worker: the host has 2 vCPUs shared with the web workers.
-    try:
-        import torch
-        torch.set_num_threads(1)
-        from utils.embedding_utils import get_embedding_model
-        get_embedding_model()
-        logger.info("worker_embedding_model_preloaded", worker_name=worker_name)
-    except Exception as e:
-        # Jobs that need embeddings will fail and be retried; fetch-only work can still run.
-        logger.error("worker_embedding_model_preload_failed", error=str(e))
+    # The Instagram worker embeds nothing, so a small host is enough for it.
+    if args.queue != 'instagram':
+        try:
+            import torch
+            torch.set_num_threads(1)
+            from utils.embedding_utils import get_embedding_model
+            get_embedding_model()
+            logger.info("worker_embedding_model_preloaded", worker_name=worker_name)
+        except Exception as e:
+            # Jobs that need embeddings will fail and be retried; fetch-only work can still run.
+            logger.error("worker_embedding_model_preload_failed", error=str(e))
 
     # The default-queue worker also runs the pipeline reconciler: a periodic pass that
     # re-enqueues bookmarks whose fetch or embedding was lost or deferred, and that puts retries whose

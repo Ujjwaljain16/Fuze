@@ -8,7 +8,7 @@ from core import cache_keys
 from core.logging_config import get_logger
 from models import SavedContent
 from services import task_queue
-from services.bookmark_processing_service import truncate_title
+from services.bookmark_processing_service import needs_title, truncate_title
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
 from services.captured_content import CAPTURE_STRATEGY, capture_replaces, store_captured_document
@@ -46,7 +46,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
             service = BookmarkService(uow)
             bookmark, duplicate_type = service.find_saved_page(user_id, url)
             if bookmark:
-                if title:
+                if title and not needs_title(title):
                     bookmark.title = truncate_title(title)
                 if notes:
                     note_changed = service.set_notes(bookmark, notes)

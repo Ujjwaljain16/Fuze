@@ -86,7 +86,7 @@ def _fetch_attempts_many(redis_conn, bookmark_ids) -> Dict[int, int]:
     return {i: int(v or 0) for i, v in zip(ids, values)}
 
 
-def move_due_retries(redis_conn, queue_names=("default", "high")) -> int:
+def move_due_retries(redis_conn, queue_names=("default", "high", "instagram")) -> int:
     """Put retries whose wait is over back on their queues; returns how many.
 
     RQ normally does this in a scheduler that wakes every second. That is two Redis commands a second, all
@@ -300,7 +300,7 @@ def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]
     from models import BookmarkMetadata, SavedContent, db
     from scrapers.instagram import STRATEGY
     from services.multi_user_api_manager import has_gemini_allowance
-    from services.task_queue import enqueue_unique, get_queue, is_job_active
+    from services.task_queue import INSTAGRAM_QUEUE, enqueue_unique, get_queue, instagram_has_own_worker, is_job_active
     from services.video_reader import MAY_PASS, OUT_OF_QUOTA, retry_due
 
     waiting = (db.session.query(SavedContent.id, SavedContent.user_id, BookmarkMetadata.jsonb_payload)
@@ -312,7 +312,7 @@ def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]
                .limit(CANDIDATE_WINDOW).all())
     due = [(bookmark_id, user_id) for bookmark_id, user_id, record in waiting if retry_due(record, now)]
     being_read: Set[int] = set()
-    queue = get_queue() if due else None
+    queue = get_queue(INSTAGRAM_QUEUE if instagram_has_own_worker() else 'default') if due else None
     if queue is None:
         return being_read
     allowance: Dict[int, bool] = {}

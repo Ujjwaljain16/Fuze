@@ -285,8 +285,15 @@ off. A refusal is never answered with a login, a proxy or a browser identity.
   note. A note (`PUT /api/bookmarks/<id>/notes`) is indexed at once and is enough for a profile, also for a page that
   could not be read at all.
 
-It was checked from a home connection. Whether Instagram answers the hosted Space's address the same way is not known
-until the first Reels are saved there.
+- **Previews ask Instagram nothing:** the share page and "Fill in from page" leave the title to the job that reads the
+  post after it is saved.
+
+**The hosted Space can't reach Instagram.** On 27 December 2026 three requests from it opened a connection and got no
+answer within 10 seconds, and a Facebook page was the same, while python.org worked. The same request was answered
+in under a second from a home connection and from a GitHub Actions runner, so data centres are not refused as such;
+who drops the traffic is not known. Until a worker on another host does the reading (`INSTAGRAM_OWN_WORKER`,
+[deploy/README.md](../deploy/README.md#instagram-worker-on-its-own-host)), Reels saved there need a note or their
+video, which can both be added on the share page.
 
 **Other ways in, which need no exception.** Save the post from the extension while you are looking at it: it sends
 the text your own browser has rendered, signed in, and a page that publishes its item as structured data is sent as
