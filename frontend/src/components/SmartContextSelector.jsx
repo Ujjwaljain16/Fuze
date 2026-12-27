@@ -28,6 +28,7 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
   const [expandedProjects, setExpandedProjects] = useState(new Set())
   const [expandedTasks, setExpandedTasks] = useState(new Set())
   const [loading, setLoading] = useState(true)
+  const [projectsFailed, setProjectsFailed] = useState(false)
 
   useEffect(() => {
     fetchContextData()
@@ -45,35 +46,23 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
         setLoading(false)
         return
       }
-      let fetchedSuggestedContexts = []
-      let fetchedRecentItems = []
-      let fetchedProjects = []
+      // The suggestions and recent items are optional; the picker works without them.
+      const [suggested, recent, projects] = await Promise.allSettled([
+        api.get('/api/recommendations/suggested-contexts'),
+        api.get('/api/recommendations/recent-contexts'),
+        api.get('/api/projects?include_tasks=true'),
+      ])
+      const suggestedContexts = suggested.value?.data.contexts || []
+      const recentItems = recent.value?.data.recent || []
+      const allProjects = projects.value?.data.projects || []
+      setSuggestedContexts(suggestedContexts)
+      setRecentItems(recentItems)
+      setAllProjects(allProjects)
+      setProjectsFailed(projects.status === 'rejected')
 
-      try {
-        const suggestedRes = await api.get('/api/recommendations/suggested-contexts')
-        if (suggestedRes.data.success) {
-          fetchedSuggestedContexts = suggestedRes.data.contexts || []
-          setSuggestedContexts(fetchedSuggestedContexts)
-        }
-      } catch {
-        // Suggested contexts are optional; the rest of the picker works without them.
+      if ([suggested, recent, projects].every((r) => r.status === 'fulfilled')) {
+        writeContextCache({ suggestedContexts, recentItems, allProjects })
       }
-
-      const recentRes = await api.get('/api/recommendations/recent-contexts')
-      if (recentRes.data.success) {
-        fetchedRecentItems = recentRes.data.recent || []
-        setRecentItems(fetchedRecentItems)
-      }
-
-      const projectsRes = await api.get('/api/projects?include_tasks=true')
-      fetchedProjects = projectsRes.data.projects || []
-      setAllProjects(fetchedProjects)
-
-      writeContextCache({
-        suggestedContexts: fetchedSuggestedContexts,
-        recentItems: fetchedRecentItems,
-        allProjects: fetchedProjects,
-      })
     } catch (error) {
       console.error('Failed to fetch context data:', error)
     } finally {
@@ -196,7 +185,11 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
             )}
 
             <Section title={`Projects (${filteredProjects.length})`}>
-              {allProjects.length === 0 ? (
+              {projectsFailed ? (
+                <p className="text-small text-muted">
+                  Couldn&apos;t load your projects. <button type="button" onClick={fetchContextData} className={cx('rounded-sm text-accent underline', focusRing)}>Try again</button>
+                </p>
+              ) : allProjects.length === 0 ? (
                 <p className="text-small text-muted">
                   No projects yet. <Link to="/projects" onClick={onClose} className={cx('rounded-sm text-accent underline', focusRing)}>Create one</Link>, or use one of the options below.
                 </p>
