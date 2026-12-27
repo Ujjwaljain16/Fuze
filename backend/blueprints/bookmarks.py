@@ -5,7 +5,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import merged_into, scrape_url_summary
-from services import task_queue
+from services import page_queue, task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull
 from services.cache_invalidation_service import cache_invalidator
@@ -273,10 +273,12 @@ def bulk_import_bookmarks():
 
         if new_rows:
             created_ids_urls = _insert_import_rows(new_rows, skip_reasons)
+            with UnitOfWork() as uow:
+                page_queue.wake(uow.session)
             added_count = len(created_ids_urls)
             skipped_count += len(new_rows) - added_count
 
-            # The import worker takes the rest from the database (services/import_queue.py).
+            # The page worker takes the rest from the database (services/page_queue.py).
             elsewhere = [(bm_id, bm_url) for bm_id, bm_url in created_ids_urls
                          if queue_for_page(bm_url) == INSTAGRAM_QUEUE]
             # One Redis transaction for all of them; one at a time only if that fails.

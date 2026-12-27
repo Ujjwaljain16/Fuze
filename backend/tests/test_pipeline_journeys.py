@@ -92,14 +92,22 @@ class _Worker:
         self.fetch_jobs.append((bookmark_id, url, user_id))
         return MagicMock(id=f'bookmark_process_{bookmark_id}')
 
-    def request_embedding(self, bookmark_id, user_id):  # replaces PipelineOrchestrator.request_embedding
+    def enqueue_page(self, bookmark_id, queued_for):  # replaces page_queue.add
+        from models import SavedContent, db
+        page = db.session.query(SavedContent.url, SavedContent.user_id).filter_by(id=bookmark_id).one()
+        if queued_for == 'index':
+            return self.request_embedding(bookmark_id, page.user_id)
+        return bool(self.enqueue_fetch(bookmark_id, *page))
+
+    def request_embedding(self, bookmark_id, user_id):  # replaces PipelineOrchestrator.enqueue_embedding
         self.embedding_jobs.append((bookmark_id, user_id))
         return True
 
     def queue_patches(self):
         worker = self
         return [patch('services.task_queue.enqueue_bookmark_processing', side_effect=self.enqueue_fetch),
-                patch('services.pipeline_orchestrator.PipelineOrchestrator.request_embedding',
+                patch('services.page_queue.add', side_effect=lambda b, kind: worker.enqueue_page(b, kind)),
+                patch('services.pipeline_orchestrator.PipelineOrchestrator.enqueue_embedding',
                       autospec=True, side_effect=lambda _self, b, u: worker.request_embedding(b, u))]
 
     def drain(self, app):
@@ -161,8 +169,7 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
     worker = _Worker(pages, test_user['id'])
 
     # 1. Save through the API; the web tier only enqueues.
-    with patch('services.task_queue.is_rq_available', return_value=True), \
-            patch('services.task_queue.enqueue_bookmark_processing', side_effect=worker.enqueue_fetch):
+    with patch('services.page_queue.add', side_effect=worker.enqueue_page):
         for url in pages:
             resp = client.post('/api/bookmarks', json={'url': url}, headers=auth_headers)
             assert resp.status_code == 201, resp.get_json()
@@ -179,7 +186,7 @@ def test_save_process_embed_then_semantic_search_finds_it(app, client, test_user
         analysis_jobs.append((func, job_id, kwargs))
         return MagicMock(id=job_id)
 
-    patches = worker.queue_patches()[1:] + [
+    patches = worker.queue_patches() + [
         patch('services.task_queue.get_queue', return_value=MagicMock()),
         patch('services.task_queue.enqueue_unique', side_effect=capture_analysis)]
     for p in patches:
@@ -246,7 +253,7 @@ def test_import_during_redis_outage_self_heals_after_reconcile(app, client, test
             # Nothing left to do: every counter is zero, whatever passes the reconciler grows.
             assert not any(pipeline_reconciler.reconcile().values())
 
-    # 2. Redis is back, but no import worker takes the rows. After a day the reconciler enqueues every one.
+    # 2. Redis is back, but no page worker takes the rows. After a day the reconciler enqueues every one.
     monkeypatch.setattr(pipeline_reconciler, 'BATCH_LIMIT', 10_000)  # other tests' rows may share this DB
     with app.app_context():
         db.session.query(SavedContent).filter_by(user_id=test_user['id']).update(

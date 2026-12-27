@@ -3,7 +3,7 @@ Unit & Integration Tests for 5-Stage Content Acquisition Engine & Pipeline Sub-C
 """
 
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from scrapers.models import (
     QualityMetrics, FetchMetadata, RawFetchResult,
     ContentDocument, compute_content_hash
@@ -181,7 +181,8 @@ def test_orchestrator_backpressure():
         bookmark_id=1, user_id=10, url="https://example.com",
         content_hash="abc", quality_score=90, strategy_used="HTTP"
     )
-    result = orchestrator.handle_event(event)
+    with patch('services.page_queue.add', return_value=False):  # RQ is used only when the page queue fails
+        result = orchestrator.handle_event(event)
 
     # Backpressure should defer downstream enqueue
     assert result is False

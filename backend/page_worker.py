@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Processes imported bookmarks (services/import_queue.py). Run by supervisord, which starts it again when it exits."""
+"""Fetches and indexes saved pages (services/page_queue.py). Run by supervisord, which starts it again when it exits."""
 import os
 import signal
 import sys
@@ -17,7 +17,7 @@ logger = get_logger(__name__)
 def main() -> None:
     os.environ.setdefault('FUZE_PROCESS_ROLE', 'worker')  # the small database pool, set before the config is read
     from core.sentry_setup import init_sentry
-    init_sentry(component='import-worker')
+    init_sentry(component='page-worker')
 
     stop = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
@@ -31,9 +31,9 @@ def main() -> None:
     from utils.embedding_utils import get_embedding_model
     get_embedding_model()
 
-    from services.import_queue import run
-    logger.info("import_worker_listening")
-    logger.info("import_worker_exiting", extra={"processed": run(app, stop)})
+    from services.page_queue import run
+    logger.info("page_worker_listening")
+    logger.info("page_worker_exiting", extra={"processed": run(app, stop)})
 
 
 if __name__ == '__main__':

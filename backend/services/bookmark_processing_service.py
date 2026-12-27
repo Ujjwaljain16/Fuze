@@ -18,7 +18,7 @@ from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
-from services.import_queue import importing
+from services.page_queue import importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
@@ -702,7 +702,7 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
             logger.info("bg_profile_reused", extra={"bookmark_id": bookmark_id})
 
     if importing():
-        return  # the import worker clears the caches once for many bookmarks, and the reconciler paces the analyses
+        return  # the page worker clears the caches once for many bookmarks, and the reconciler paces the analyses
 
     # Selective cache invalidation
     try:
