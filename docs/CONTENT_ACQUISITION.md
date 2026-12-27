@@ -229,14 +229,14 @@ headless browser gets fingerprinted. Put a browser tier (STEALTH/DYNAMIC, see
 [`RE_ENABLE_ON_NEW_HOST.md`](RE_ENABLE_ON_NEW_HOST.md)) between HTTP and READER, so the reader only gets what our own
 browser could not render.
 
-## Sites that forbid automated reading, and the LinkedIn exception
+## Sites that forbid automated reading, and the LinkedIn and Instagram exceptions
 
 Some sites tell every crawler to stay out, and Fuze honours that: a robots.txt disallow stops every tier (see Order
 above) and the bookmark is stored as `scrape_status = DISALLOWED` with no page text. LinkedIn is the case that
 matters most to this app, because people save posts from their phone: `linkedin.com/robots.txt` says
 `User-agent: * Disallow: /` (apart from LinkedIn's own bot), and a `lnkd.in` short link redirects to that file.
 
-**The one exception, by the owner's decision.** `scrapers/source_adapters.py` has a LinkedIn adapter that runs with
+**The first exception, by the owner's decision.** `scrapers/source_adapters.py` has a LinkedIn adapter that runs with
 the other adapters, before the robots check. When the user saves a link to a public LinkedIn post (a share from the
 phone to the PWA, a pasted link, an import), it makes **one** GET of that post's public page with an ordinary desktop
 browser identity and reads the post's schema.org JSON-LD (`SocialMediaPosting`: the post text, headline, author and
@@ -249,6 +249,44 @@ as before.
 LinkedIn's terms prohibit automated access, so this is a risk the operator accepts, and it is on by default.
 `LINKEDIN_PUBLIC_FETCH_ENABLED=false` turns it off. It was checked from a home connection; LinkedIn often treats
 datacenter addresses differently, so on the hosted Space it may return nothing, which shows as `DISALLOWED`.
+
+**The second exception: Instagram Reels and posts.** `instagram.com/robots.txt` forbids every crawler as well. When
+the user saves a Reel or a post, the Instagram adapter makes one GET of its embed page (`/p/<code>/embed/captioned/`,
+the page any website may show) with Fuze's own User-Agent, logged out and without cookies, and reads the post's data
+from it. If that page has no data, one GET of the public oEmbed answer gives the caption and author. Profiles,
+stories and hashtag pages are never requested. A post is read at most once a week, except to try its video again; requests are at least 3 seconds
+apart, and three refusals pause all Instagram requests for 4 hours. `INSTAGRAM_PUBLIC_FETCH_ENABLED=false` turns it
+off. A refusal is never answered with a login, a proxy or a browser identity.
+
+- **What is stored** (`scrapers/instagram.py`): the caption, the author, the length and the hashtags as words
+  (`#LearnDocker` becomes "learn docker"; `#viral` and the like are dropped), then what the video says and shows.
+- **The video** (`services/video_reader.py`): when the page links to the video file, the job downloads it once from
+  Instagram's CDN (up to 50 MB and 10 minutes) and asks Gemini, on the user's own key when they have one, for the
+  speech, the text on screen and one sentence on what is seen. The video goes to Google for that and is not kept by
+  Fuze. It costs about 100 input tokens per second of video and counts as one of the user's requests. Not every Reel
+  comes with a video address. `bookmark_metadata` has `has_video_url` and `video_read` (`ok`, or why not: `quota`,
+  `no_key`, `no_video_address`, `download_failed`, ...). The caption is stored before the video is read, so it is
+  safe whatever happens to the video.
+- **A video that could not be read yet** is tried again by the reconciler, for up to 30 days after the save. Out of
+  quota: an hour or more later, once the user has quota again, as often as it takes. The user's key was rejected: once a
+  day, until it is replaced. Gemini or the download failed, or the job was cut off: after 1, 6 and 24 hours, then no more. The address of the video expires within hours, so each try asks Instagram for
+  the post again, with the same spacing and pauses.
+- **Adding the video by hand:** the bookmark list has "Add the video" for Instagram posts
+  (`PUT /api/bookmarks/<id>/video`, the file as the request body). This is the way in when Instagram refuses the
+  server or the post has no public video address: download the Reel in Instagram, then pick the file. It is refused
+  with 429 while the user has no Gemini quota, and tried up to three times when Gemini is down.
+- **Saved from the extension:** the post is read in the same way. What the extension captured (mostly comments and
+  menus) is kept only when the post can't be read, and never replaces one that was.
+- **When it can't be read:** a private or deleted post is `BLOCKED` and not tried again. Anything else is
+  `FAILED_FETCH`, which the reconciler tries again after 1, 6 and 24 hours. The log event is `instagram_read`, with
+  `outcome` `ok`, `gone` or `blocked`.
+- **When the caption says nothing** ("wait for it 😂 #fyp"): no AI profile is made, because the model would invent a
+  subject and the Reel would be recommended for it. `analysis_status` is `SKIPPED` and the bookmark list asks for a
+  note. A note (`PUT /api/bookmarks/<id>/notes`) is indexed at once and is enough for a profile, also for a page that
+  could not be read at all.
+
+It was checked from a home connection. Whether Instagram answers the hosted Space's address the same way is not known
+until the first Reels are saved there.
 
 **Other ways in, which need no exception.** Save the post from the extension while you are looking at it: it sends
 the text your own browser has rendered, signed in, and a page that publishes its item as structured data is sent as

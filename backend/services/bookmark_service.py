@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from models import SavedContent
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
-from utils.urls import normalize_url
+from utils.urls import media_key, normalize_url
 
 
 class BookmarkService:
@@ -39,9 +39,12 @@ class BookmarkService:
         # Stored URLs are kept as the user saved them, so gather the bookmarks on the same
         # host+path and compare canonical forms (this also catches a saved URL that carried tracking params).
         normalized_url = normalize_url(url)
-        parsed = urlparse(normalized_url)
-        page = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-        for bookmark in self.uow.bookmarks.get_variants_of_page(user_id, page):
+        if (media := media_key(url)):
+            candidates = self.uow.bookmarks.get_mentioning(user_id, media[1])
+        else:
+            parsed = urlparse(normalized_url)
+            candidates = self.uow.bookmarks.get_variants_of_page(user_id, f"{parsed.scheme}://{parsed.netloc}{parsed.path}")
+        for bookmark in candidates:
             if normalize_url(bookmark.url) == normalized_url:
                 return bookmark, 'normalized'
         return None, None
@@ -121,6 +124,16 @@ class BookmarkService:
         ))
 
         return bookmark
+
+    def set_notes(self, bookmark: SavedContent, notes: str) -> bool:
+        """Change the owner's note. True when it must be indexed now: the note is part of what search and
+        recommendations read. A page still waiting to be fetched is indexed, with its note, after that."""
+        if (bookmark.notes or '') == notes:
+            return False
+        bookmark.notes = notes
+        bookmark.embedding_status = 'PENDING'
+        bookmark.analysis_status = 'PENDING'
+        return bookmark.scrape_status != 'PENDING'
 
     def delete_bookmark(self, bookmark: SavedContent):
         """Delete a single bookmark and emit BookmarkDeleted event."""

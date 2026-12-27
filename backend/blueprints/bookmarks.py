@@ -6,18 +6,22 @@ from models import SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import scrape_url_summary
 from services import task_queue
-from services.bookmark_saving import save_page
+from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
+from services.multi_user_api_manager import has_gemini_allowance
+from services.video_reader import video_mime
 from uow.unit_of_work import UnitOfWork
 from core import cache_keys
 from utils.redis_utils import redis_cache
 from middleware.rate_limiting import limiter
 from middleware.security_middleware import validate_request_data, sanitize_string, is_web_url
 import logging
+import os
 import re
+import tempfile
 from utils.timefmt import iso_utc
-from utils.urls import MAX_URL_BYTES, normalize_url, url_too_long
+from utils.urls import MAX_URL_BYTES, is_instagram_post, normalize_url, url_too_long
 
 logger = logging.getLogger(__name__)
 
@@ -351,7 +355,9 @@ def list_bookmarks():
             'category': b.category,
             'has_content': bool(b.has_extracted_text),
             # Why there is no text when there is none (e.g. DISALLOWED: the site forbids automated reading)
-            'scrape_status': b.scrape_status
+            'scrape_status': b.scrape_status,
+            # Read, but too little in it to recommend: a line from the owner fixes that
+            'needs_note': b.analysis_status == 'SKIPPED'
         } for b in pagination.items]
         
         total = pagination.total
@@ -372,6 +378,54 @@ def list_bookmarks():
     redis_cache.cache_query_result(cache_key, result, ttl=cache_ttl)
     
     return jsonify(result), 200
+
+@bookmarks_bp.route('/<int:bookmark_id>/notes', methods=['PUT'])
+@jwt_required()
+@validate_request_data(required_fields=['notes'])
+def set_bookmark_notes(bookmark_id):
+    """Replace a bookmark's note. Search and recommendations then use the new one."""
+    notes = json_object()['notes']
+    if not isinstance(notes, str):
+        return error_response('invalid_notes', 'notes must be a string', 400)
+    notes = sanitize_string(notes)
+    if not update_notes(int(get_jwt_identity()), bookmark_id, notes):
+        return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
+    return jsonify({'message': 'Note saved', 'bookmark': {'id': bookmark_id, 'description': notes}}), 200
+
+
+@bookmarks_bp.route('/<int:bookmark_id>/video', methods=['PUT'])
+@limiter.limit("20 per hour")
+@jwt_required()
+def add_bookmark_video(bookmark_id):
+    """Take the video of an Instagram bookmark, as the request body, for when Fuze could not get it itself."""
+    user_id = int(get_jwt_identity())
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        if not bookmark or bookmark.user_id != user_id:
+            return error_response('bookmark_not_found', 'Bookmark not found or unauthorized', 404)
+        if not is_instagram_post(bookmark.url):
+            return error_response('not_an_instagram_post', 'A video can only be added to an Instagram bookmark', 400)
+    if not has_gemini_allowance(user_id):
+        return error_response('ai_quota_used_up', "Your Gemini quota is used up for now, so Fuze can't read the "
+                              'video. Try again later.', 429)
+    start = request.stream.read(12)
+    if video_mime(start) is None:
+        return error_response('not_a_video', 'Send an MP4, MOV or WebM video', 415)
+    handle, path = tempfile.mkstemp(prefix='fuze_video_')
+    queued = False
+    try:
+        with os.fdopen(handle, 'wb') as file:
+            file.write(start)
+            while chunk := request.stream.read(256 * 1024):
+                file.write(chunk)
+        queued = task_queue.enqueue_uploaded_video(bookmark_id, user_id, path) is not None
+    finally:
+        if not queued:
+            os.remove(path)
+    if not queued:
+        return error_response('queue_unavailable', "The video can't be read right now. Try again later.", 503)
+    return jsonify({'message': 'Reading the video'}), 202
+
 
 @bookmarks_bp.route('/<int:bookmark_id>', methods=['DELETE'])
 @jwt_required()

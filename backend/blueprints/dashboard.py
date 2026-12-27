@@ -12,6 +12,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import func, case
 from models import db, User, SavedContent, Project, Task
 from core import cache_keys
+from repositories.bookmark_repository import fully_processed
 from utils.redis_utils import redis_cache
 from core.logging_config import get_logger
 from utils.timefmt import iso_utc
@@ -33,7 +34,7 @@ def pipeline_stage():
     scrape = func.coalesce(SavedContent.scrape_status, 'PENDING')
     no_text = SavedContent.extracted_text.is_(None) | (SavedContent.extracted_text == '')
     return case(
-        (SavedContent.analysis_status == 'SUCCESS', 'analyzed'),
+        (fully_processed(), 'analyzed'),
         (scrape.in_(_UNREADABLE), 'unreadable'),
         (scrape == 'PENDING', 'scraping'),
         (func.coalesce(SavedContent.embedding_status, 'PENDING') != 'SUCCESS', 'embedding'),

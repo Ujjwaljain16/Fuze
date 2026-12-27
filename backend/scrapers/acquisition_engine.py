@@ -90,11 +90,16 @@ class ContentAcquisitionEngine:
     def _acquire_from_source_api(self, url: str, bookmark_id: Optional[int],
                                  _depth: int = 0) -> Optional[ContentDocument]:
         """Use the site's official API when there is one (GitHub, arXiv, Wikipedia, Stack Exchange, ...)."""
-        from scrapers.source_adapters import fetch_from_source
+        from scrapers.source_adapters import SourceUnavailable, fetch_from_source
         from scrapers.models import FetchMetadata, NormalizedMetadata
 
         started = time.time()
-        content = fetch_from_source(url)
+        try:
+            content = fetch_from_source(url)
+        except SourceUnavailable as e:
+            # Not retryable by the job, which would ask again within minutes: the reconciler comes back to a
+            # failed fetch after an hour, then six, then a day.
+            return self._unfetched(url, "blocked" if e.gone else "failed", retryable=False, note=str(e))
         if content is None:
             return None
 

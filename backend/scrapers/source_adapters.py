@@ -5,11 +5,12 @@ and its answers) without layout noise, and it uses documented, rate-limited acce
 
 "Official API" here means a documented public endpoint that needs no key: REST APIs, oEmbed
 (YouTube, Reddit, X), RSS (Medium) and Reddit's .json listings. No scraping tricks: an adapter
-that reads a page at all (YouTube's description) checks robots.txt first. The one exception is
-LinkedIn, below: a documented, switchable decision, not an API.
+that reads a page at all (YouTube's description) checks robots.txt first. The two exceptions are
+LinkedIn and Instagram, below: documented, switchable decisions, not APIs.
 
 Each adapter returns SourceContent or None (unknown URL shape / API error); the caller then
-falls back to the normal HTML pipeline.
+falls back to the normal HTML pipeline. It raises SourceUnavailable when it knows the page can't be read
+and the pipeline couldn't either.
 """
 
 import json
@@ -19,14 +20,16 @@ import threading
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
 from core.logging_config import get_logger
+from scrapers.instagram import InstagramPost, parse_embed_page, parse_oembed, post_text, post_title
 from scrapers.safe_http import SafeResponse, safe_get
+from utils.urls import instagram_code, youtube_id
 
 logger = get_logger(__name__)
 
@@ -48,6 +51,15 @@ class SourceContent:
     raw: Dict = field(default_factory=dict)
     # The item points at an external page that is the real content (e.g. an HN link post).
     follow_url: Optional[str] = None
+
+
+class SourceUnavailable(Exception):
+    """The site was asked and gave no content. gone: private, deleted or not shown to visitors, so asking
+    again won't help; otherwise it may answer later."""
+
+    def __init__(self, reason: str, gone: bool = False):
+        super().__init__(reason)
+        self.gone = gone
 
 
 def _get(url: str, params: Optional[Dict] = None, accept: Optional[str] = None) -> SafeResponse:
@@ -220,23 +232,6 @@ def hackernews(url: str) -> Optional[SourceContent]:
 
 # --- YouTube -----------------------------------------------------------------------------
 
-_YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-
-
-def _youtube_id(url: str) -> Optional[str]:
-    parsed = urlparse(url)
-    host = parsed.netloc.lower().removeprefix("www.")
-    parts = [p for p in parsed.path.split("/") if p]
-    vid = None
-    if host == "youtu.be" and parts:
-        vid = parts[0]
-    elif parsed.path == "/watch":
-        vid = (parse_qs(parsed.query).get("v") or [None])[0]
-    elif len(parts) >= 2 and parts[0] in ("shorts", "live", "embed"):
-        vid = parts[1]
-    return vid if vid and _YT_ID.match(vid) else None
-
-
 def _youtube_page_details(watch_url: str) -> Dict[str, Optional[str]]:
     """Description and upload date from the watch page's JSON-LD (VideoObject), falling back to its
     standard description meta tags. Only when robots.txt allows us the page; never fatal."""
@@ -267,7 +262,7 @@ def _youtube_page_details(watch_url: str) -> Dict[str, Optional[str]]:
 
 
 def youtube(url: str) -> Optional[SourceContent]:
-    vid = _youtube_id(url)
+    vid = youtube_id(url)
     if not vid:
         return None
     watch = f"https://www.youtube.com/watch?v={vid}"
@@ -548,6 +543,106 @@ def linkedin(url: str) -> Optional[SourceContent]:
                          canonical_url=post["canonical"])
 
 
+# --- Instagram: the second deliberate exception -------------------------------------------------
+#
+# instagram.com/robots.txt forbids every crawler too. As with LinkedIn, the owner accepts reading the one public
+# post a user saves: the embed page that any website may show, logged out, without cookies, and under Fuze's own
+# User-Agent (a browser's gets an empty page). Requests are spaced out, a post is read once a week at most, and
+# after a few refusals nothing is asked for hours. Never answer a refusal with a login, a proxy or a browser
+# identity. INSTAGRAM_PUBLIC_FETCH_ENABLED=false turns it off. See docs/CONTENT_ACQUISITION.md.
+
+_INSTAGRAM_MIN_SECONDS_BETWEEN_REQUESTS = 3.0
+_INSTAGRAM_CACHE_SECONDS = 7 * 24 * 3600
+_INSTAGRAM_PAUSE_SECONDS = 4 * 3600
+_instagram_lock = threading.Lock()
+_instagram_last_request = 0.0
+
+
+def instagram_fetch_enabled() -> bool:
+    """INSTAGRAM_PUBLIC_FETCH_ENABLED (default on)."""
+    return os.environ.get("INSTAGRAM_PUBLIC_FETCH_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _instagram_wait_turn(now=time.monotonic, sleep=time.sleep) -> None:
+    global _instagram_last_request
+    with _instagram_lock:
+        wait = _instagram_last_request + _INSTAGRAM_MIN_SECONDS_BETWEEN_REQUESTS - now()
+        if wait > 0:
+            sleep(wait)
+        _instagram_last_request = now()
+
+
+def _instagram_get(url: str, params: Optional[Dict] = None) -> SafeResponse:
+    _instagram_wait_turn()
+    return safe_get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept-Language": "en"},
+                    timeout=TIMEOUT, max_bytes=3 * 1024 * 1024)
+
+
+def _read_instagram_post(code: str) -> InstagramPost:
+    """The post from its embed page, else from the page's oEmbed answer (no video details). One GET, or two."""
+    post_url = f"https://www.instagram.com/p/{code}/"
+    page = _instagram_get(f"{post_url}embed/captioned/")
+    if page.status_code == 429:
+        raise SourceUnavailable("rate limited")
+    post = parse_embed_page(page.text) if page.status_code == 200 else None
+    if post is not None:
+        return post
+    answer = _instagram_get("https://www.instagram.com/api/v1/oembed/", params={"url": post_url})
+    if answer.status_code == 200 and (post := parse_oembed(answer.text)) is not None:
+        logger.warning("instagram_embed_unreadable_used_oembed", extra={"http_status": page.status_code})
+        return post
+    if answer.status_code == 404 or "EmbedBrokenMedia" in page.text:
+        raise SourceUnavailable("no such public post", gone=True)
+    raise SourceUnavailable(f"refused: embed {page.status_code}, oembed {answer.status_code}")
+
+
+def fresh_instagram_video(url: str) -> Optional[str]:
+    """The current address of a post's video, None when it has none: the one in the cached post stops working within
+    hours. SourceUnavailable when Instagram did not tell."""
+    from utils.redis_utils import redis_cache
+    redis_cache.delete_cache(f"instagram_post:{instagram_code(url)}")
+    content = instagram(url)
+    if content is None or content.raw["partial"]:
+        raise SourceUnavailable("no video details")
+    return content.raw["video_url"]
+
+
+def instagram(url: str) -> Optional[SourceContent]:
+    code = instagram_code(url)
+    if code is None or not instagram_fetch_enabled():
+        return None
+    from core.circuit_breaker import RedisCircuitBreaker
+    from core.job_timeout import JobTimeoutException
+    from utils.redis_utils import redis_cache
+
+    cache_key = f"instagram_post:{code}"
+    cached = redis_cache.get_cache(cache_key)  # the share page previews a post right before the job reads it
+    if cached:
+        post = InstagramPost(**cached)
+    else:
+        breaker = RedisCircuitBreaker(name="source_instagram", failure_threshold=3,
+                                      recovery_timeout=_INSTAGRAM_PAUSE_SECONDS, window_seconds=6 * 3600)
+        if not breaker.allow_request():
+            raise SourceUnavailable("pausing after refusals")
+        try:
+            post = _read_instagram_post(code)
+        except JobTimeoutException:
+            breaker.release_probe()
+            raise
+        except (SourceUnavailable, requests.RequestException, ValueError) as e:
+            gone = isinstance(e, SourceUnavailable) and e.gone
+            breaker.record_success() if gone else breaker.record_failure()
+            logger.warning("instagram_read", extra={"outcome": "gone" if gone else "blocked", "error": str(e)})
+            raise e if isinstance(e, SourceUnavailable) else SourceUnavailable(str(e)) from e
+        breaker.record_success()
+        redis_cache.set_cache(cache_key, asdict(post), ttl=3600 if post.partial else _INSTAGRAM_CACHE_SECONDS)
+        logger.info("instagram_read", extra={"outcome": "ok", "kind": post.kind, "has_caption": bool(post.caption),
+                                             "has_video_url": bool(post.video_url)})
+    return SourceContent(source="instagram", title=post_title(post), text=post_text(post), author=post.author,
+                         description=post.caption[:300] or None, canonical_url=f"https://www.instagram.com/p/{code}/",
+                         raw={"code": code, **asdict(post)})
+
+
 # --- dispatch ----------------------------------------------------------------------------
 
 _ADAPTERS: Dict[str, Callable[[str], Optional[SourceContent]]] = {
@@ -562,6 +657,8 @@ _ADAPTERS: Dict[str, Callable[[str], Optional[SourceContent]]] = {
     **{host: twitter for host in _X_HOSTS},
     "linkedin.com": linkedin,
     "lnkd.in": linkedin,
+    "instagram.com": instagram,
+    "m.instagram.com": instagram,
 }
 
 
@@ -581,7 +678,7 @@ def adapter_for(url: str) -> Optional[Callable[[str], Optional[SourceContent]]]:
 
 
 def fetch_from_source(url: str) -> Optional[SourceContent]:
-    """Content via the site's official API, or None to fall back to page extraction."""
+    """Content via the site's official API, or None to fall back to page extraction. SourceUnavailable passes through."""
     adapter = adapter_for(url)
     if adapter is None:
         return None

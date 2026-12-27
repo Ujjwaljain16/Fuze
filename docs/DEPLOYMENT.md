@@ -86,6 +86,7 @@ use, or saved keys can no longer be decrypted.
 | `INTERNAL_HEALTH_TOKEN` | Enables `/api/health/queue` and `/api/health/detailed` (`X-Internal-Token`) |
 | `SENTRY_DSN` | Error tracking; see [OPERATIONS.md](OPERATIONS.md#error-tracking-sentry) |
 | `LINKEDIN_PUBLIC_FETCH_ENABLED` | `false` turns off reading public LinkedIn posts ([CONTENT_ACQUISITION.md](CONTENT_ACQUISITION.md)) |
+| `INSTAGRAM_PUBLIC_FETCH_ENABLED` | `false` turns off reading public Instagram Reels and posts ([CONTENT_ACQUISITION.md](CONTENT_ACQUISITION.md)) |
 
 **Frontend (Vercel):** `VITE_API_URL`, the API's origin (for example `https://ujjwaljain16-fuze-backend.hf.space`).
 It is read at build time, so redeploy after changing it, and make sure that origin is allowed by the CSP's

@@ -60,7 +60,7 @@ describe('loginPathForShare', () => {
 describe('usableTitle', () => {
   it("never lets the server's \"Untitled\" placeholder beat the title the share came with", async () => {
     const { usableTitle } = await import('../../utils/shareRedirect')
-    for (const placeholder of ['Untitled', 'untitled', '  UNTITLED ', '', '   ', null, undefined]) {
+    for (const placeholder of ['Untitled', 'untitled', 'Instagram', '  UNTITLED ', '', '   ', null, undefined]) {
       expect(usableTitle(placeholder), String(placeholder)).toBe('')
     }
     expect(usableTitle('  Amazon OA  ')).toBe('Amazon OA')
@@ -79,4 +79,16 @@ describe('extractUrl', () => {
     ['', ''],
     [null, ''],
   ])('%s', (text, url) => expect(extractUrl(text)).toBe(url))
+})
+
+describe('textWithoutUrl', () => {
+  it.each([
+    ['https://www.instagram.com/reel/DT2e6CADS-D/?igsh=x', ''],
+    ['Try this at work https://example.com/a', 'Try this at work'],
+    ['Try https://example.com/a at work', 'Try at work'],
+    [null, ''],
+  ])('%s', async (text, rest) => {
+    const { textWithoutUrl } = await import('../../utils/shareRedirect')
+    expect(textWithoutUrl(text)).toBe(rest)
+  })
 })

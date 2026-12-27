@@ -130,6 +130,9 @@ const Bookmarks = () => {
     setSemanticNotice('')
   }
 
+  const noteSaved = (id, note) =>
+    setBookmarks((list) => list.map((b) => (b.id === id ? { ...b, description: note, needs_note: false } : b)))
+
   const confirmDelete = async () => {
     const target = pendingDelete
     setDeleting(true)
@@ -307,7 +310,7 @@ const Bookmarks = () => {
             <div className={loading ? 'opacity-60 motion-safe:transition-opacity' : 'motion-safe:transition-opacity'}>
               <List aria-label="Bookmarks">
                 {bookmarks.map((bookmark) => (
-                  <BookmarkRow key={bookmark.id} bookmark={bookmark} onDelete={setPendingDelete} />
+                  <BookmarkRow key={bookmark.id} bookmark={bookmark} onDelete={setPendingDelete} onNoteSaved={noteSaved} />
                 ))}
               </List>
               {totalPages > 1 && (

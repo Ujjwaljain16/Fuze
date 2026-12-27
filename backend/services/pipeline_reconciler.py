@@ -13,6 +13,8 @@ never runs the work twice.
                                          backing off to once a day while it keeps failing
   embedded, analysis PENDING/FAILED   -> enqueue the analysis, backing off 1h, 6h, 24h between
                                          tries, only while the user has Gemini allowance left
+  Reel stored without its video       -> read the video once the user has allowance again
+                                         (services/video_reader.py says which outcomes and when)
 
 The same loop also prunes old bookmark_events rows once a day (prune_bookmark_events). Every
 pipeline event writes one, and the table is an audit trail, not a source of truth: the Redis
@@ -21,7 +23,7 @@ streams that feed live updates are already capped.
 
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Optional
+from typing import AbstractSet, Dict, Optional, Set
 
 from sqlalchemy import delete, or_, select
 
@@ -42,6 +44,8 @@ DEFAULT_EVENT_RETENTION_DAYS = 30
 EVENT_RETENTION_BATCH = 5000
 _RETENTION_KEY = "fuze:bookmark_events_retention:{}"
 ANALYSIS_TASK = "services.bookmark_processing_service.analyze_bookmark_task"
+VIDEO_TASK = "services.bookmark_processing_service.retry_reel_video_task"
+VIDEO_RETRY_DAYS = 30  # after that a Reel keeps its caption alone, unless its owner adds the video
 ANALYSIS_RETRY_BACKOFF = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]  # wait after try n
 MAX_ANALYSIS_ATTEMPTS = len(ANALYSIS_RETRY_BACKOFF) + 1
 ANALYSIS_BATCH_LIMIT = 20  # Gemini calls are slow and metered; the rest wait for the next pass
@@ -126,7 +130,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
 
     now = now or datetime.utcnow()
     counts = {"fetch_requeued": 0, "fetch_gave_up": 0, "embedding_requeued": 0,
-              "analysis_requeued": 0, "analysis_gave_up": 0, "deferred": 0, "retries_moved": 0}
+              "analysis_requeued": 0, "analysis_gave_up": 0, "video_requeued": 0, "deferred": 0, "retries_moved": 0}
     redis_conn = _redis()
     if redis_conn is None:
         logger.warning("pipeline_reconciler_no_redis")
@@ -198,8 +202,11 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
         else:
             counts["deferred"] += 1
 
-    # 3. Embedded with text but never analysed.
-    _retry_analyses(redis_conn, now, stale, counts)
+    # 3. Reels stored with their caption alone, for lack of quota or because something was down.
+    being_read = _retry_videos(redis_conn, now, counts)
+
+    # 4. Embedded with text but never analysed. Reading a video ends in an analysis of its own.
+    _retry_analyses(redis_conn, now, stale, counts, skip=being_read)
 
     db.session.remove()
     if any(counts.values()):
@@ -284,9 +291,56 @@ def _count_analysis_attempt(redis_conn, bookmark_id: int, now: datetime) -> None
     redis_conn.set(_ANALYSIS_LAST_TRY_KEY.format(bookmark_id), _naive_utc(now).isoformat(), ex=ttl)
 
 
-def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str, int]) -> None:
+def video_job_id(bookmark_id: int) -> str:
+    return f"read_reel_video_{bookmark_id}"
+
+
+def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]:
+    """Enqueue the videos that are due another try; returns the bookmarks being read, newest first."""
+    from models import BookmarkMetadata, SavedContent, db
+    from scrapers.instagram import STRATEGY
+    from services.multi_user_api_manager import has_gemini_allowance
+    from services.task_queue import enqueue_unique, get_queue, is_job_active
+    from services.video_reader import MAY_PASS, OUT_OF_QUOTA, retry_due
+
+    waiting = (db.session.query(SavedContent.id, SavedContent.user_id, BookmarkMetadata.jsonb_payload)
+               .join(BookmarkMetadata, BookmarkMetadata.bookmark_id == SavedContent.id)
+               .filter(SavedContent.strategy_used == STRATEGY, SavedContent.scrape_status == 'SUCCESS',
+                       SavedContent.saved_at > now - timedelta(days=VIDEO_RETRY_DAYS),
+                       BookmarkMetadata.jsonb_payload['video_read'].as_string().in_(OUT_OF_QUOTA + MAY_PASS))
+               .order_by(SavedContent.saved_at.desc())
+               .limit(CANDIDATE_WINDOW).all())
+    due = [(bookmark_id, user_id) for bookmark_id, user_id, record in waiting if retry_due(record, now)]
+    being_read: Set[int] = set()
+    queue = get_queue() if due else None
+    if queue is None:
+        return being_read
+    allowance: Dict[int, bool] = {}
+    per_user: Dict[int, int] = {}
+    for bookmark_id, user_id in due:
+        if counts["video_requeued"] >= ANALYSIS_BATCH_LIMIT:
+            break
+        if per_user.get(user_id, 0) >= ANALYSIS_PER_USER_LIMIT:
+            continue
+        if user_id not in allowance:
+            allowance[user_id] = has_gemini_allowance(user_id)
+        if not allowance[user_id]:
+            counts["deferred"] += 1
+            continue
+        per_user[user_id] = per_user.get(user_id, 0) + 1
+        if is_job_active(video_job_id(bookmark_id), redis_conn):
+            being_read.add(bookmark_id)
+        elif enqueue_unique(queue, VIDEO_TASK, video_job_id(bookmark_id),
+                            kwargs={'bookmark_id': bookmark_id, 'user_id': user_id}, job_timeout=600) is not None:
+            being_read.add(bookmark_id)
+            counts["video_requeued"] += 1
+    return being_read
+
+
+def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str, int],
+                    skip: AbstractSet[int] = frozenset()) -> None:
     """
-    Re-enqueue analysis for bookmarks that are embedded and have text but no analysis: it failed,
+    Re-enqueue analysis for bookmarks that are embedded and have text or a note but no analysis: it failed,
     hit a rate limit, or was deferred because the user's daily share of the system Gemini key ran
     out. Newest first, so tries that gave up sink below fresh work instead of filling the window.
     """
@@ -297,8 +351,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
 
     candidates = (db.session.query(SavedContent.id, SavedContent.user_id)
                   .filter(SavedContent.embedding_status == 'SUCCESS',
-                          SavedContent.extracted_text.isnot(None),
-                          SavedContent.extracted_text != '',
+                          or_(SavedContent.extracted_text != '', SavedContent.notes != ''),
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
                   .order_by(SavedContent.saved_at.desc())
@@ -323,6 +376,8 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
     for bookmark_id, user_id in candidates:
         if counts["analysis_requeued"] >= ANALYSIS_BATCH_LIMIT:
             break
+        if bookmark_id in skip:
+            continue
         due = _analysis_due(redis_conn, bookmark_id, now, stored=state.get(bookmark_id, (None, None)))
         if due is None:
             counts["analysis_gave_up"] += 1

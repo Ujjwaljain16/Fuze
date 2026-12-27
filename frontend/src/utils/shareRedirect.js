@@ -25,9 +25,13 @@ export const loginPathForShare = (shared) => `/login?redirect=${encodeURICompone
 
 /**
  * A title worth using, or ''. The server answers "Untitled" when it could not read a page; that must not beat the
- * title the share came with (a LinkedIn share carries one even though the page itself cannot be read).
+ * title the share came with (a LinkedIn share carries one even though the page itself cannot be read). A title that
+ * only names the app says nothing either: without one, the server titles the bookmark once it has read the page.
  */
-export const usableTitle = (title) => (title && title.trim() && title.trim().toLowerCase() !== 'untitled' ? title.trim() : '')
+export const usableTitle = (title) => (title && title.trim() && !['untitled', 'instagram'].includes(title.trim().toLowerCase()) ? title.trim() : '')
+
+/** What was shared besides the link itself: a note to start from. */
+export const textWithoutUrl = (text) => (text || '').replace(/https?:\/\/[^\s)]+/gi, '').replace(/[ \t]{2,}/g, ' ').trim()
 
 /** The first web address in shared text, without the punctuation of the sentence around it; '' if there is none. */
 export const extractUrl = (text) => {

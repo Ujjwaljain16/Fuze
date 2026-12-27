@@ -5,6 +5,7 @@ using the decoupled 5-stage ContentAcquisitionEngine and PipelineOrchestrator.
 """
 
 import html
+import os
 import re
 import time
 from datetime import datetime
@@ -14,10 +15,13 @@ from typing import Optional, Dict, Any
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
+from scrapers.instagram import STRATEGY as INSTAGRAM, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.captured_content import fetch_beats_capture, has_captured_content
+from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_instagram_video, read_video,
+                                   reading_record, video_part, with_video)
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
 from core.logging_config import get_logger
@@ -32,14 +36,20 @@ class TransientFetchError(RuntimeError):
     """The page couldn't be fetched for a reason that may pass (timeout, 5xx, 429): let RQ retry."""
 
 
+def _keeps_its_text(bookmark) -> bool:
+    """Its text came from the extension, or from a post that was read or whose owner added the video: a fetch
+    that fails later says nothing about it."""
+    return has_captured_content(bookmark) or (bookmark.strategy_used == INSTAGRAM and bool(bookmark.extracted_text))
+
+
 def _record_failed_fetch(bookmark_id: int, user_id: int, doc: ContentDocument, pipeline_run_id: str) -> bool:
     """Keep what the user saved, mark the fetch as failed and still make the bookmark searchable.
 
     Failure documents used to be stored as SUCCESS: empty text, its hash (which then blocked any
     later re-fetch from storing real content) and titles like "Failed to Acquire Content".
 
-    Returns False when nothing was recorded (bookmark gone, or it holds content the extension
-    captured), in which case there is nothing to retry either.
+    Returns False when nothing was recorded (bookmark gone, or it has text already), in which case there is
+    nothing to retry either.
     """
     from utils.event_bus import publish_pipeline_event
     status = {'blocked': 'BLOCKED', 'disallowed': 'DISALLOWED'}.get(doc.outcome, 'FAILED_FETCH')
@@ -47,14 +57,18 @@ def _record_failed_fetch(bookmark_id: int, user_id: int, doc: ContentDocument, p
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         if not bookmark:
             return False
-        if has_captured_content(bookmark):
-            # The extension stored what the user saw; the server failing to read it changes nothing.
-            logger.info("bg_acquisition_kept_captured_content", extra={"bookmark_id": bookmark_id, "outcome": doc.outcome})
-            return False
-        bookmark.scrape_status = status
-        bookmark.strategy_used = doc.fetch_metadata.strategy
-        bookmark.scraped_at = datetime.utcnow()
         needs_embedding = bookmark.embedding_status != 'SUCCESS'
+        kept = _keeps_its_text(bookmark)
+        if not kept:
+            bookmark.scrape_status = status
+            bookmark.strategy_used = doc.fetch_metadata.strategy
+            bookmark.scraped_at = datetime.utcnow()
+
+    if kept:
+        logger.info("bg_acquisition_kept_captured_content", extra={"bookmark_id": bookmark_id, "outcome": doc.outcome})
+        if needs_embedding:
+            PipelineOrchestrator().request_embedding(bookmark_id, user_id)
+        return False
 
     logger.warning("bg_acquisition_fetch_failed", extra={
         "bookmark_id": bookmark_id, "status": status, "http_status": doc.fetch_metadata.http_status,
@@ -84,6 +98,11 @@ def clean_title(title: str) -> str:
     # "It&#39;s". Decoding once more costs only titles that really spell out an entity, which are rare.
     text = html.unescape(title or '').strip()
     return _TAB_COUNTER.sub('', text)
+
+
+def needs_title(title: Optional[str]) -> bool:
+    """No title yet, or one that only names the app a link was shared from."""
+    return (title or '').strip().lower() in ('', 'untitled', 'untitled bookmark', 'instagram')
 
 
 def truncate_title(title: str, max_len: int = 200) -> str:
@@ -237,6 +256,10 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             scrapling_version = scraped.fetch_metadata.scrapling_version
             extractor_version = scraped.extractor_version
             provider_raw_payload = scraped.provider_raw_payload
+            if strategy_used == INSTAGRAM:
+                provider_raw_payload = dict(provider_raw_payload)
+                video_url, partial = provider_raw_payload.pop('video_url'), provider_raw_payload.pop('partial')
+                provider_raw_payload['has_video_url'] = bool(video_url)
         elif isinstance(scraped, dict):
             extracted_text_raw = scraped.get('content', '')
             scraped_title = scraped.get('title', '')
@@ -263,7 +286,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             provider_raw_payload = {}
 
         final_title = bookmark_title
-        if scraped_title and (not bookmark_title or bookmark_title == 'Untitled Bookmark'):
+        if scraped_title and needs_title(bookmark_title):
             final_title = truncate_title(scraped_title.strip())
 
         extracted_text = None
@@ -271,13 +294,20 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             extracted_text = str(extracted_text_raw).replace('\x00', '')
 
         # Step 3: Check Idempotency & Save to Database
-        is_skipped = False
+        is_skipped = read_already = False
         with UnitOfWork() as uow:
             service = BookmarkService(uow)
             bookmark = service.get_bookmark(bookmark_id)
             if not bookmark or getattr(bookmark, 'scrape_status', None) == 'CANCELLED':
                 logger.info("bg_bookmark_cancelled_during_acquisition", extra={"bookmark_id": bookmark_id})
                 return
+
+            if strategy_used == INSTAGRAM and (video_text := video_part(bookmark.extracted_text)):
+                # Its owner added the video while this fetch was waiting its turn.
+                read_already = True
+                extracted_text = f"{extracted_text}{video_text}"
+                content_hash = compute_content_hash(extracted_text)
+                provider_raw_payload.update(reading_record('ok'))
 
             # Idempotency check: Content hash unchanged?
             needs_embedding = bookmark.embedding_status != 'SUCCESS'
@@ -286,7 +316,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 bookmark.scrape_status = 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
-            elif has_captured_content(bookmark) and not (
+            elif has_captured_content(bookmark) and strategy_used != INSTAGRAM and not (
                     isinstance(scraped, ContentDocument) and fetch_beats_capture(bookmark.extracted_text, scraped)):
                 # What the extension captured is what the user saw (signed in, rendered); a server
                 # fetch only replaces it when clearly better, never with a thinner or challenge page.
@@ -294,7 +324,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 content_hash = bookmark.content_hash
                 is_skipped = True
             else:
-                if not bookmark.title or bookmark.title == 'Untitled Bookmark':
+                if needs_title(bookmark.title):
                     bookmark.title = final_title
 
                 bookmark.extracted_text = extracted_text
@@ -323,6 +353,15 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                     except Exception as meta_err:
                         logger.warning("bg_bookmark_metadata_persistence_warning", extra={"bookmark_id": bookmark_id, "error": str(meta_err)})
 
+
+        if strategy_used == INSTAGRAM and not is_skipped and not read_already:
+            # The caption is safe by now. Indexing waits for the video, so the post is indexed and described once.
+            def address():
+                if partial:
+                    from scrapers.source_adapters import SourceUnavailable
+                    raise SourceUnavailable("no video details")
+                return video_url
+            _read_reel_video(bookmark_id, user_id, address)
 
         # Step 4: Publish Scraping Events & Trigger Pipeline Orchestrator
         orchestrator = PipelineOrchestrator()
@@ -365,9 +404,116 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
         with UnitOfWork() as uow:
             service = BookmarkService(uow)
             bookmark = service.get_bookmark(bookmark_id)
-            if bookmark and not has_captured_content(bookmark):
+            if bookmark and not _keeps_its_text(bookmark):
                 bookmark.scrape_status = 'FAILED'
         raise
+
+
+class VideoNotReadYet(RuntimeError):
+    """The added video could not be read for now; RQ tries again while the file is kept."""
+
+
+def _will_be_retried() -> bool:
+    from rq import get_current_job
+    job = get_current_job()
+    return bool(job and job.retries_left)
+
+
+def read_uploaded_video_task(bookmark_id: int, user_id: int, path: str) -> None:
+    """RQ task: read the video its owner added to an Instagram bookmark, then index and describe it again.
+
+    The file is on the disk that the web and worker processes share. It is deleted unless another try follows."""
+    video, outcome = None, 'interrupted'
+    try:
+        with open(path, 'rb') as file:
+            data = file.read()
+        video, outcome = read_video(data, user_id, source='upload')
+    except FileNotFoundError:
+        logger.warning("uploaded_video_missing", extra={"bookmark_id": bookmark_id})  # the container restarted
+        return
+    finally:
+        try_again = video is None and outcome in OUT_OF_QUOTA + MAY_PASS and _will_be_retried()
+        if not try_again and os.path.exists(path):
+            os.remove(path)
+    if try_again:
+        raise VideoNotReadYet(outcome)
+    if video is None:
+        return
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        if not bookmark or bookmark.user_id != user_id:
+            return
+        _store_video(uow, bookmark, video)
+        if needs_title(bookmark.title):
+            words = (video.on_screen or [video.speech or video.shows])[0]
+            bookmark.title = truncate_title(f"Instagram Reel: {words if len(words) <= 80 else words[:80].rsplit(' ', 1)[0] + '…'}")
+        bookmark.strategy_used = INSTAGRAM
+        bookmark.scrape_status = 'SUCCESS'
+        bookmark.scraped_at = datetime.utcnow()
+    _index_with_video(bookmark_id, user_id)
+
+
+def _store_video(uow, bookmark, video: VideoContent) -> None:
+    from models import BookmarkMetadata
+    bookmark.extracted_text = with_video(bookmark.extracted_text, video)
+    bookmark.content_hash = compute_content_hash(bookmark.extracted_text)
+    bookmark.embedding_status = 'PENDING'
+    bookmark.analysis_status = 'PENDING'
+    meta = uow.session.get(BookmarkMetadata, bookmark.id)
+    if meta:
+        meta.jsonb_payload = {**meta.jsonb_payload, **reading_record('ok')}  # nothing left to retry
+
+
+def _index_with_video(bookmark_id: int, user_id: int) -> None:
+    from services.cache_invalidation_service import cache_invalidator
+    cache_invalidator.after_content_update(bookmark_id, user_id)
+    PipelineOrchestrator().request_embedding(bookmark_id, user_id)
+
+
+def _read_reel_video(bookmark_id: int, user_id: int, find_address) -> bool:
+    """Read the video of a stored post and add it to the text. True when there is something new to index.
+
+    The try is recorded before it starts: one that is cut off must not look as if it never happened, or the
+    reconciler would repeat it every few minutes."""
+    from core.job_timeout import JobTimeoutException
+    from models import BookmarkMetadata
+    from scrapers.source_adapters import SourceUnavailable
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        if not bookmark or bookmark.user_id != user_id or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+            return False
+        earlier = dict(meta.jsonb_payload)
+        meta.jsonb_payload = {**earlier, **reading_record('interrupted', earlier)}
+    video = None
+    try:
+        video, outcome = read_instagram_video(find_address(), earlier.get('duration'), user_id)
+    except SourceUnavailable as e:
+        outcome = 'gone' if e.gone else 'download_failed'
+    except JobTimeoutException:
+        # What is left of the job takes a second, and RQ allows a minute more.
+        logger.warning("reel_video_timed_out", extra={"bookmark_id": bookmark_id})
+        return False
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        if not bookmark or not meta or meta.jsonb_payload.get('video_read') == 'ok':
+            return False  # deleted, or its owner added the video meanwhile
+        if video is None:
+            meta.jsonb_payload = {**meta.jsonb_payload, **reading_record(outcome, earlier)}
+            return False
+        _store_video(uow, bookmark, video)
+    return True
+
+
+def retry_reel_video_task(bookmark_id: int, user_id: int) -> None:
+    """RQ task: read the video of a Reel that was stored with its caption alone, then index and describe it again."""
+    from scrapers.source_adapters import fresh_instagram_video
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        url = bookmark.url if bookmark else ''
+    if _read_reel_video(bookmark_id, user_id, lambda: fresh_instagram_video(url)):
+        _index_with_video(bookmark_id, user_id)
 
 
 def generate_embedding_task(bookmark_id: int, user_id: int):
@@ -390,7 +536,7 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
         notes = bookmark.notes or ''
         text = bookmark.extracted_text or ''
         url = bookmark.url
-        has_content = bool(text.strip())
+        has_content = bool(text.strip()) or note_says_enough(notes)
 
     publish_pipeline_event(
         event_type="bookmark.pipeline.embedding.started",
@@ -430,7 +576,11 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
     with UnitOfWork() as uow:
         service = BookmarkService(uow)
         bookmark = service.get_bookmark(bookmark_id)
-        if bookmark:
+        if bookmark and ((bookmark.notes or ''), (bookmark.extracted_text or '')) != (notes, text):
+            # A new note or video arrived meanwhile, and could not queue a second job while this one ran.
+            logger.info("bg_embedding_outdated", extra={"bookmark_id": bookmark_id})
+            bookmark.embedding_status = 'PENDING'
+        elif bookmark:
             if validate_embedding(embedding):
                 bookmark.embedding = embedding
                 bookmark.embedding_metadata = {"model": active_embedding_model_name()}

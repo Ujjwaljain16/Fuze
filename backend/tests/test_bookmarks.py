@@ -112,7 +112,8 @@ class TestBookmarks:
         by_url = {b['url']: b for b in response.json['bookmarks']}
         assert set(by_url) == {'https://example.com/with-text', 'https://example.com/empty-text',
                                'https://example.com/no-text'}
-        expected_keys = {'id', 'url', 'title', 'description', 'saved_at', 'category', 'has_content', 'scrape_status'}
+        expected_keys = {'id', 'url', 'title', 'description', 'saved_at', 'category', 'has_content', 'scrape_status',
+                         'needs_note'}
         assert all(set(b) == expected_keys for b in by_url.values())
         first = by_url['https://example.com/with-text']
         assert first['has_content'] is True

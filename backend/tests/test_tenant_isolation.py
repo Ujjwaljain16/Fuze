@@ -1,4 +1,5 @@
 """One user must never see another user's data through any endpoint."""
+import os
 import re
 import uuid
 from unittest.mock import patch
@@ -117,7 +118,7 @@ OWNER_PASSWORD = 'owner-pass-123'
 # shows up as a 2xx rather than hiding behind a 400. Includes the owner's real password: an unguarded
 # password route would accept it.
 MUTATION_BODY = {
-    'title': 'hijacked', 'description': 'hijacked', 'technologies': 'hijacked', 'completed': True,
+    'title': 'hijacked', 'description': 'hijacked', 'notes': 'hijacked', 'technologies': 'hijacked', 'completed': True,
     'technology_interests': 'hijacked', 'current_password': OWNER_PASSWORD, 'new_password': 'hijacked-pass-1',
 }
 
@@ -184,7 +185,7 @@ def _make_owner(tag):
     db.session.flush()
     project = Project(user_id=user.id, title=f'{tag} project', description=f'{tag} plans',
                       technologies=f'{tag} stack')
-    bookmark = SavedContent(user_id=user.id, url=f'https://example.com/{tag}/doc', title=f'{tag} bookmark',
+    bookmark = SavedContent(user_id=user.id, url=f'https://www.instagram.com/p/{tag}/', title=f'{tag} bookmark',
                             extracted_text=f'{tag} private text', notes=f'{tag} notes', scrape_status='SUCCESS')
     db.session.add_all([project, bookmark])
     db.session.flush()
@@ -239,6 +240,7 @@ def sweep_stubs():
     with patch('ml.intent_engine.engine.recommend', return_value=fake), \
             patch('services.background_analysis_service.analyze_content', return_value={'queued': True}), \
             patch('services.task_queue.enqueue_project_ml_job', return_value=None), \
+            patch('services.task_queue.enqueue_uploaded_video', side_effect=lambda b, u, path: os.remove(path) or True), \
             patch('services.task_queue.is_rq_available', return_value=False):
         yield
 
@@ -258,9 +260,11 @@ def test_intruder_gets_404_on_every_id_route(app, client, test_user, sweep_stubs
             intruder, owner = _bearer(test_user['id']), _bearer(ids['user'])
         try:
             url = _PARAM_RE.sub(lambda m: str(ids[PARAM_TO_OBJECT[m.group(2)]]), rule)
-            body = MUTATION_BODY if method in ('POST', 'PUT', 'PATCH') else None
+            body = {'json': MUTATION_BODY} if method in ('POST', 'PUT', 'PATCH') else {}
+            if rule.endswith('/video'):
+                body = {'data': b'\0\0\0\x18ftypisom', 'content_type': 'video/mp4'}
 
-            resp = client.open(url, method=method, json=body, headers=intruder)
+            resp = client.open(url, method=method, headers=intruder, **body)
             where = f'{method} {url} ({rule})'
             if resp.status_code not in (403, 404):
                 failures.append(f'{where}: intruder got {resp.status_code}, expected 403/404')
@@ -274,7 +278,7 @@ def test_intruder_gets_404_on_every_id_route(app, client, test_user, sweep_stubs
 
             # Control: the same call as the owner must reach the object. Otherwise the 404 above only
             # says the id was never resolved (wrong substitution, broken route), not that it is guarded.
-            resp = client.open(url, method=method, json=body, headers=owner)
+            resp = client.open(url, method=method, headers=owner, **body)
             if not 200 <= resp.status_code < 300:
                 failures.append(f'{where}: owner control call got {resp.status_code}; the sweep is not '
                                 f'reaching a real object here (fix the mapping or MUTATION_BODY)')
