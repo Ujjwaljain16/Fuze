@@ -264,6 +264,7 @@ def enqueue_bookmarks_bulk(items) -> int:
             for name, group in by_queue.items():
                 queues[name].enqueue_many([
                     Queue.prepare_data(process_bookmark_content_task, args=(bookmark_id, url, user_id),
+                                       kwargs={'imported': True},
                                        timeout=600, job_id=bookmark_job_id(bookmark_id),
                                        retry=Retry(max=2, interval=[60, 300]))
                     for bookmark_id, url, user_id in group

@@ -21,7 +21,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
@@ -232,11 +232,23 @@ def hackernews(url: str) -> Optional[SourceContent]:
 
 # --- YouTube -----------------------------------------------------------------------------
 
-def _youtube_page_details(watch_url: str) -> Dict[str, Optional[str]]:
+_ISO_DURATION = re.compile(r"^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+
+
+def _seconds(duration: Any) -> Optional[int]:
+    """Seconds in an ISO 8601 duration such as PT12M21S; None for none, or for a stream that has not ended."""
+    match = _ISO_DURATION.match(duration) if isinstance(duration, str) else None
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds or None
+
+
+def _youtube_page_details(watch_url: str) -> Dict[str, Any]:
     """Description and upload date from the watch page's JSON-LD (VideoObject), falling back to its
-    standard description meta tags. Only when robots.txt allows us the page; never fatal."""
+    standard description meta tags, and the length from its meta tag. Only when robots.txt allows us the page; never fatal."""
     from scrapers.robots_manager import RobotsManager
-    details: Dict[str, Optional[str]] = {"description": None, "published_at": None}
+    details: Dict[str, Any] = {"description": None, "published_at": None, "seconds": None}
     try:
         if not RobotsManager().can_fetch(watch_url):
             return details
@@ -251,6 +263,8 @@ def _youtube_page_details(watch_url: str) -> Dict[str, Optional[str]]:
                 if isinstance(item, dict) and item.get("@type") == "VideoObject":
                     details["description"] = details["description"] or item.get("description")
                     details["published_at"] = details["published_at"] or item.get("uploadDate")
+        if (length := soup.find("meta", attrs={"itemprop": "duration"})):
+            details["seconds"] = _seconds(length.get("content"))
         if not details["description"]:
             meta = (soup.find("meta", attrs={"name": "description"})
                     or soup.find("meta", attrs={"property": "og:description"}))
@@ -277,7 +291,7 @@ def youtube(url: str) -> Optional[SourceContent]:
     return SourceContent("youtube", title, text, author=author, published_at=details["published_at"],
                          description=(description or "")[:300] or None, canonical_url=watch,
                          raw={"video_id": vid, "thumbnail_url": data.get("thumbnail_url"),
-                              "author_url": data.get("author_url")})
+                              "author_url": data.get("author_url"), "duration": details["seconds"]})
 
 
 # --- Reddit ------------------------------------------------------------------------------

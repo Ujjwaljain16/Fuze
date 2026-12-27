@@ -12,9 +12,10 @@ from services.bookmark_service import BookmarkService
 from services.cache_invalidation_service import cache_invalidator
 from services.captured_content import CAPTURE_STRATEGY, capture_replaces, store_captured_document
 from services.pipeline_orchestrator import PipelineOrchestrator
+from services.video_reader import YOUTUBE, video_part
 from uow.unit_of_work import UnitOfWork
 from utils.content_version import bump_lists_version
-from utils.urls import is_instagram_post
+from utils.urls import is_instagram_post, youtube_id
 
 logger = get_logger(__name__)
 
@@ -38,8 +39,8 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
     """
     url = url.strip()
     note_changed = already_read = False
-    # Its page is mostly comments and menus: what the extension captured is kept only if the post can't be read.
-    is_post = is_instagram_post(url)
+    # Its page is mostly comments and menus: what the extension captured is kept only if the post or video can't be read.
+    is_post = is_instagram_post(url) or youtube_id(url) is not None
     try:
         with UnitOfWork() as uow:
             service = BookmarkService(uow)
@@ -53,6 +54,9 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                     bookmark.tags = tags
                 # A post does not change, but it may be gone by now, and that would mark the bookmark unreadable.
                 already_read = bool(is_post and bookmark.extracted_text and bookmark.strategy_used != CAPTURE_STRATEGY)
+                if already_read and bookmark.strategy_used == YOUTUBE:
+                    # Saving it again is how the video of an imported link gets read.
+                    already_read = bool(video_part(bookmark.extracted_text))
                 store = captured is not None and not already_read and capture_replaces(bookmark, captured)
             else:
                 bookmark = service.create_bookmark(

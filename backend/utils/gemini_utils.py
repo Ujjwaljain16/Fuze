@@ -11,6 +11,7 @@ from core.logging_config import get_logger
 from core.circuit_breaker import gemini_circuit_breaker
 from core.job_timeout import JobTimeoutException
 from utils import llm_provider
+from utils.urls import is_youtube_page
 
 logger = get_logger(__name__)
 
@@ -159,8 +160,20 @@ class GeminiAnalyzer:
                 except Exception as e:  # Google deletes it after 48 hours anyway
                     logger.info("gemini_video_not_deleted", extra={"error": str(e)})
 
-    def _why_refused(self, e) -> Optional[str]:
+    def generate_json_from_youtube(self, prompt: str, url: str, fps: Optional[float] = None) -> Optional[Union[Dict, List]]:
+        """generate_json about a public YouTube video, which Google gets itself. Gemini only, as above.
+        fps: pictures looked at per second of video (default 1)."""
+        if self.client is None or self._compat is not None:
+            return None
+        video = genai_types.Part(file_data=genai_types.FileData(file_uri=url),
+                                 video_metadata=genai_types.VideoMetadata(fps=fps) if fps else None)
+        return self._parse_json(self._request(prompt, True, video))
+
+    def _why_refused(self, e, video: Optional[genai_types.Part] = None) -> Optional[str]:
         """last_failure for a 4xx answer. None: the request itself was at fault."""
+        address = video.file_data.file_uri if video is not None and video.file_data else None
+        if e.code == 403 and is_youtube_page(address or '') and 'caller does not have permission' in str(e):
+            return 'not_public'  # private, unlisted or deleted; a refused key is told in other words
         if e.code in (402, 429):
             from core import gemini_quota
             gemini_quota.mark_exhausted(getattr(self, '_key', None), str(e))
@@ -275,7 +288,7 @@ class GeminiAnalyzer:
                         break
                     # One user's bad or exhausted key says nothing about the service for everyone else.
                     gemini_circuit_breaker.release_probe()
-                    self.last_failure = self._why_refused(e)
+                    self.last_failure = self._why_refused(e, video)
                     count("quota_exhausted" if self.last_failure == 'quota' else "client_error")
                     return None
                 except Exception as e:

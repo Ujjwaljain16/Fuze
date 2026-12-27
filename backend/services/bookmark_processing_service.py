@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 import numpy as np
-from typing import Optional, Dict, Any
+from typing import Any, Callable, Dict, Optional, Tuple
 from uow.unit_of_work import UnitOfWork
 from services.bookmark_service import BookmarkService
 from scrapers.acquisition_engine import ContentAcquisitionEngine
@@ -22,8 +22,8 @@ from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
-from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VideoContent, read_instagram_video, read_video,
-                                   reading_record, video_part, with_video)
+from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, VIDEO_SOURCES, YOUTUBE, VideoContent, read_instagram_video,
+                                   read_video, read_youtube_video, reading_record, video_part, with_video)
 from utils.content_version import bump_lists_version
 from utils.redis_utils import redis_cache
 from utils.embedding_utils import active_embedding_model_name, get_embedding
@@ -43,7 +43,7 @@ class TransientFetchError(RuntimeError):
 def _keeps_its_text(bookmark) -> bool:
     """Its text came from the extension, or from a post that was read or whose owner added the video: a fetch
     that fails later says nothing about it."""
-    return has_captured_content(bookmark) or (bookmark.strategy_used == INSTAGRAM and bool(bookmark.extracted_text))
+    return has_captured_content(bookmark) or (bookmark.strategy_used in VIDEO_SOURCES and bool(bookmark.extracted_text))
 
 
 def _lock_row(uow, bookmark) -> None:
@@ -251,7 +251,7 @@ def generate_comprehensive_embedding(
     return get_embedding(full_text)
 
 
-def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
+def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, imported: bool = False):
     """
     RQ Task function executing the 5-Stage Content Acquisition Engine.
     Acquires, quality-evaluates, normalizes, fingerprint-checks, and persists content,
@@ -363,11 +363,11 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
             if not bookmark or getattr(bookmark, 'scrape_status', None) == 'CANCELLED':
                 logger.info("bg_bookmark_cancelled_during_acquisition", extra={"bookmark_id": bookmark_id})
                 return
-            if strategy_used == INSTAGRAM:
+            if strategy_used in VIDEO_SOURCES:
                 _lock_row(uow, bookmark)
 
-            if strategy_used == INSTAGRAM and (video_text := video_part(bookmark.extracted_text)):
-                # Its owner added the video while this fetch was waiting its turn.
+            if strategy_used in VIDEO_SOURCES and (video_text := video_part(bookmark.extracted_text)):
+                # Read before, or its owner added the video while this fetch was waiting its turn.
                 read_already = True
                 extracted_text = f"{extracted_text}{video_text}"
                 content_hash = compute_content_hash(extracted_text)
@@ -380,7 +380,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                 bookmark.scrape_status = 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
-            elif has_captured_content(bookmark) and strategy_used != INSTAGRAM and not (
+            elif has_captured_content(bookmark) and strategy_used not in VIDEO_SOURCES and not (
                     isinstance(scraped, ContentDocument) and fetch_beats_capture(bookmark.extracted_text, scraped)):
                 # What the extension captured is what the user saw (signed in, rendered); a server
                 # fetch only replaces it when clearly better, never with a thinner or challenge page.
@@ -425,7 +425,12 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int):
                     from scrapers.source_adapters import SourceUnavailable
                     raise SourceUnavailable("no video details")
                 return video_url
-            _read_reel_video(bookmark_id, user_id, address)
+            _read_post_video(bookmark_id, user_id,
+                             lambda post: read_instagram_video(address(), post.get('duration'), user_id))
+        elif strategy_used == YOUTUBE and not is_skipped and not read_already and not (imported or importing()):
+            # One Gemini request per video: a large import would use up its owner's day.
+            _read_post_video(bookmark_id, user_id,
+                             lambda post: read_youtube_video(post['video_id'], post.get('duration'), user_id))
 
         # Step 4: Publish Scraping Events & Trigger Pipeline Orchestrator
         orchestrator = PipelineOrchestrator()
@@ -536,8 +541,10 @@ def _index_with_video(bookmark_id: int, user_id: int) -> None:
     PipelineOrchestrator().request_embedding(bookmark_id, user_id)
 
 
-def _read_reel_video(bookmark_id: int, user_id: int, find_address) -> bool:
+def _read_post_video(bookmark_id: int, user_id: int,
+                     read: Callable[[Dict[str, Any]], Tuple[Optional[VideoContent], str]]) -> bool:
     """Read the video of a stored post and add it to the text. True when there is something new to index.
+    `read` gets what the bookmark's metadata keeps about the post, and answers as services.video_reader does.
 
     The try is recorded before it starts: one that is cut off must not look as if it never happened, or the
     reconciler would repeat it every few minutes."""
@@ -553,12 +560,12 @@ def _read_reel_video(bookmark_id: int, user_id: int, find_address) -> bool:
         meta.jsonb_payload = {**earlier, **reading_record('interrupted', earlier)}
     video = None
     try:
-        video, outcome = read_instagram_video(find_address(), earlier.get('duration'), user_id)
+        video, outcome = read(earlier)
     except SourceUnavailable as e:
         outcome = 'gone' if e.gone else 'download_failed'
     except JobTimeoutException:
         # What is left of the job takes a second, and RQ allows a minute more.
-        logger.warning("reel_video_timed_out", extra={"bookmark_id": bookmark_id})
+        logger.warning("video_timed_out", extra={"bookmark_id": bookmark_id})
         return False
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
@@ -575,12 +582,17 @@ def _read_reel_video(bookmark_id: int, user_id: int, find_address) -> bool:
 
 
 def retry_reel_video_task(bookmark_id: int, user_id: int) -> None:
-    """RQ task: read the video of a Reel that was stored with its caption alone, then index and describe it again."""
+    """RQ task: read the video of a Reel or YouTube link that was stored without it, then index and describe it again."""
     from scrapers.source_adapters import fresh_instagram_video
     with UnitOfWork() as uow:
         bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
         url = bookmark.url if bookmark else ''
-    if _read_reel_video(bookmark_id, user_id, lambda: fresh_instagram_video(url)):
+
+    def read(post):
+        if post.get('video_id'):
+            return read_youtube_video(post['video_id'], post.get('duration'), user_id)
+        return read_instagram_video(fresh_instagram_video(url), post.get('duration'), user_id)
+    if _read_post_video(bookmark_id, user_id, read):
         _index_with_video(bookmark_id, user_id)
 
 
