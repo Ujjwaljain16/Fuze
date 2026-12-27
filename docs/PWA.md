@@ -26,9 +26,8 @@ standalone app on desktop and mobile. It provides:
 - **Offline shell**: with no network, navigations fall back to the cached app shell. Data
   comes from the API, which is never cached, so lists and searches need a connection
 
-Install is done from the browser (address-bar install icon or the menu). The app calls
-`preventDefault()` on `beforeinstallprompt`, which suppresses the browser's automatic
-install banner, and it has no install button of its own.
+Install is done from the browser: its own install banner, the address-bar icon or the menu. The
+app has no install button of its own.
 
 ---
 
