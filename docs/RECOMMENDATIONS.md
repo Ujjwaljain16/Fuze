@@ -27,7 +27,7 @@ fallbacks.
    context hash, and a request never waits for them. Until they exist, only the composed text is used.
 2. **Query vectors.** The composed text, the statement and each need are embedded (`embed_query`).
 3. **Retrieval.** For each query vector, the 60 nearest chunks (passages and profiles) of that user's content,
-   by cosine distance over the HNSW index (`hybrid_search.retrieve`). Each bookmark keeps its best chunk. Users
+   by exact cosine distance (`hybrid_search.retrieve`). Each bookmark keeps its best chunk. Users
    whose bookmarks have no chunks yet are served from the document embedding instead.
 4. **Rerank (optional).** With `SEARCH_RERANK_ENABLED=true`, a cross-encoder
    (`SEARCH_RERANK_MODEL`, default `cross-encoder/ms-marco-MiniLM-L-6-v2`) scores the intent statement

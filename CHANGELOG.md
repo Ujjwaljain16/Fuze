@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Search is exact and takes about 40% less space per bookmark: the vector, word and title indexes that covered every
+  user's rows are gone, and passage vectors are stored in half precision (migration 0020).
+
 ## 1.0.0 - 2026-10-14
 
 The first release that is documented, measured and deployed end to end: web app on Vercel, API and workers on a

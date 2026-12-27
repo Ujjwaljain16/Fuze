@@ -183,6 +183,6 @@ def index_profile_chunk(session, content_id: int, user_id: int, title: str, prof
     session.execute(text("DELETE FROM content_chunks WHERE content_id = :id AND kind = 'profile'"), {"id": content_id})
     session.execute(text(
         "INSERT INTO content_chunks (content_id, user_id, kind, chunk_index, text, embedding, embedding_model) "
-        "VALUES (:cid, :uid, 'profile', 0, :text, CAST(:emb AS vector), :model)"
+        "VALUES (:cid, :uid, 'profile', 0, :text, CAST(:emb AS halfvec), :model)"
     ), {"cid": content_id, "uid": user_id, "text": body, "emb": _vec_literal(vec),
         "model": active_embedding_model_name()})

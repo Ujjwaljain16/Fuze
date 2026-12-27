@@ -123,7 +123,7 @@ def load_corpus(session, corpus, username, batch=256):
         pvecs = get_embeddings_batch(passages)
         session.execute(text(
             "INSERT INTO content_chunks (content_id, user_id, chunk_index, text, embedding, embedding_model) "
-            "VALUES (:cid, :uid, :idx, :text, CAST(:emb AS vector), :model)"
+            "VALUES (:cid, :uid, :idx, :text, CAST(:emb AS halfvec), :model)"
         ), [{"cid": cid, "uid": user_id, "idx": i, "text": p, "emb": _vec_literal(v), "model": model}
             for (cid, i), p, v in zip(owners, passages, pvecs)])
         session.commit()
@@ -134,14 +134,12 @@ def load_corpus(session, corpus, username, batch=256):
 
 
 def run_method(method, session, user_id, query, k):
-    from sqlalchemy import text
     if method == "doc_vector":
         from services.search_service import SearchService
 
         class _UoW:
             pass
         uow = _UoW(); uow.session = session
-        session.execute(text("SELECT set_config('hnsw.ef_search', '100', true)"))
         return [r["url"] for r in SearchService(uow).semantic_search(user_id, query, k)]
     from services.hybrid_search import semantic_search
     return [r["url"] for r in semantic_search(session, user_id, query, limit=k,

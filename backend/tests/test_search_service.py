@@ -67,7 +67,7 @@ def test_unchunked_bookmarks_stay_searchable_and_other_models_are_excluded(app, 
             from services.hybrid_search import _vec_literal
             db.session.execute(sql(
                 "INSERT INTO content_chunks (content_id, user_id, chunk_index, text, embedding, embedding_model) "
-                "VALUES (:cid, :uid, 0, 'a passage', CAST(:emb AS vector), 'test-model')"),
+                "VALUES (:cid, :uid, 0, 'a passage', CAST(:emb AS halfvec), 'test-model')"),
                 {"cid": chunked.id, "uid": test_user['id'], "emb": _vec_literal(far)})
             db.session.commit()
         ids = {'chunked': chunked.id, 'unchunked': unchunked.id, 'other': other_model.id}
@@ -87,49 +87,6 @@ def test_failed_query_embedding_is_an_error_not_a_ranking():
     with patch('services.search_service.embed_query', return_value=[0.0] * 384):
         with pytest.raises(RuntimeError):
             SearchService(mock_uow).semantic_search(user_id=1, query='anything')
-
-
-@pytest.mark.unit
-def test_document_vector_search_enables_iterative_hnsw_scan_on_postgres():
-    """The per-user filter runs after HNSW; without iterative scan a user can get truncated results."""
-    mock_uow = MagicMock()
-    session = mock_uow.session
-    session.get_bind.return_value.dialect.name = 'postgresql'
-    session.execute.return_value.mappings.return_value = []
-    with patch('services.search_service.active_embedding_model_name', return_value='test-model'):
-        SearchService(mock_uow)._document_hits(7, [0.1] * 384, 5)
-
-    calls = session.execute.call_args_list
-    sql = [str(c.args[0]) for c in calls]
-    assert "hnsw.iterative_scan" in sql[0] and "relaxed_order" in sql[0]
-    assert "hnsw.ef_search" in sql[0] and calls[0].args[1] == {"ef": "40"}  # both settings, one statement
-    assert "<=>" in sql[1]  # the ANN query runs right after them
-
-
-@pytest.mark.unit
-def test_ann_settings_are_one_statement_and_sent_once_per_transaction():
-    """Each statement is a network round trip: the settings used to be two statements, repeated per query."""
-    from services.hybrid_search import configure_filtered_ann
-    session = MagicMock()
-    session.info = {}
-    transaction = object()
-    session.get_transaction.return_value = transaction
-
-    configure_filtered_ann(session, 60)
-    assert session.execute.call_count == 1
-    sql = str(session.execute.call_args.args[0])
-    assert "hnsw.iterative_scan" in sql and "hnsw.ef_search" in sql  # both settings in the one statement
-
-    configure_filtered_ann(session, 60)   # same transaction, same ef: nothing sent
-    configure_filtered_ann(session, 10)   # a smaller ef is covered by the larger one already set
-    assert session.execute.call_count == 1
-
-    configure_filtered_ann(session, 100)  # a larger ef needs the setting raised
-    assert session.execute.call_count == 2
-
-    session.get_transaction.return_value = object()  # a new transaction has forgotten the settings
-    configure_filtered_ann(session, 60)
-    assert session.execute.call_count == 3
 
 
 @pytest.mark.unit
@@ -153,29 +110,3 @@ def test_passage_search_still_fetches_details_for_candidates_that_lack_them():
         results = hybrid_search.semantic_search(session, 7, "q", limit=5, rerank=False, query_vector=[0.1] * 384)
     assert results[0]["title"] == "From the table"
     assert session.execute.call_count == 1
-
-
-def test_ann_settings_work_with_the_scoped_session_the_app_really_uses(tmp_path):
-    """uow.session is a scoped_session, which has no get_transaction(): a MagicMock session hid that."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import scoped_session, sessionmaker
-    from services.hybrid_search import _real_session
-    engine = create_engine(f"sqlite:///{tmp_path / 's.db'}")
-    session = scoped_session(sessionmaker(bind=engine))
-    try:
-        real = _real_session(session)
-        assert real.get_transaction() is None            # nothing begun yet
-        session.execute(__import__('sqlalchemy').text("SELECT 1"))
-        first = real.get_transaction()
-        assert first is not None and real.get_transaction() is first   # one transaction, a stable identity
-        session.commit()
-        session.execute(__import__('sqlalchemy').text("SELECT 1"))
-        assert real.get_transaction() is not first         # a new transaction after commit
-        real.info["ann_config"] = (first, 60)              # settings remembered for the old transaction ...
-        from services.hybrid_search import configure_filtered_ann
-        with patch.object(session, 'execute') as run:      # ... do not count for the new one
-            configure_filtered_ann(session, 60)
-        assert run.call_count == 1
-    finally:
-        session.remove()
-        engine.dispose()

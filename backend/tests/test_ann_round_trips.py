@@ -5,45 +5,13 @@ import numpy as np
 import pytest
 
 from services import hybrid_search
-from services.hybrid_search import configure_filtered_ann, retrieve_with_unchunked
+from services.hybrid_search import retrieve_with_unchunked
 
 
-def _session(defaults):
-    """A session whose connection reports `defaults` as what the database gave it at connect time."""
+def _session():
     session = MagicMock()
     session.info = {}
-    session.get_transaction.return_value = object()
-    session.connection.return_value.connection.info = {"ann_defaults": defaults}
     return session
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("defaults, k, sends", [
-    (("relaxed_order", 60), 60, False),    # the database defaults already cover it: no round trip
-    (("relaxed_order", 60), 10, False),    # a smaller ef_search is covered too
-    (("relaxed_order", 60), 100, True),    # a bigger one is not: set it for this transaction
-    (("strict_order", 60), 60, True),      # the wrong scan mode: set it
-    (("off", 60), 60, True),
-    (None, 60, True),                      # a database without the migration, or a failed check
-])
-def test_the_settings_statement_is_skipped_only_when_the_connection_already_has_them(defaults, k, sends):
-    session = _session(defaults)
-    configure_filtered_ann(session, k)
-    assert (session.execute.call_count == 1) is sends
-
-
-@pytest.mark.unit
-def test_anything_unexpected_about_the_connection_falls_back_to_sending_the_settings():
-    session = MagicMock()                  # a bare mock: .info.get() would return a truthy MagicMock
-    session.info = {}
-    session.get_transaction.return_value = object()
-    configure_filtered_ann(session, 60)
-    assert session.execute.call_count == 1
-
-    broken = _session(("relaxed_order", 60))
-    broken.connection.side_effect = RuntimeError("no connection")
-    configure_filtered_ann(broken, 60)
-    assert broken.execute.call_count == 1  # never wrong, only slower
 
 
 def _row(src, id, similarity, **extra):
@@ -55,7 +23,7 @@ def _row(src, id, similarity, **extra):
 
 @pytest.mark.unit
 def test_one_statement_returns_passages_and_unchunked_documents_in_the_shapes_callers_expect():
-    session = _session(("relaxed_order", 60))
+    session = _session()
     session.execute.return_value.mappings.return_value = [
         _row("p", 1, 0.70), _row("p", 1, 0.90, passage="the better passage"),   # two passages of one bookmark
         _row("p", 2, 0.80), _row("d", 9, 0.40), _row("d", 8, 0.60)]
@@ -69,7 +37,7 @@ def test_one_statement_returns_passages_and_unchunked_documents_in_the_shapes_ca
 
 
 @pytest.mark.unit
-def test_the_combined_statement_keeps_each_branch_hnsw_friendly_and_tenant_scoped():
+def test_the_combined_statement_limits_each_branch_and_is_tenant_scoped():
     sql = hybrid_search._COMBINED_SQL
     assert sql.count("ORDER BY c.embedding <=>") == 1 and sql.count("ORDER BY s.embedding <=>") == 1
     assert sql.count("LIMIT :k") == 1 and sql.count("LIMIT :doc_limit") == 1   # each branch is LIMITed
@@ -88,7 +56,7 @@ def test_the_combined_statement_returns_only_the_start_of_each_passage():
     long_passage = ("word " * 50).join(["\n\n"] * 3) + "tail " * 400
     row = {"src": "p", "id": 1, "passage": long_passage[:limit], "similarity": 0.9, "title": "T", "url": "u",
            "notes": "", "saved_at": None, "has_content": True, "kind": "passage"}
-    session = _session(("relaxed_order", 60))
+    session = _session()
     session.execute.return_value.mappings.return_value = [row]
     with patch.object(hybrid_search, "active_embedding_model_name", return_value="m"):
         passages, _ = retrieve_with_unchunked(session, 7, np.ones(384, dtype=np.float32))
@@ -156,45 +124,47 @@ def _statements_of_one_search(app, user_id):
     return sent
 
 
-def _set_defaults(app, enabled, level):
-    """Set (or clear) the vector-search defaults the way migrations 0015 (database) and 0017 (role) do."""
-    from sqlalchemy import text
-    from models import db
-    with app.app_context():
-        name = db.session.execute(text('SELECT current_database()')).scalar()
-        db.session.commit()
-        target = f'DATABASE "{name}"' if level == 'database' else 'ROLE CURRENT_USER'
-        with db.engine.connect().execution_options(isolation_level='AUTOCOMMIT') as conn:
-            for setting, value in (('hnsw.iterative_scan', 'relaxed_order'), ('hnsw.ef_search', '60')):
-                if enabled:
-                    conn.execute(text(f"ALTER {target} SET {setting} = '{value}'"))
-                else:
-                    conn.execute(text(f'ALTER {target} RESET {setting}'))
-        db.engine.dispose()   # new connections pick the defaults up (and record them) at connect time
-
-
-@pytest.mark.parametrize('level', ['database', 'role'])   # 0015 where the database is ours, 0017 on Supabase
-def test_a_real_search_sends_one_statement_when_the_connection_has_the_defaults(app, test_user, postgres_only, level):
-    _set_defaults(app, True, level)
-    try:
-        sent = _statements_of_one_search(app, test_user['id'])
-    finally:
-        _set_defaults(app, False, level)
-    assert len(sent) == 1 and sent[0].startswith("SELECT 'p' AS src"), sent   # was 3 statements, then 2
-
-
-def test_without_the_defaults_a_real_search_still_works_with_one_extra_statement(app, test_user, postgres_only):
-    _set_defaults(app, False, 'database')
-    _set_defaults(app, False, 'role')
+def test_a_real_search_sends_one_statement(app, test_user, postgres_only):
     sent = _statements_of_one_search(app, test_user['id'])
-    assert len(sent) == 2 and 'set_config' in sent[0] and sent[1].startswith("SELECT 'p' AS src"), sent
+    assert len(sent) == 1 and sent[0].startswith("SELECT 'p' AS src"), sent
+
+
+def test_a_search_finds_everything_the_user_has_however_much_closer_other_peoples_pages_are(
+        app, test_user, postgres_only):
+    """An index over everyone's vectors walks to the nearest ones first and can stop before it meets this user's."""
+    from sqlalchemy import text
+    from models import db, SavedContent, User
+    from services.hybrid_search import nearest_passages, retrieve, _vec_literal
+    query = np.asarray(_unit(1.0), dtype=np.float32)
+    rng = np.random.default_rng(1)
+    with app.app_context():
+        def add(user_id, rows):
+            bm = SavedContent(user_id=user_id, url=f'https://e.com/{user_id}', title='t', extracted_text='x')
+            db.session.add(bm)
+            db.session.flush()
+            db.session.execute(text(
+                "INSERT INTO content_chunks (content_id, user_id, kind, chunk_index, text, embedding, embedding_model) "
+                "VALUES (:c, :u, 'passage', :i, 'p', CAST(:e AS halfvec), 'm')"),
+                [{"c": bm.id, "u": user_id, "i": i, "e": _vec_literal(v)} for i, v in enumerate(rows)])
+            return bm.id
+        close = np.tile(query, (400, 1)) + rng.normal(0, 0.01, (400, 384))
+        neighbour = User(username=f"near_{test_user['id']}", email=f"near_{test_user['id']}@example.com", password_hash='x')
+        db.session.add(neighbour)
+        db.session.flush()
+        add(neighbour.id, close)
+        mine = add(test_user['id'], [_unit(0.0, 1.0), _unit(0.2, 1.0), _unit(0.5, 1.0)])
+        db.session.commit()
+        with patch('services.hybrid_search.active_embedding_model_name', return_value='m'):
+            assert [p['chunk_index'] for p in nearest_passages(db.session, test_user['id'], query)] == [2, 1, 0]
+            assert [r['content_id'] for r in retrieve(db.session, test_user['id'], [query])] == [mine]
+        db.session.rollback()
 
 
 @pytest.mark.unit
 def test_a_profile_row_ranks_its_bookmark_but_a_page_passage_is_shown():
     """The profile row ("Useful when: ... Key concepts: ...") is Fuze's own index text: it showed up as the
     search snippet and as a recommendation's "why" whenever it matched better than the page's passages."""
-    session = _session(("relaxed_order", 60))
+    session = _session()
     session.execute.return_value.mappings.return_value = [
         _row("p", 1, 0.95, kind="profile", passage="first page passage"),   # the SQL swaps the profile text out
         _row("p", 1, 0.70, passage="the matching page passage"),
@@ -242,7 +212,7 @@ def test_real_retrieval_shows_a_page_passage_when_the_profile_row_matched_best(a
         for cid, kind, idx, body, emb in rows:
             db.session.execute(text(
                 "INSERT INTO content_chunks (content_id, user_id, kind, chunk_index, text, embedding, embedding_model) "
-                "VALUES (:c, :u, :k, :i, :t, CAST(:e AS vector), 'm')"),
+                "VALUES (:c, :u, :k, :i, :t, CAST(:e AS halfvec), 'm')"),
                 {"c": cid, "u": test_user['id'], "k": kind, "i": idx, "t": body, "e": _vec_literal(emb)})
         db.session.commit()
         with patch('services.hybrid_search.active_embedding_model_name', return_value='m'):
