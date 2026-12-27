@@ -51,6 +51,7 @@ def url_error(url):
 CAPTURE_FIELD_RULES = {
     'text': {'max_string_length': None},
     'html': {'max_string_length': None},
+    'transcript': {'max_string_length': None},
 }
 
 
@@ -591,11 +592,11 @@ def extract_url_content():
     if (invalid := url_error(url)):
         return invalid
 
-    if is_instagram_post(url):
+    if is_instagram_post(url) or queue_for_page(url) == INSTAGRAM_QUEUE:
         # Only the job that reads a saved post asks Instagram: a preview would spend one more of the few requests it
-        # allows, or wait ten seconds for a host that Instagram does not answer.
+        # allows. And a site that this host can't reach would keep the user waiting for nothing.
         return jsonify({'title': '', 'description': '', 'url': url, 'success': False,
-                        'message': 'Fuze reads and names Instagram posts after you save them'}), 200
+                        'message': 'Fuze reads and names this page after you save it'}), 200
 
     try:
         scraped = scrape_url_summary(url)

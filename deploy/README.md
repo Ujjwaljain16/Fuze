@@ -32,8 +32,8 @@ referenced by `DATABASE_URL` and `REDIS_URL`.
 
 ## Instagram worker on its own host
 
-Hugging Face gets no answer from Instagram ([details](../docs/CONTENT_ACQUISITION.md)). Everything else can stay there
-while one worker on another host reads Instagram posts, and `huggingface.co` pages, whose address inside a Space is
+Hugging Face gets no answer from Instagram or YouTube ([details](../docs/CONTENT_ACQUISITION.md)). Everything else can stay there
+while one worker on another host reads Instagram posts, YouTube videos and `huggingface.co` pages, whose address inside a Space is
 private and therefore blocked: it takes them from their own queue in the same Redis and
 stores them in the same database. It opens no port, so it needs no domain, no Caddy and no ingress rules. It
 fits in 512 MB of memory and 0.2 CPU, also with a video close to the 50 MB limit.

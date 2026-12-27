@@ -29,6 +29,10 @@ def _host(parsed) -> str:
     return (parsed.hostname or '').lower().removeprefix('www.')
 
 
+def is_youtube_page(url: str) -> bool:
+    return _host(urlparse(url)) in _YOUTUBE_HOSTS
+
+
 def youtube_id(url: str) -> Optional[str]:
     parsed = urlparse(url)
     host = _host(parsed)

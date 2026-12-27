@@ -207,7 +207,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
         else:
             counts["deferred"] += 1
 
-    # 3. Reels stored with their caption alone, for lack of quota or because something was down.
+    # 3. Reels and YouTube videos stored with their caption alone, for lack of quota or because something was down.
     being_read = _retry_videos(redis_conn, now, counts)
 
     # 4. Embedded with text but never analysed. Reading a video ends in an analysis of its own.
@@ -299,14 +299,13 @@ def video_job_id(bookmark_id: int) -> str:
 def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]:
     """Enqueue the videos that are due another try; returns the bookmarks being read, newest first."""
     from models import BookmarkMetadata, SavedContent, db
-    from scrapers.instagram import STRATEGY
     from services.multi_user_api_manager import has_gemini_allowance
     from services.task_queue import INSTAGRAM_QUEUE, enqueue_unique, get_queue, instagram_has_own_worker, is_job_active
-    from services.video_reader import MAY_PASS, OUT_OF_QUOTA, retry_due
+    from services.video_reader import MAY_PASS, OUT_OF_QUOTA, VIDEO_SOURCES, retry_due
 
     waiting = (db.session.query(SavedContent.id, SavedContent.user_id, BookmarkMetadata.jsonb_payload)
                .join(BookmarkMetadata, BookmarkMetadata.bookmark_id == SavedContent.id)
-               .filter(SavedContent.strategy_used == STRATEGY, SavedContent.scrape_status == 'SUCCESS',
+               .filter(SavedContent.strategy_used.in_(VIDEO_SOURCES), SavedContent.scrape_status == 'SUCCESS',
                        SavedContent.saved_at > now - timedelta(days=VIDEO_RETRY_DAYS),
                        BookmarkMetadata.jsonb_payload['video_read'].as_string().in_(OUT_OF_QUOTA + MAY_PASS))
                .order_by(SavedContent.saved_at.desc())

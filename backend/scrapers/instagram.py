@@ -17,6 +17,7 @@ MIN_POST_WORDS = 3
 # How services/video_reader.py labels what a post's video says and shows, after the caption.
 VIDEO_SAID, VIDEO_TEXT, VIDEO_SEEN = "Said in the video:", "Text on screen:", "Seen in the video:"
 VIDEO_ENGLISH = "Said in the video, in English:"
+VIDEO_NOTES = "Fuze's notes on the video:"
 MIN_NOTE_WORDS = 2
 
 _CONTEXT = re.compile(r'"contextJSON":"((?:\\.|[^"\\])*)"')

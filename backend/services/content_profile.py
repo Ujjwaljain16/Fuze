@@ -13,13 +13,14 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.logging_config import get_logger
-from scrapers.instagram import STRATEGY as INSTAGRAM, enough_to_describe, note_says_enough
+from scrapers.instagram import STRATEGY as INSTAGRAM, VIDEO_SAID, enough_to_describe, note_says_enough
 from utils.prompt_data import DATA_RULE, data_block
 
 logger = get_logger(__name__)
 
 PROFILE_VERSION = "profile-v1"
 MAX_INPUT_CHARS = 12000
+TRANSCRIPT_PARTS = 8
 
 CONTENT_TYPES = [
     "tutorial", "guide", "reference", "documentation", "article", "opinion", "news",
@@ -35,14 +36,16 @@ to what its owner is trying to do later. Be specific to THIS item; do not pad.
 {item}
 
 Return a JSON object with exactly these keys:
-- "summary": 2-3 sentences on what this item is and what it covers.
+{keys}
+If the content is empty or unreadable, base the profile on the title, URL and note, and say so in the summary."""
+
+PROFILE_KEYS = f"""- "summary": 2-3 sentences on what this item is and what it covers.
 - "teaches_or_solves": 1-5 short phrases, each a concrete thing a reader learns or a problem it helps solve.
 - "key_concepts": 3-8 key concepts or topics, most important first.
 - "use_when": one sentence describing the situation or goal in which someone would want this item.
-- "audience_level": one of {levels}.
-- "content_type": one of {types}.
-- "technologies": named languages, frameworks, libraries, tools or services actually discussed; [] if none.
-If the content is empty or unreadable, base the profile on the title, URL and note, and say so in the summary."""
+- "audience_level": one of {", ".join(LEVELS)}.
+- "content_type": one of {", ".join(CONTENT_TYPES)}.
+- "technologies": named languages, frameworks, libraries, tools or services actually discussed; [] if none."""
 
 
 _SOCIAL_POST_RULE = """
@@ -60,17 +63,29 @@ def can_describe(content) -> bool:
     return bool(content.extracted_text) or note_says_enough(content.notes)
 
 
+def _excerpt(text: str) -> str:
+    """What fits in the prompt: the start of a page, but parts from all over a long transcript, whose start is small talk."""
+    said = text.find(VIDEO_SAID)
+    if len(text) <= MAX_INPUT_CHARS or said < 0:
+        return text[:MAX_INPUT_CHARS]
+    description, speech = text[:said][:MAX_INPUT_CHARS // 3], text[said:]
+    size = (MAX_INPUT_CHARS - len(description)) // TRANSCRIPT_PARTS
+    if len(speech) <= size * TRANSCRIPT_PARTS:
+        return description + speech
+    starts = ((len(speech) - size) * i // (TRANSCRIPT_PARTS - 1) for i in range(TRANSCRIPT_PARTS))
+    return description + '\n[...]\n'.join(speech[start:start + size] for start in starts)
+
+
 def build_prompt(title: str, url: str, notes: str, text: str, social_post: bool = False) -> str:
     item = (f"Title: {(title or '').strip() or '(none)'}\n"
             f"URL: {(url or '').strip() or '(none)'}\n"
             f"Owner's note: {(notes or '').strip() or '(none)'}\n"
-            f"Content (may be truncated):\n{(text or '')[:MAX_INPUT_CHARS]}")
+            f"Content (may be truncated):\n{_excerpt(text or '')}")
     return _PROMPT.format(
         data_rule=DATA_RULE,
         source_rule=_SOCIAL_POST_RULE if social_post else "",
         item=data_block(item),
-        levels=", ".join(LEVELS),
-        types=", ".join(CONTENT_TYPES),
+        keys=PROFILE_KEYS,
     )
 
 
@@ -183,6 +198,21 @@ def reuse_profile(session, content) -> bool:
             .limit(1).scalar())
     if not data or data.get("profile_version") != PROFILE_VERSION:
         return False
+    return _describe_with(session, content, data)
+
+
+def use_video_profile(session, content) -> bool:
+    """Take the profile that came with the reading of the video, so that a video costs one Gemini request, not two.
+    Not when the owner wrote a note: Gemini has not seen it, and it often says what the video is wanted for."""
+    from models import BookmarkMetadata
+    meta = session.get(BookmarkMetadata, content.id)
+    data = meta.jsonb_payload.get("video_profile") if meta else None
+    if not data or (content.notes or "").strip():
+        return False
+    return _describe_with(session, content, data)
+
+
+def _describe_with(session, content, data: Dict[str, Any]) -> bool:
     profile = parse_profile(data)
     if profile is None:
         return False
