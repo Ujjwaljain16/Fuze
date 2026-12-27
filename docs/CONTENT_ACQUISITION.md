@@ -262,7 +262,8 @@ off. A refusal is never answered with a login, a proxy or a browser identity.
   (`#LearnDocker` becomes "learn docker"; `#viral` and the like are dropped), then what the video says and shows.
 - **The video** (`services/video_reader.py`): when the page links to the video file, the job downloads it once from
   Instagram's CDN (up to 50 MB and 10 minutes) and asks Gemini, on the user's own key when they have one, for the
-  speech, the text on screen and one sentence on what is seen. The video goes to Google for that and is not kept by
+  speech (also translated when it is not English, which the embedding model needs), the text on screen and one sentence
+  on what is seen. The video goes to Google for that and is not kept by
   Fuze. It costs about 100 input tokens per second of video and counts as one of the user's requests. Not every Reel
   comes with a video address. `bookmark_metadata` has `has_video_url` and `video_read` (`ok`, or why not: `quota`,
   `no_key`, `no_video_address`, `download_failed`, ...). The caption is stored before the video is read, so it is

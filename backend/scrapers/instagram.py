@@ -16,6 +16,7 @@ MAX_TITLE = 90
 MIN_POST_WORDS = 3
 # How services/video_reader.py labels what a post's video says and shows, after the caption.
 VIDEO_SAID, VIDEO_TEXT, VIDEO_SEEN = "Said in the video:", "Text on screen:", "Seen in the video:"
+VIDEO_ENGLISH = "Said in the video, in English:"
 MIN_NOTE_WORDS = 2
 
 _CONTEXT = re.compile(r'"contextJSON":"((?:\\.|[^"\\])*)"')
@@ -184,5 +185,5 @@ def enough_to_describe(text: Optional[str], note: Optional[str]) -> bool:
     "wait for it 😂", a model invents a subject, and the post is then recommended for it."""
     _, _, body = (text or "").partition("\n")
     # "A woman dances in a kitchen" can be written about any video; it does not say why this one was saved.
-    said = re.sub(rf"(?m)^(?:Topics:|{VIDEO_SAID}|{VIDEO_TEXT})", " ", body.partition(VIDEO_SEEN)[0])
+    said = re.sub(rf"(?m)^(?:Topics:|{VIDEO_SAID}|{VIDEO_ENGLISH}|{VIDEO_TEXT})", " ", body.partition(VIDEO_SEEN)[0])
     return note_says_enough(note) or len(_meaningful_words(said)) >= MIN_POST_WORDS
