@@ -373,3 +373,52 @@ def test_notes_are_checked_and_belong_to_their_owner(app, client, auth_headers, 
     assert statuses(app, theirs)[0] == 'private'
     assert client.put(f'/api/bookmarks/{theirs}/notes', json={'notes': ['x']}, headers=auth_headers).status_code == 400
     assert client.put(f'/api/bookmarks/{theirs}/notes', json={'notes': 'x'}).status_code == 401
+
+
+# ---------------------------------------------------------------- changes that arrive while a job runs
+
+def test_a_note_added_during_the_embedding_is_embedded_next(app, test_user):
+    from services import bookmark_processing_service as service
+    from services.bookmark_saving import update_notes
+    bookmark_id = add_bookmark(app, test_user['id'], extracted_text='Instagram Reel', embedding_status='PENDING')
+
+    def embed(**_):
+        with patch('services.bookmark_saving.request_indexing'):
+            update_notes(test_user['id'], bookmark_id, 'docker networking')
+        return [0.1] * 768
+    with app.app_context(), patch.object(service, 'generate_comprehensive_embedding', side_effect=embed), \
+            patch.object(service, 'validate_embedding', return_value=True), patch('services.task_queue.enqueue_unique') as analysis:
+        service.generate_embedding_task(bookmark_id, test_user['id'])
+    assert statuses(app, bookmark_id) == ('docker networking', 'PENDING', 'PENDING')
+    analysis.assert_not_called()
+
+
+def test_a_note_added_during_the_analysis_is_described_next(app, test_user):
+    from models import ContentAnalysis
+    from services.background_analysis_service import analyze_content
+    from services.bookmark_saving import update_notes
+    bookmark_id = add_bookmark(app, test_user['id'], extracted_text='Docker networking explained in detail', analysis_status='PENDING')
+
+    def describe(*_, **__):
+        with patch('services.bookmark_saving.request_indexing'):
+            update_notes(test_user['id'], bookmark_id, 'for the k8s project')
+        return {'summary': 'old'}
+    with patch('services.content_profile.generate_profile', side_effect=describe), \
+            patch('services.content_profile.store_profile') as store, app.app_context():
+        analyze_content(bookmark_id, test_user['id'])
+        assert ContentAnalysis.query.filter_by(content_id=bookmark_id).count() == 0
+    store.assert_not_called()
+    assert statuses(app, bookmark_id)[2] == 'PENDING'
+
+
+def test_the_profile_goes_with_the_note_it_was_made_from(app, test_user):
+    from models import ContentAnalysis, db
+    from services.background_analysis_service import analyze_content
+    bookmark_id = add_bookmark(app, test_user['id'], extracted_text='Instagram Reel by @a\n\nwait for it',
+                               strategy_used='API:instagram', analysis_status='PENDING')
+    with app.app_context():
+        db.session.add(ContentAnalysis(content_id=bookmark_id, analysis_data={'summary': 'docker'}))
+        db.session.commit()
+        analyze_content(bookmark_id, test_user['id'])
+        assert ContentAnalysis.query.filter_by(content_id=bookmark_id).count() == 0
+    assert statuses(app, bookmark_id)[2] == 'SKIPPED'

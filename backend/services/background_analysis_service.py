@@ -73,18 +73,23 @@ class BackgroundAnalysisService:
         try:
             logger.info("bg_analysis_analyzing_content", extra={"content_id": content_id, "user_id": target_user_id, "run_id": run_id})
 
-            from services.content_profile import INSTAGRAM, can_describe
+            from services.content_profile import INSTAGRAM, can_describe, remove_profile
             if not can_describe(content):
                 # Final until the owner adds a note (BookmarkService.set_notes puts it back to PENDING).
                 logger.info("bg_analysis_skipped_nothing_to_describe", extra={"content_id": content_id})
                 content.analysis_status = 'SKIPPED'
+                remove_profile(db.session, content_id)  # made from a note that is gone, it would still be recommended
                 db.session.commit()
+                from services.cache_invalidation_service import cache_invalidator
+                cache_invalidator.after_analysis_complete(content_id, content.user_id)
+                self.redis_cache.invalidate_user_recommendations(content.user_id)
                 return
 
             start_time = time.time()
             item = dict(title=content.title or "", url=content.url or "", notes=content.notes or "",
                         text=content.extracted_text or content.title or content.url or "Untitled content",
                         social_post=content.strategy_used == INSTAGRAM)
+            described = (content.notes, content.extracted_text)
             api_key = None
             fallback_key = None
 
@@ -177,6 +182,20 @@ class BackgroundAnalysisService:
                     pipeline_run_id=run_id,
                     sequence=6,
                     error={"error_code": "ANALYSIS_FAILED", "retryable": True}
+                )
+                return
+
+            db.session.refresh(content)
+            if (content.notes, content.extracted_text) != described:
+                # A new note or video arrived meanwhile and left the bookmark PENDING: the reconciler describes that.
+                logger.info("bg_analysis_outdated", extra={"content_id": content_id})
+                publish_pipeline_event(
+                    event_type="bookmark.pipeline.analysis.failed",
+                    bookmark_id=content_id,
+                    user_id=target_user_id,
+                    pipeline_run_id=run_id,
+                    sequence=6,
+                    error={"error_code": "CONTENT_CHANGED", "retryable": True}
                 )
                 return
 

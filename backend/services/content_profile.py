@@ -162,6 +162,14 @@ def store_profile(session, content, profile: Dict[str, Any], model_name: Optiona
     return row
 
 
+def remove_profile(session, content_id: int) -> None:
+    from sqlalchemy import text
+    from models import ContentAnalysis
+    session.query(ContentAnalysis).filter_by(content_id=content_id).delete()
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("DELETE FROM content_chunks WHERE content_id = :id AND kind = 'profile'"), {"id": content_id})
+
+
 def index_profile_chunk(session, content_id: int, user_id: int, title: str, profile: Dict[str, Any]) -> None:
     """Embed the profile and store it as the item's 'profile' row in content_chunks (Postgres only)."""
     if session.get_bind().dialect.name != "postgresql":
