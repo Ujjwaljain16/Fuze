@@ -171,13 +171,14 @@ def fetch(monkeypatch):
     """The patched safe_get, with no waiting, an empty cache and a closed breaker."""
     monkeypatch.delenv('INSTAGRAM_PUBLIC_FETCH_ENABLED', raising=False)
     monkeypatch.setattr(sa, '_instagram_wait_turn', lambda *a, **k: None)
-    cache, breaker = {}, MagicMock()
+    from utils.redis_utils import redis_cache
+    stored, client, breaker = {}, MagicMock(), MagicMock()
+    client.get.side_effect = stored.get
+    client.setex.side_effect = lambda key, ttl, value: stored.__setitem__(key, value) or True
+    client.delete.side_effect = lambda key: stored.pop(key, None)
     breaker.allow_request.return_value = True
-    with patch.object(sa, 'safe_get') as get, patch('utils.redis_utils.redis_cache') as redis, \
+    with patch.object(sa, 'safe_get') as get, patch.object(redis_cache, 'redis_client', client), \
             patch('core.circuit_breaker.RedisCircuitBreaker', return_value=breaker):
-        redis.get_cache.side_effect = lambda key: json.loads(cache[key]) if key in cache else None
-        redis.set_cache.side_effect = lambda key, value, ttl: cache.__setitem__(key, json.dumps(value))
-        redis.delete_cache.side_effect = lambda key: cache.pop(key, None)
         get.breaker = breaker
         yield get
 
@@ -544,11 +545,7 @@ def read_share(app, fetch):
                 patch('services.bookmark_processing_service.PipelineOrchestrator') as orchestrator:
             process_bookmark_content_task(bookmark_id, SHARE, user_id)
         return fetch_page, orchestrator.return_value.request_embedding
-    kept = {}
-    with patch('services.bookmark_processing_service.redis_cache') as cache:
-        cache.get_cache.side_effect = kept.get
-        cache.set_cache.side_effect = lambda key, value, ttl: kept.__setitem__(key, value)
-        yield run
+    return run
 
 
 def test_a_bookmark_saved_by_a_share_link_gets_its_posts_address(app, test_user, read_share):

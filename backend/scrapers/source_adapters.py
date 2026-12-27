@@ -641,8 +641,8 @@ def known_instagram_post(url: str) -> Optional[str]:
     if not is_instagram_share(url):
         return None
     from utils.redis_utils import redis_cache
-    code = redis_cache.get_cache(_share_cache_key(url))
-    return f"https://www.instagram.com/p/{code}/" if code else None
+    known = redis_cache.get_cache(_share_cache_key(url))
+    return f"https://www.instagram.com/p/{known['code']}/" if known else None
 
 
 def _instagram_post_code(url: str) -> Optional[str]:
@@ -651,7 +651,8 @@ def _instagram_post_code(url: str) -> Optional[str]:
         return code
     from utils.redis_utils import redis_cache
     if (code := _ask_instagram(lambda: _follow_instagram_share(url))):
-        redis_cache.set_cache(_share_cache_key(url), code, ttl=_INSTAGRAM_SHARE_SECONDS)
+        # Not the bare code: the cache writes a string as it is, but reads everything back as JSON.
+        redis_cache.set_cache(_share_cache_key(url), {"code": code}, ttl=_INSTAGRAM_SHARE_SECONDS)
     return code
 
 
