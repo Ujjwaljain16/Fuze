@@ -38,7 +38,7 @@ WORKER_ROLE = 'worker'
 # requests; RQ workers run one job at a time plus the reconciler, so they need few connections.
 # (env var for pool_size, default), (env var for max_overflow, default)
 _POOL_SETTINGS = {
-    WEB_ROLE: (('DB_POOL_SIZE', 5), ('DB_MAX_OVERFLOW', 5)),
+    WEB_ROLE: (('DB_POOL_SIZE', 3), ('DB_MAX_OVERFLOW', 2)),
     WORKER_ROLE: (('DB_WORKER_POOL_SIZE', 2), ('DB_WORKER_MAX_OVERFLOW', 1)),
 }
 

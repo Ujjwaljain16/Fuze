@@ -58,7 +58,7 @@ def test_web_role_is_the_default_pool(clean_pool_env, role):
     if role:
         clean_pool_env.setenv('FUZE_PROCESS_ROLE', role)
     cfg = DatabaseConfig()
-    assert (cfg.pool_size, cfg.max_overflow) == (5, 5)
+    assert (cfg.pool_size, cfg.max_overflow) == (3, 2)
 
     clean_pool_env.setenv('DB_POOL_SIZE', '4')
     clean_pool_env.setenv('DB_MAX_OVERFLOW', '2')
@@ -82,3 +82,15 @@ def test_worker_entry_point_marks_the_process_as_a_worker(clean_pool_env):
         worker.main()
     assert seen['role'] == 'worker'
     assert 'FUZE_PROCESS_ROLE' not in os.environ  # not leaked into the rest of the suite
+
+
+@pytest.mark.unit
+def test_a_worker_without_redis_waits_before_it_exits():
+    """supervisord starts it again at once, so two of them kept both processors busy while Redis was away."""
+    from unittest.mock import patch
+
+    import worker
+    with patch('services.task_queue.get_queue_connection', return_value=None), patch('core.sentry_setup.init_sentry'), \
+         patch('worker.time.sleep') as sleep, pytest.raises(SystemExit):
+        worker.run_single_worker(None)
+    sleep.assert_called_once_with(worker.RESTART_PAUSE_SECONDS)
