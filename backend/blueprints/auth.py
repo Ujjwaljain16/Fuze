@@ -669,6 +669,8 @@ def reset_password():
         from core import cache_keys
         from utils.redis_utils import redis_cache
         redis_cache.delete_cache(cache_keys.profile(user_data['id']))
+        from services.multi_user_api_manager import api_manager
+        api_manager.forget_cached_key(user_data['id'])
         from core import login_throttle
         login_throttle.clear_client_failures(user_data['id'], request.remote_addr or 'unknown')
         logger.info(f"Password reset with Google: user={user_data['id']}")

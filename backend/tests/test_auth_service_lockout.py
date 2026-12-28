@@ -4,6 +4,9 @@ from unittest.mock import MagicMock, patch
 from models import User
 from services.auth_service import AuthService
 
+IDENTITIES = [{'provider': 'google', 'identity_data': {'email': email, 'email_verified': True}}
+              for email in ('locked@example.com', 'new_oauth@example.com')]
+
 
 @pytest.mark.unit
 def test_a_password_lockout_leaves_google_sign_in_open():
@@ -19,7 +22,7 @@ def test_a_password_lockout_leaves_google_sign_in_open():
     mock_uow.users.get_by_provider_id.return_value = user
     with patch('flask_jwt_extended.create_access_token', return_value='access'),          patch('flask_jwt_extended.create_refresh_token', return_value='refresh'),          patch('flask_jwt_extended.decode_token', return_value={'jti': 'jti-1'}):
         signed_in, _, _ = service.handle_supabase_oauth({'email': 'locked@example.com', 'id': 'supa_123',
-                                                         'email_confirmed_at': '2026-01-01T00:00:00Z'})
+                                                         'email_confirmed_at': '2026-01-01T00:00:00Z', 'identities': IDENTITIES})
     assert signed_in is user
 
 
@@ -37,7 +40,7 @@ def test_oauth_emits_user_registered_event():
          patch('flask_jwt_extended.decode_token', return_value={'jti': 'jti-123'}):
 
         user, access, refresh = service.handle_supabase_oauth({'email': 'new_oauth@example.com', 'id': 'supa_999',
-                                                                 'email_confirmed_at': '2026-01-01T00:00:00Z'})
+                                                                 'email_confirmed_at': '2026-01-01T00:00:00Z', 'identities': IDENTITIES})
         assert user is not None
         assert access == 'access'
         # Verify emit was called for UserRegistered

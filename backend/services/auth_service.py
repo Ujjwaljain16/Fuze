@@ -285,20 +285,16 @@ class AuthService:
         from core.sessions import revoke_user_sessions
 
         email, provider_id = self._verified_identity(supa_user)
-        # Supabase can confirm an email without proving it (sign-up with a password while its
-        # confirmation emails are off). Only an address that Google itself vouches for counts here.
-        identities = _supabase_field(supa_user, 'identities') or []
-        details = [i.get('identity_data') or {} for i in identities if i.get('provider') == 'google']
-        if not any(d.get('email_verified') is True and (d.get('email') or '').lower().strip() == email for d in details):
-            raise AuthenticationFailed("Google has not verified that this email address is yours.")
-
         user = self.uow.users.get_by_provider_id(provider_id, provider_name='google') or self.uow.users.get_by_email(email)
         if not user:
             raise AuthenticationFailed("No Fuze account uses that Google account's email address.")
+        metadata = {**(user.user_metadata or {}), 'password_set': True}
+        if user.provider_user_id != provider_id:
+            metadata.pop('api_key', None)  # may be the previous holder's Gemini key, which would see this user's pages
         user.password_hash = self.hash_password(new_password)
         user.provider_name = 'google'
         user.provider_user_id = provider_id
-        user.user_metadata = {**(user.user_metadata or {}), 'password_set': True}
+        user.user_metadata = metadata
         self.record_successful_login(user)  # a locked account opens again
         revoke_user_sessions(self.uow, user.id, reason='password_reset')
         self.uow.flush()
@@ -314,4 +310,10 @@ class AuthService:
             raise AuthenticationFailed("OAuth provider returned no user id")
         if not (_supabase_field(supa_user, 'email_confirmed_at') or _supabase_field(supa_user, 'confirmed_at')):
             raise AuthenticationFailed("Your Google email address is not verified.")
+        # Supabase can confirm an email without proving it (sign-up with a password while its
+        # confirmation emails are off). Only an address that Google itself vouches for counts.
+        identities = _supabase_field(supa_user, 'identities') or []
+        details = [i.get('identity_data') or {} for i in identities if i.get('provider') == 'google']
+        if not any(d.get('email_verified') is True and (d.get('email') or '').lower().strip() == email for d in details):
+            raise AuthenticationFailed("Google has not verified that this email address is yours.")
         return email, str(provider_id)
