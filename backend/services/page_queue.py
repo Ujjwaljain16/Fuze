@@ -84,8 +84,9 @@ def wake(session) -> None:
         session.execute(text("SELECT pg_notify(:channel, '')"), {'channel': CHANNEL})
 
 
-def add(bookmark_id: int, queued_for: str) -> bool:
-    """Queue a saved bookmark ahead of the imports. False when that failed and the caller has to use RQ."""
+def add(bookmark_id: int, queued_for: Optional[str]) -> bool:
+    """Queue a saved bookmark ahead of the imports, or among them with `queued_for` None. False when that failed
+    and the caller has to use RQ."""
     from models import SavedContent
     from uow.unit_of_work import UnitOfWork
     needs_fetch = and_(SavedContent.import_queued_at.isnot(None),

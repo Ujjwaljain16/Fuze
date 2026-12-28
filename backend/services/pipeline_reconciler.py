@@ -8,7 +8,8 @@ enqueues the missing step again. Jobs use fixed ids per bookmark and stage, so a
 never runs the work twice.
 
   scrape PENDING for a while          -> enqueue the fetch again
-  scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up
+  scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up; also a page that could only
+                                         be read in part, whose text is kept meanwhile
   fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed),
                                          backing off to once a day while it keeps failing
   embedded, analysis PENDING/FAILED   -> queue the analysis, backing off 1h, 6h, 24h between
@@ -25,9 +26,10 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import AbstractSet, Dict, Optional, Set
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 
 from core.logging_config import get_logger
+from services import page_queue
 from services.page_queue import add_description, given_up_on, hand_over
 
 logger = get_logger(__name__)
@@ -126,7 +128,8 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     """One pass. Safe to run from several processes: a Redis lock lets only one pass run at a time."""
     from models import SavedContent, db
     from services.pipeline_orchestrator import PipelineOrchestrator, embedding_job_id
-    from services.task_queue import bookmark_job_id, enqueue_bookmark_processing, is_job_active
+    from services.task_queue import (INSTAGRAM_QUEUE, bookmark_job_id, enqueue_bookmark_processing, is_job_active,
+                                     queue_for_page)
 
     now = now or datetime.utcnow()
     counts = {"fetch_requeued": 0, "fetch_gave_up": 0, "embedding_requeued": 0,
@@ -147,7 +150,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
 
     # 1. Fetches that never ran or failed for a reason that may have passed.
     candidates = (db.session.query(SavedContent.id, SavedContent.url, SavedContent.user_id,
-                                   SavedContent.scrape_status, SavedContent.scraped_at)
+                                   SavedContent.scrape_status, SavedContent.scraped_at, SavedContent.has_extracted_text)
                   .filter(or_(
                       (SavedContent.scrape_status == 'PENDING') & (SavedContent.saved_at < stale)
                       & or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale)
@@ -158,7 +161,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
                   .limit(CANDIDATE_WINDOW).all())
     attempts_by_id = _fetch_attempts_many(redis_conn, [c[0] for c in candidates])
     handled = 0
-    for bookmark_id, url, user_id, status, scraped_at in candidates:
+    for bookmark_id, url, user_id, status, scraped_at, has_text in candidates:
         attempts = attempts_by_id.get(bookmark_id, 0)
         if (attempts < len(FETCH_RETRY_BACKOFF) and status == 'FAILED_FETCH' and scraped_at
                 and _naive_utc(scraped_at) > now - FETCH_RETRY_BACKOFF[attempts]):
@@ -174,9 +177,16 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
         if attempts >= len(FETCH_RETRY_BACKOFF):
             # Terminal: drop it out of this oldest-first window so it can't crowd out new work.
             db.session.query(SavedContent).filter(SavedContent.id == bookmark_id).update(
-                {SavedContent.scrape_status: 'FAILED'}, synchronize_session=False)
+                {SavedContent.scrape_status: case((SavedContent.has_extracted_text, 'SUCCESS'), else_='FAILED')},
+                synchronize_session=False)
             db.session.commit()
             counts["fetch_gave_up"] += 1
+            continue
+        if status == 'FAILED_FETCH' and has_text and queue_for_page(url) != INSTAGRAM_QUEUE:
+            # Not urgent, and a reader outage during an import leaves many of these: no RQ job for each.
+            if page_queue.add(bookmark_id, None):
+                _count_fetch_attempt(redis_conn, bookmark_id)
+                counts["fetch_requeued"] += 1
             continue
         hand_over(bookmark_id)
         if enqueue_bookmark_processing(bookmark_id, url, user_id) is not None:

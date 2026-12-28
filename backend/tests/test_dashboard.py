@@ -92,6 +92,7 @@ def test_every_bookmark_is_in_exactly_one_stage_and_the_rate_is_done_over_total(
         (('SUCCESS', 'SUCCESS', 'GAVE_UP', 'text'), 'analyzed'),         # searchable by its text; not tried again
         (('SUCCESS', 'SUCCESS', 'PENDING', ''), 'unreadable'),           # read, but no text came back
         (('FAILED_FETCH', 'PENDING', 'PENDING', None), 'unreadable'),    # was counted as indexing too
+        (('FAILED_FETCH', 'SUCCESS', 'PENDING', 'text'), 'analyzing'),   # read in part, and tried again later
         (('PENDING', 'PENDING', 'FAILED', None), 'scraping'),
     ]
     with app.app_context():

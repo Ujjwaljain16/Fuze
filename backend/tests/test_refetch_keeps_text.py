@@ -83,3 +83,22 @@ def test_a_url_as_title_is_replaced_by_the_pages_own(app, test_user, monkeypatch
     doc = _fetch(_html(CONSENT), ReaderResult(ok=False, retryable=True))
     row = _refetch(app, test_user['id'], _saved(app, test_user['id'], None, title=URL, content_hash=None), doc)
     assert row.title == 'Example'
+
+
+def test_a_page_read_in_part_because_the_reader_was_down_is_read_again(app, test_user, monkeypatch):
+    monkeypatch.setenv("ENABLE_READER_FALLBACK", "true")
+    reader_down = _fetch(_html(SHELL), ReaderResult(ok=False, retryable=True))
+    bookmark_id = _saved(app, test_user['id'], None, content_hash=None, scrape_status='PENDING')
+    for _ in range(2):
+        row = _refetch(app, test_user['id'], bookmark_id, reader_down)
+        assert SHELL in row.extracted_text and row.scrape_status == 'FAILED_FETCH'
+    row = _refetch(app, test_user['id'], bookmark_id,
+                   _fetch(_html(SHELL), ReaderResult(ok=True, content=ARTICLE, title="x", final_url=URL, http_status=200)))
+    assert len(row.extracted_text) > len(SHELL) * 5 and row.scrape_status == 'SUCCESS'
+
+
+def test_a_short_page_that_the_reader_did_answer_for_is_final(app, test_user, monkeypatch):
+    monkeypatch.setenv("ENABLE_READER_FALLBACK", "true")
+    doc = _fetch(_html(SHELL), ReaderResult(ok=False, retryable=False))
+    row = _refetch(app, test_user['id'], _saved(app, test_user['id'], None, content_hash=None), doc)
+    assert row.scrape_status == 'SUCCESS'

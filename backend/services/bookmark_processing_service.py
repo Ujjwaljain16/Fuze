@@ -376,11 +376,15 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 content_hash = compute_content_hash(extracted_text)
                 provider_raw_payload.update(_record_of_kept_video(uow, bookmark_id, strategy_used))
 
+            # A poor page, because the reader was down: it is kept, and FAILED_FETCH has the reconciler ask again.
+            poor_for_now = isinstance(scraped, ContentDocument) and scraped.retryable
+            asked_again = poor_for_now and bookmark.scrape_status == 'FAILED_FETCH'
+
             # Idempotency check: Content hash unchanged?
             needs_embedding = bookmark.embedding_status != 'SUCCESS'
             if getattr(bookmark, 'content_hash', None) == content_hash and content_hash:
                 logger.info("bg_acquisition_idempotency_skip", extra={"bookmark_id": bookmark_id, "hash": content_hash})
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if asked_again else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
             elif has_captured_content(bookmark) and strategy_used not in VIDEO_SOURCES and not (
@@ -394,7 +398,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                     and fetch_is_worse(bookmark.extracted_text, scraped)):
                 logger.info("bg_acquisition_kept_better_text", extra={"bookmark_id": bookmark_id})
                 content_hash = bookmark.content_hash
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if asked_again else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
             else:
@@ -412,7 +416,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 bookmark.strategy_used = strategy_used
                 bookmark.scrapling_version = scrapling_version
                 bookmark.extractor_version = extractor_version
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if poor_for_now else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
 
                 # Persist raw provider JSON payload into bookmark_metadata table if payload exists

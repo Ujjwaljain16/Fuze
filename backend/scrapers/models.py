@@ -125,7 +125,7 @@ class ContentDocument:
     # "blocked": the site answered with a bot-challenge page. "disallowed": robots.txt forbids it. Failed/blocked documents carry no
     # content and must not overwrite what is already stored.
     outcome: str = "ok"
-    retryable: bool = False  # failed for a reason that may pass on retry (timeout, 5xx, 429)
+    retryable: bool = False  # failed, or got only a poor page, for a reason that may pass on retry (timeout, 5xx, 429)
 
 
 def compute_content_hash(text: Optional[str]) -> str:

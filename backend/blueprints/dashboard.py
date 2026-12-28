@@ -35,7 +35,7 @@ def pipeline_stage():
     no_text = SavedContent.extracted_text.is_(None) | (SavedContent.extracted_text == '')
     return case(
         (fully_processed(), 'analyzed'),
-        (scrape.in_(_UNREADABLE), 'unreadable'),
+        (scrape.in_(_UNREADABLE) & no_text, 'unreadable'),
         (scrape == 'PENDING', 'scraping'),
         (func.coalesce(SavedContent.embedding_status, 'PENDING') != 'SUCCESS', 'embedding'),
         (no_text, 'unreadable'),

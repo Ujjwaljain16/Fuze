@@ -232,6 +232,33 @@ def test_reconciler_gives_up_after_the_backoff_schedule(app, test_user):
         assert db.session.get(SavedContent, row_id).scrape_status == 'FAILED'  # out of the retry window
 
 
+def test_a_page_read_in_part_is_tried_again_without_an_rq_job_and_keeps_its_text(app, test_user):
+    from models import db, SavedContent
+    from services import pipeline_reconciler
+    from services.page_queue import claim_next
+    now = datetime.utcnow()
+    with app.app_context():
+        row = SavedContent(user_id=test_user['id'], url='https://e.com/part', title='part', extracted_text='a part',
+                           scrape_status='FAILED_FETCH', embedding_status='SUCCESS', analysis_status='SUCCESS',
+                           saved_at=now - timedelta(days=1), scraped_at=now - timedelta(hours=2))
+        db.session.add(row)
+        db.session.commit()
+        row_id = row.id
+        fake = _FakeRedis()
+        with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
+             patch('services.task_queue.enqueue_bookmark_processing') as enqueue_fetch:
+            assert pipeline_reconciler.reconcile(now)['fetch_requeued'] == 1
+            waiting = claim_next()
+            assert waiting.id == row_id and waiting.imported  # behind what people just saved
+
+            fake.data.pop(pipeline_reconciler._LOCK_KEY)
+            fake.data[pipeline_reconciler._ATTEMPTS_KEY.format(row_id)] = len(pipeline_reconciler.FETCH_RETRY_BACKOFF)
+            assert pipeline_reconciler.reconcile(now + timedelta(days=2))['fetch_gave_up'] == 1
+        enqueue_fetch.assert_not_called()
+        row = db.session.get(SavedContent, row_id)
+        assert (row.scrape_status, row.extracted_text) == ('SUCCESS', 'a part')
+
+
 def _analysis_row(test_user, url, now, **fields):
     from models import SavedContent
     values = dict(user_id=test_user['id'], url=url, title='t', scrape_status='SUCCESS',
