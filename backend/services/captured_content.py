@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from core.logging_config import get_logger
 from models import MAX_PAGE_TEXT
+from scrapers.decision_engine import QUALITY_ACCEPT_THRESHOLD
 from scrapers.instagram import VIDEO_SAID
 from utils.urls import youtube_id
 
@@ -220,6 +221,13 @@ def fetch_beats_capture(captured_text: Optional[str], doc) -> bool:
     return _word_count(doc.markdown_content[:MAX_PAGE_TEXT]) >= max(old_words * CLEARLY_BETTER_RATIO, old_words + 1)
 
 
+def fetch_is_worse(stored_text: Optional[str], doc) -> bool:
+    """Whether a fetched page is a poor one with less text than is stored. A site that answers with a consent page
+    or an empty shell must not cost its owner the article; a good page that got shorter is just an edited page."""
+    return (doc.quality_metrics.score < QUALITY_ACCEPT_THRESHOLD
+            and _word_count(doc.markdown_content[:MAX_PAGE_TEXT]) < _word_count(stored_text))
+
+
 def capture_replaces(bookmark, doc) -> bool:
     """Whether a new capture should replace what is stored: yes, unless the stored text is
     clearly better or the capture is a challenge page."""
@@ -232,10 +240,11 @@ def capture_replaces(bookmark, doc) -> bool:
 def store_captured_document(uow, bookmark, doc) -> None:
     """Persist a captured document on the bookmark exactly as a successful fetch would."""
     from models import BookmarkMetadata
-    from services.bookmark_processing_service import truncate_title
+    from services.bookmark_processing_service import needs_title, truncate_title
 
-    if not bookmark.title or bookmark.title == 'Untitled Bookmark':
-        bookmark.title = truncate_title((doc.metadata.title or '').strip())
+    page_title = (doc.metadata.title or '').strip()
+    if not bookmark.title or (page_title and needs_title(bookmark.title)):
+        bookmark.title = truncate_title(page_title)
     changed = bookmark.content_hash != doc.content_hash
     bookmark.extracted_text = doc.markdown_content.replace('\x00', '')
     bookmark.quality_score = doc.quality_metrics.score
@@ -248,8 +257,8 @@ def store_captured_document(uow, bookmark, doc) -> None:
     bookmark.scrape_status = 'SUCCESS'
     bookmark.scraped_at = datetime.utcnow()
     if changed:
-        # New text needs a new embedding; PENDING also lets the reconciler retry a deferred one.
-        bookmark.embedding_status = 'PENDING'
+        # New text needs a new embedding and description; PENDING also lets the reconciler retry a deferred one.
+        bookmark.embedding_status = bookmark.analysis_status = 'PENDING'
 
     meta = uow.session.query(BookmarkMetadata).filter_by(bookmark_id=bookmark.id).first()
     if meta:

@@ -21,7 +21,7 @@ from core.events import ScrapingCompleted, ScrapingSkipped
 from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile, use_video_profile
-from services.captured_content import fetch_beats_capture, has_captured_content
+from services.captured_content import fetch_beats_capture, fetch_is_worse, has_captured_content
 from services.browser_transcripts import browser_is_around
 from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, READ, VIDEO_SOURCES, WAITING_FOR_BROWSER, YOUTUBE, VideoContent,
                                    read_instagram_video, read_video, read_youtube_video, reading_record, video_part,
@@ -159,8 +159,9 @@ def clean_title(title: str) -> str:
 
 
 def needs_title(title: Optional[str]) -> bool:
-    """No title yet, or one that only names the app a link was shared from."""
-    return (title or '').strip().lower() in ('', 'untitled', 'untitled bookmark', 'instagram')
+    """No title yet, or one that only names the app a link was shared from or repeats an address."""
+    title = (title or '').strip().lower()
+    return title in ('', 'untitled', 'untitled bookmark', 'instagram') or bool(re.fullmatch(r'https?://\S+', title))
 
 
 def truncate_title(title: str, max_len: int = 200) -> str:
@@ -389,13 +390,20 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 logger.info("bg_acquisition_kept_captured_content", extra={"bookmark_id": bookmark_id})
                 content_hash = bookmark.content_hash
                 is_skipped = True
+            elif (isinstance(scraped, ContentDocument) and strategy_used not in VIDEO_SOURCES
+                    and fetch_is_worse(bookmark.extracted_text, scraped)):
+                logger.info("bg_acquisition_kept_better_text", extra={"bookmark_id": bookmark_id})
+                content_hash = bookmark.content_hash
+                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scraped_at = datetime.utcnow()
+                is_skipped = True
             else:
                 if needs_title(bookmark.title):
                     bookmark.title = final_title
 
                 bookmark.extracted_text = extracted_text
-                # With the text, not later: if this job is cut off, the reconciler still indexes it.
-                bookmark.embedding_status = 'PENDING'
+                # With the text, not later: if this job is cut off, the reconciler still indexes and describes it.
+                bookmark.embedding_status = bookmark.analysis_status = 'PENDING'
                 bookmark.quality_score = quality_score
                 bookmark.author = author
                 bookmark.reading_time = reading_time

@@ -7,11 +7,13 @@
 
 The target must already have the schema, built by the project's own migrations
 (`DATABASE_URL=<target> python -m alembic -c alembic.ini upgrade head`), at the same Alembic revision
-as the source, and its tables must be empty (use --truncate-target to empty them first).
+as the source, and its tables must be empty (use --truncate-target to empty them first; for a database on
+another machine that also needs --i-know=<its host>).
 
 How it copies: one REPEATABLE READ, read-only transaction on the source (a consistent snapshot even if
 the app is still writing), then PostgreSQL's own COPY between the two databases, table by table in
-foreign-key order, inside ONE transaction on the target: either everything arrives or nothing does.
+foreign-key order, inside ONE transaction on the target that is checked before it is committed: either
+everything arrives or nothing does.
 COPY moves vectors, JSON and timestamps exactly as stored. Generated columns (such as the search
 vector, which the target rebuilds itself) are skipped, ID counters are reset past the highest copied
 id, and the row counts and an id checksum of every table are compared at the end. Exit code 0 only
@@ -26,8 +28,12 @@ import os
 import sys
 import tempfile
 from collections import defaultdict, deque
+from pathlib import Path
 
 import psycopg2
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+from core.destructive_guard import FLAG, require_safe_target  # noqa: E402
 
 SKIP_TABLES = {"alembic_version"}
 
@@ -117,11 +123,14 @@ def main():
     parser.add_argument("--target", default=os.environ.get("TARGET_DATABASE_URL"))
     parser.add_argument("--dry-run", action="store_true", help="count rows and check the target, change nothing")
     parser.add_argument("--truncate-target", action="store_true", help="empty the target's tables first")
+    parser.add_argument(FLAG, metavar="HOST", help="the target's host, to confirm emptying a remote database")
     args = parser.parse_args()
     if not args.source or not args.target:
         sys.exit("Set SOURCE_DATABASE_URL and TARGET_DATABASE_URL (or pass --source/--target).")
     if args.source == args.target:
         sys.exit("Source and target are the same database.")
+    if args.truncate_target and not args.dry_run:
+        require_safe_target(args.target)
 
     source, target = connect(args.source, readonly=True), connect(args.target)
     src, dst = source.cursor(), target.cursor()
@@ -161,13 +170,8 @@ def main():
             dst.copy_expert(f"COPY {quoted(t)} ({columns}) FROM STDIN", buffer)
         print(f"  copied {t}")
     reset_sequences(dst)
-    target.commit()  # all or nothing
-    source.rollback()
 
-    # statistics for the planner, then verify against the snapshot the copy was taken from
-    target.autocommit = True
-    for t in tables:
-        dst.execute(f"ANALYZE {quoted(t)}")
+    # Verified against the snapshot the copy was taken from, while it can still be undone.
     bad = []
     print("\nVerification (rows / id checksum):")
     for t in tables:
@@ -179,7 +183,13 @@ def main():
     if bad:
         for t, expected, got in bad:
             print(f"MISMATCH {t}: source {expected}, target {got}", file=sys.stderr)
-        sys.exit(1)
+        target.rollback()
+        sys.exit("Nothing was copied: the target is as it was.")
+    target.commit()
+    source.rollback()
+    target.autocommit = True
+    for t in tables:
+        dst.execute(f"ANALYZE {quoted(t)}")  # statistics for the planner
     print("\nEvery table matches. Point the application at the target, then check /health/readiness.")
 
 

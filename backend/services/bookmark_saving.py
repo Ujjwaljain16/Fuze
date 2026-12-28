@@ -34,7 +34,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
               category: str = 'other', captured=None, refetch_duplicate: bool = False) -> SavedPage:
     """
     captured: the page content the extension sent, stored instead of fetching the page.
-    tags: None leaves a saved page's tags alone; '' removes them.
+    tags: replace a saved page's tags; blank leaves them alone, as the extension and the form always send the field.
     refetch_duplicate: fetch a page again that was already saved.
     """
     url = url.strip()
@@ -51,7 +51,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                     bookmark.title = truncate_title(title)
                 if notes:
                     index_now = service.set_notes(bookmark, notes)
-                if tags is not None:
+                if tags:
                     bookmark.tags = tags
                 # A post does not change, but it may be gone by now, and that would mark the bookmark unreadable.
                 already_read = bool(is_post and bookmark.extracted_text and bookmark.strategy_used != CAPTURE_STRATEGY)
