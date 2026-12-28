@@ -82,8 +82,7 @@ class TestUserAPIKey:
             mock_manager.return_value = (None, None, None, None, MagicMock())
             
             response = client.delete('/api/user/api-key', headers=auth_headers)
-            # May return 200 or 404 depending on whether key exists
-            assert response.status_code in [200, 404]
+            assert response.status_code == 200
     
     def test_get_api_key_status(self, client, auth_headers):
         """Test getting API key status"""

@@ -91,6 +91,20 @@ def test_the_instagram_worker_needs_no_embedding_model(queue, loads_model):
     assert queue in worker.ALLOWED_QUEUES and load.called is loads_model
 
 
+@pytest.mark.parametrize('queue,starts', [('default', True), ('high', False), ('instagram', False)])
+def test_the_default_worker_starts_the_reconciler(queue, starts):
+    """Without it nothing retries a lost page and no delayed job ever runs again."""
+    import worker
+    with patch('worker.build_worker'), patch('services.task_queue.get_queue_connection'), patch('worker.os.register_at_fork', create=True), \
+            patch('core.sentry_setup.init_sentry'), patch('run_production.create_app') as create_app, \
+            patch('utils.embedding_utils.get_embedding_model'), patch('threading.Thread') as thread, \
+            patch('services.pipeline_reconciler.run_forever') as run_forever:
+        worker.run_single_worker(MagicMock(queue=queue, burst=False))
+    started = [c.kwargs for c in thread.call_args_list if c.kwargs.get('target') is run_forever]
+    assert [c['args'] for c in started] == ([(create_app.return_value,)] if starts else [])
+    assert thread.return_value.start.called is starts
+
+
 @pytest.mark.parametrize('url', [URL, SHARE_LINK, APP_LINK])
 def test_a_preview_does_not_ask_instagram(client, auth_headers, url):
     with patch('blueprints.bookmarks.scrape_url_summary') as scrape:

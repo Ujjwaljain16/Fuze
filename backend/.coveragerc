@@ -1,0 +1,4 @@
+[run]
+# Test files are always covered: counting them hid how much of the app is.
+omit =
+    tests/*

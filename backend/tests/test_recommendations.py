@@ -57,8 +57,8 @@ class TestRecommendations:
                              },
                              headers=auth_headers)
         
-        # Should still return 200, but with empty or limited recommendations
-        assert response.status_code in [200, 404]
+        assert response.status_code == 200
+        assert response.json['recommendations'] == []
     
     def test_get_engine_status(self, client, auth_headers):
         """Open to anyone, it loaded the embedding model and said whether the server had a Gemini key."""
