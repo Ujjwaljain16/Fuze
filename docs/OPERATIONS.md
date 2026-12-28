@@ -153,6 +153,8 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
 
 - Bookmarks move through `scrape_status` and `embedding_status`. Anything stuck is picked up by the
   reconciler in the default RQ worker every 5 minutes (see `services/pipeline_reconciler.py`).
+- The reconciler needs Redis: its lock, retry counters and the queue it uses are there. While Redis is down the page
+  worker still takes new pages from Postgres, but nothing that got stuck is tried again until Redis is back.
 - Once a day the same loop deletes `bookmark_events` rows older than `BOOKMARK_EVENTS_RETENTION_DAYS`
   (default 30, `0` keeps them forever), 5000 rows per statement.
 - `GET /api/health/queue` (with `X-Internal-Token: $INTERNAL_HEALTH_TOKEN`) shows queue depth,
