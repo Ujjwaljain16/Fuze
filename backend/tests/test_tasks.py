@@ -204,6 +204,44 @@ class TestAiBreakdown:
         tasks = client.get(f'/api/tasks/project/{project_id}', headers=auth_headers).get_json()['tasks']
         assert tasks == []
 
+    def test_a_second_request_while_one_is_running_adds_nothing(self, client, auth_headers, project_id):
+        from utils.redis_utils import redis_cache
+        held = {}
+
+        def set_once(key, value, nx=False, **_):
+            if nx and key in held:
+                return None
+            held[key] = value
+            return True
+
+        def release(_script, _numkeys, key, owner):
+            return int(held.get(key) == owner and bool(held.pop(key)))
+
+        second = []
+
+        def answer(prompt, user_id=None):
+            if not second:  # the user asks again before the model has answered
+                second.append(None)
+                second[0] = self._ask(client, auth_headers, project_id)
+            return '[{"title": "Set up CI"}]'
+
+        with patch.object(redis_cache.redis_client, 'set', side_effect=set_once), \
+             patch.object(redis_cache.redis_client, 'eval', side_effect=release), \
+             patch('blueprints.tasks.get_gemini_response', side_effect=answer):
+            assert self._ask(client, auth_headers, project_id).status_code == 201
+            assert (second[0].status_code, second[0].get_json()['error']) == (409, 'ai_breakdown_running')
+            tasks = client.get(f'/api/tasks/project/{project_id}', headers=auth_headers).get_json()['tasks']
+            assert [t['title'] for t in tasks] == ['Set up CI']
+            # Once it has finished, the user can ask again.
+            assert self._ask(client, auth_headers, project_id).status_code == 201
+
+    def test_works_without_redis(self, client, auth_headers, project_id, monkeypatch):
+        from utils.redis_utils import redis_cache
+        monkeypatch.setattr(redis_cache, 'connected', False)
+        with patch.object(redis_cache, "_ensure_connected", return_value=False), \
+             patch('blueprints.tasks.get_gemini_response', return_value='[{"title": "t"}]'):
+            assert self._ask(client, auth_headers, project_id).status_code == 201
+
     def test_answer_in_a_code_fence_with_brackets_in_the_text(self, client, auth_headers, project_id):
         with patch('blueprints.tasks.get_gemini_response', return_value='```json\n[{"title": "Set up [CI]"}]\n```'):
             response = self._ask(client, auth_headers, project_id)
