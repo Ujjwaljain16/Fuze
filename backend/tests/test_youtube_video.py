@@ -351,3 +351,20 @@ def test_a_preview_does_not_wait_for_a_site_this_host_cannot_reach(client, auth_
     with patch('blueprints.bookmarks.scrape_url_summary', return_value={'title': 'Git', 'content': 'x'}) as scrape:
         response = client.post('/api/bookmarks/extract-url', json={'url': URL}, headers=auth_headers)
     assert response.status_code == 200 and scrape.called is (own_worker == 'false')
+
+
+CHANNEL = 'https://www.youtube.com/@ana'
+CHANNEL_PAGE = ('<meta property="og:title" content="Ana"><meta property="og:description" content="Git tutorials">'
+                '<script>{"lockupMetadataViewModel":{"title":{"content":"Rebase in five minutes"}}}</script>')
+
+
+def test_a_channel_saved_empty_is_read_and_indexed_again_and_is_not_taken_for_a_video(app, test_user, youtube, ask):
+    from models import SavedContent, db
+    bookmark_id = new_bookmark(app, test_user['id'], url=CHANNEL, scrape_status='SUCCESS', embedding_status='SUCCESS')
+    youtube.side_effect = lambda url, params=None, accept=None: MagicMock(text=CHANNEL_PAGE)
+    text, status, payload = process(app, bookmark_id, test_user['id'], url=CHANNEL)
+    assert 'Git tutorials' in text and '- Rebase in five minutes' in text and status == 'SUCCESS'
+    assert 'video_read' not in payload
+    ask.assert_not_called()
+    with app.app_context():
+        assert db.session.get(SavedContent, bookmark_id).embedding_status == 'PENDING'
