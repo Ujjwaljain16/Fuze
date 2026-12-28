@@ -93,3 +93,30 @@ def test_configured_url_follows_create_app(env, monkeypatch):
     assert configured_database_url() == REMOTE
     env('testing')
     assert configured_database_url() == LOCAL
+
+
+def test_copy_database_empties_only_a_confirmed_target(env, monkeypatch):
+    """With the two URLs swapped, --truncate-target would empty production."""
+    import importlib.util
+    import pathlib
+    script = pathlib.Path(__file__).parents[2] / 'scripts' / 'copy_database.py'
+    spec = importlib.util.spec_from_file_location('copy_database_guarded', script)
+    copy_script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(copy_script)
+
+    class Connected(Exception):
+        pass
+
+    def connect(*args, **kwargs):
+        raise Connected
+    monkeypatch.setattr(copy_script, 'connect', connect)
+    env('development')
+    argv = ['copy_database.py', '--source', LOCAL, '--target', REMOTE, '--truncate-target']
+    monkeypatch.setattr('sys.argv', argv)
+    with pytest.raises(SystemExit) as refused:
+        copy_script.main()
+    assert refused.value.code == 2
+    for allowed in (argv + ['--i-know=db.abcd.supabase.co'], argv + ['--dry-run'], argv[:-1]):
+        monkeypatch.setattr('sys.argv', allowed)
+        with pytest.raises(Connected):
+            copy_script.main()
