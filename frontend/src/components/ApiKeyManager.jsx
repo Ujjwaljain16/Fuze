@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
+import { useToast } from '../contexts/ToastContext'
 import { useErrorHandler } from '../hooks/useErrorHandler'
 import api, { getApiErrorMessage } from '../services/api'
 import { Button, IconButton } from './ui/Button'
@@ -8,7 +9,8 @@ import { ConfirmDialog } from './ui/Dialog'
 import { FormField, TextField } from './ui/Field'
 
 const ApiKeyManager = () => {
-  const { handleError, handleSuccess } = useErrorHandler()
+  const { success, error } = useToast()
+  const { handleError } = useErrorHandler()
   const [apiKey, setApiKey] = useState('')
   const [apiKeyName, setApiKeyName] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -17,9 +19,6 @@ const ApiKeyManager = () => {
   const [status, setStatus] = useState(null)
   const [usage, setUsage] = useState(null)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
-
-  const error = (message) => handleError(new Error(message), message)
-  const success = (message) => handleSuccess(message)
 
   useEffect(() => {
     loadStatus()
