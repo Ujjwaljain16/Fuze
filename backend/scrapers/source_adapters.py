@@ -4,8 +4,8 @@ parsing the page. The result is the real text (a repo's README, a paper's abstra
 and its answers) without layout noise, and it uses documented, rate-limited access.
 
 "Official API" here means a documented public endpoint that needs no key: REST APIs, oEmbed
-(YouTube, Reddit, X), RSS (Medium) and Reddit's .json listings. No scraping tricks: an adapter
-that reads a page at all (YouTube's description) checks robots.txt first. The two exceptions are
+(YouTube, Reddit, X, Vimeo, Spotify, ...), RSS (Medium), Reddit's .json listings and Google Docs' export. No scraping tricks: an adapter
+that reads a page at all (YouTube's) checks robots.txt first. The two exceptions are
 LinkedIn and Instagram, below: documented, switchable decisions, not APIs.
 
 Each adapter returns SourceContent or None (unknown URL shape / API error); the caller then
@@ -91,11 +91,45 @@ def _html_to_text(html: str) -> str:
 _GH_RESERVED = {"settings", "orgs", "topics", "marketplace", "features", "about", "login", "search", "explore"}
 
 
+# Pages of their own inside a repository: the README would be the wrong text for them.
+_GH_OWN_PAGES = {"releases", "wiki", "discussions", "commit", "compare"}
+_GH_PROSE = (".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc")
+
+
+def _notebook_text(source: str) -> str:
+    """The cells of a Jupyter notebook without their outputs, which can be megabytes of images."""
+    cells = []
+    for cell in json.loads(source)["cells"]:
+        text = "".join(cell["source"]).strip()
+        if text:
+            cells.append(f"```\n{text}\n```" if cell["cell_type"] == "code" else text)
+    return "\n\n".join(cells)
+
+
+def _github_file(owner: str, repo: str, ref_and_path: List[str], url: str) -> Optional[SourceContent]:
+    # Passed on as it is: only GitHub knows where a branch name with a slash ends and the path starts.
+    resp = _get(f"https://raw.githubusercontent.com/{owner}/{repo}/{'/'.join(ref_and_path)}")
+    name = unquote(ref_and_path[-1])
+    if b"\0" in resp.content[:8000]:  # an image or another binary file
+        return None
+    text = resp.text
+    if name.lower().endswith(".ipynb"):
+        text = _notebook_text(text)
+    elif not name.lower().endswith(_GH_PROSE):
+        text = f"```\n{text}\n```"
+    return SourceContent("github", f"{name} · {owner}/{repo}", text, author=owner, canonical_url=url.split("#")[0],
+                         raw={"type": "file", "repo": f"{owner}/{repo}", "path": unquote("/".join(ref_and_path[1:]))})
+
+
 def github(url: str) -> Optional[SourceContent]:
     parts = [p for p in urlparse(url).path.split("/") if p]
     if len(parts) < 2 or parts[0] in _GH_RESERVED:
         return None
     owner, repo = parts[0], parts[1].removesuffix(".git")
+    if len(parts) > 3 and parts[2] in _GH_OWN_PAGES:
+        return None
+    if len(parts) > 4 and parts[2] == "blob":
+        return _github_file(owner, repo, parts[3:], url)
     api = f"https://api.github.com/repos/{owner}/{repo}"
     if len(parts) >= 4 and parts[2] in ("issues", "pull") and parts[3].isdigit():
         issue = _get(f"{api}/issues/{parts[3]}", accept="application/vnd.github+json").json()
@@ -284,10 +318,40 @@ def _youtube_page_details(watch_url: str) -> Dict[str, Any]:
     return details
 
 
+_YOUTUBE_LISTING = re.compile(r"^/(?:playlist$|@|c/|channel/|user/)")
+_YOUTUBE_LISTED_VIDEO = re.compile(r'"lockupMetadataViewModel":\{"title":\{"content":("(?:[^"\\]|\\.)*")')
+
+
+def _youtube_listing(url: str) -> Optional[SourceContent]:
+    """A channel or playlist: its name, its own description and the videos its page lists."""
+    from bs4 import BeautifulSoup
+    from scrapers.robots_manager import RobotsManager
+    if not RobotsManager().can_fetch(url):
+        return None
+    page = _get(url, params=None if "hl=" in url else {"hl": "en"}, accept="text/html").text
+    soup = BeautifulSoup(page, "html.parser")
+
+    def meta(name: str) -> str:
+        tag = soup.find("meta", attrs={"property": f"og:{name}"})
+        return (tag.get("content") or "").strip() if tag else ""
+
+    title = meta("title")
+    if not title:
+        return None
+    videos = list(dict.fromkeys(json.loads(found) for found in _YOUTUBE_LISTED_VIDEO.findall(page)))
+    kind = "playlist" if urlparse(url).path == "/playlist" else "channel"
+    parts = [f"YouTube {kind}: {title}", meta("description")]
+    if videos:
+        parts.append("Videos:\n" + "\n".join(f"- {video}" for video in videos))
+    return SourceContent("youtube", title, "\n\n".join(p for p in parts if p),
+                         description=meta("description")[:300] or None, canonical_url=meta("url") or url,
+                         raw={"type": kind, "videos_listed": len(videos)})
+
+
 def youtube(url: str) -> Optional[SourceContent]:
     vid = youtube_id(url)
     if not vid:
-        return None
+        return _youtube_listing(url) if _YOUTUBE_LISTING.match(urlparse(url).path) else None
     watch = f"https://www.youtube.com/watch?v={vid}"
     data = _get("https://www.youtube.com/oembed", params={"url": watch, "format": "json"}).json()
     title = data.get("title")
@@ -456,6 +520,69 @@ def twitter(url: str) -> Optional[SourceContent]:
     return SourceContent("twitter", title, text, author=author, published_at=posted,
                          canonical_url=data.get("url") or post_url,
                          raw={"status_id": status_id, "user": user, "author_url": data.get("author_url")})
+
+
+# --- Google Docs, Sheets and Slides ------------------------------------------------------
+
+_GOOGLE_DOC = re.compile(r"^/(document|spreadsheets|presentation)/(?:u/\d+/)?d/(?!e/)([A-Za-z0-9_-]{20,})")
+_GOOGLE_EXPORT = {"document": "export?format=txt", "spreadsheets": "export?format=csv", "presentation": "export/txt"}
+
+
+def google_docs(url: str) -> Optional[SourceContent]:
+    """The document as text, if anyone with the link may read it."""
+    parsed = urlparse(url)
+    m = _GOOGLE_DOC.match(parsed.path)
+    if not m:
+        return None
+    kind, doc_id = m.groups()
+    address = f"https://docs.google.com/{kind}/d/{doc_id}/{_GOOGLE_EXPORT[kind]}"
+    if kind == "spreadsheets" and (sheet := re.search(r"\bgid=(\d+)", f"{parsed.query}#{parsed.fragment}")):
+        address += f"&gid={sheet.group(1)}"
+    resp = safe_get(address, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, max_bytes=5 * 1024 * 1024)
+    if resp.status_code in (401, 403, 404, 410):
+        raise SourceUnavailable("This Google document is private or deleted", gone=True)
+    resp.raise_for_status()
+    headers = {k.lower(): v for k, v in resp.headers.items()}
+    if headers.get("content-type", "").startswith("text/html"):  # the sign-in page
+        raise SourceUnavailable("This Google document is private", gone=True)
+    name = re.search(r"filename\*=UTF-8''([^;]+)", headers.get("content-disposition", ""))
+    title = unquote(name.group(1)).rsplit(".", 1)[0] if name else ""
+    text = resp.content.decode("utf-8-sig", errors="replace").strip()
+    return SourceContent("google_docs", title, text, canonical_url=f"https://docs.google.com/{kind}/d/{doc_id}",
+                         raw={"type": kind, "document_id": doc_id})
+
+
+# --- Videos, music and pins that name themselves over oEmbed -------------------------------
+
+_OEMBED = {
+    "vimeo.com": "https://vimeo.com/api/oembed.json",
+    "open.spotify.com": "https://open.spotify.com/oembed",
+    "soundcloud.com": "https://soundcloud.com/oembed",
+    "dailymotion.com": "https://www.dailymotion.com/services/oembed",
+    "pinterest.com": "https://www.pinterest.com/oembed.json",
+}
+
+
+def oembed(url: str) -> Optional[SourceContent]:
+    """What the site tells others about a video, song or pin. Its own page is a player or a bot check."""
+    site = _oembed_site(urlparse(url).hostname or "")
+    data = _get(_OEMBED[site], params={"url": url, "format": "json"}).json()
+    title = (data.get("title") or "").strip()
+    if not title:
+        return None
+    author = data.get("author_name") or None
+    description = _html_to_text(data.get("description") or "")
+    byline = f" by {author}" if author and author not in title else ""
+    text = f"{data.get('provider_name') or site}: {title}{byline}"
+    return SourceContent("oembed", title, "\n\n".join(p for p in (text, description) if p), author=author,
+                         description=description[:300] or None, raw={"site": site, "duration": data.get("duration")})
+
+
+def _oembed_site(host: str) -> Optional[str]:
+    host = host.lower().removeprefix("www.")
+    if re.fullmatch(r"(?:[a-z]{2}\.)?pinterest\.(?:com|co\.uk|[a-z]{2})", host):
+        return "pinterest.com"
+    return host if host in _OEMBED else None
 
 
 # --- LinkedIn: a deliberate exception -------------------------------------------------------
@@ -723,6 +850,7 @@ _ADAPTERS: Dict[str, Callable[[str], Optional[SourceContent]]] = {
     **{host: twitter for host in _X_HOSTS},
     "linkedin.com": linkedin,
     "lnkd.in": linkedin,
+    "docs.google.com": google_docs,
     "instagram.com": instagram,
     "m.instagram.com": instagram,
 }
@@ -740,6 +868,8 @@ def adapter_for(url: str) -> Optional[Callable[[str], Optional[SourceContent]]]:
         return medium
     if host in _SE_SITES or host.endswith(".stackexchange.com"):
         return stackexchange
+    if _oembed_site(host):
+        return oembed
     return None
 
 

@@ -83,17 +83,21 @@ Documented, keyless endpoints only:
 
 | Site | Endpoint | Gets |
 |---|---|---|
-| GitHub | REST API | Repo description and README, or the issue/PR body |
+| GitHub | REST API, raw file address | Repo description and README, the issue/PR body, or the one file that was linked (a notebook without its outputs) |
 | arXiv | Atom API | Title, abstract, authors |
 | Wikipedia | MediaWiki API | Plain-text extract |
 | Stack Exchange | API 2.3 | Question and top 3 answers |
 | dev.to | Forem API | Article markdown |
 | Hacker News | Firebase API | Item text; follows link posts to the article |
-| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The whole description and the length come from the player data in the watch page, only if robots.txt allows `/watch` (it does today). Then [the video itself](#youtube-videos) |
+| YouTube | `youtube.com/oembed` | Title, channel, thumbnail. The whole description and the length come from the player data in the watch page, only if robots.txt allows `/watch` (it does today). Then [the video itself](#youtube-videos). A channel or playlist: its description and the videos its page lists |
 | Reddit | `<post>.json` | Post text, top comments, link-post target |
 | Reddit (fallback) | `reddit.com/oembed` | Title, author, subreddit. Reddit has answered unauthenticated `.json` with 403 since mid-2026 (confirmed by the smoke run) |
 | Medium | `medium.com/feed/@user`, `/feed/<publication>` | Full HTML of the author's or publication's latest stories. Older stories fall through |
 | X/Twitter | `publish.twitter.com/oembed` | Post text, author, date (`dnt=true`, `omit_script=true`) |
+| Google Docs, Sheets, Slides | The document's own `export` address | The text, if anyone with the link may read it (of a spreadsheet, one sheet). A private one is `blocked` |
+| Vimeo, Spotify, SoundCloud, Dailymotion, Pinterest | oEmbed | Title, author and, where the site gives one, the description |
+
+A short link (`bit.ly`, `pin.it`, `spotify.link`) is followed first, and the adapter of the site it leads to is used.
 
 Any adapter error, or a reply in an unexpected shape, falls through to tier 2.
 
@@ -333,7 +337,8 @@ An owner's note adds one request where Gemini made the notes, because the AI des
 - **Out of quota or Gemini down:** tried again as for Reels, above.
 
 The hosted Space gets no answer from YouTube either (27 December 2026: the oEmbed address and a watch page both timed
-out), so YouTube links go to the worker on the other host as well.
+out), so YouTube links go to the worker on the other host as well. So do Telegram's (28 December 2026: `t.me` timed out from
+the Space and answered elsewhere).
 
 **Other ways in, which need no exception.** Save the post from the extension while you are looking at it: it sends
 the text your own browser has rendered, signed in, and a page that publishes its item as structured data is sent as

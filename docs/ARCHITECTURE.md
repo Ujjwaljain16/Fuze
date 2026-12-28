@@ -260,7 +260,7 @@ graph LR
   `import_queued_at` for a bulk import) and `backend/page_worker.py` fetches and embeds them
   (`services/page_queue.py`). Single saves go first; imports take turns, one bookmark per waiting user. Postgres
   `NOTIFY` wakes the worker, and it also looks every 10 seconds. RQ takes a single save over when its fetch fails for
-  a passing reason or the row can't be queued. Instagram, YouTube and Hugging Face pages go to the RQ queue `instagram` when
+  a passing reason or the row can't be queued. Instagram, YouTube, Telegram and Hugging Face pages go to the RQ queue `instagram` when
   another host reads them. The reconciler takes over a bookmark the worker died on after 15 minutes, a single save
   nobody took after an hour, and an import nobody took after a day.
 - **AI descriptions** wait in the same rows (`queued_for = 'describe'`) and a second thread of the page worker writes

@@ -33,6 +33,7 @@ def queues():
     ('true', 'https://huggingface.co/BAAI/bge-small-en-v1.5', 'instagram'), ('true', 'https://hf.co/papers/2310.06825', 'instagram'),
     ('false', 'https://huggingface.co/blog/open-r1', 'default'), ('true', 'https://discuss.huggingface.co/latest', 'default'),
     ('true', 'https://huggingface.co.example.com/a', 'default'),
+    ('true', 'https://t.me/durov/342', 'instagram'), ('false', 'https://t.me/durov/342', 'default'),
     ('true', 'https://youtu.be/dQw4w9WgXcQ', 'instagram'), ('true', 'https://www.youtube.com/@someone', 'instagram'),
     ('false', 'https://www.youtube.com/shorts/dQw4w9WgXcQ', 'default'), ('true', 'https://notyoutube.com/watch', 'default'),
 ])

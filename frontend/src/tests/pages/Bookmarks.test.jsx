@@ -282,7 +282,7 @@ describe('Bookmarks page', () => {
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     const note = screen.getByTestId('unreadable-note')
-    expect(note).toHaveTextContent("Fuze couldn't read this page; it may need a login or may be gone.")
+    expect(note).toHaveTextContent("Fuze couldn't read this page; it may be private, need a login or be gone.")
     expect(toggle).toHaveAttribute('aria-controls', note.id)
     fireEvent.click(toggle)
     expect(screen.queryByTestId('unreadable-note')).not.toBeInTheDocument()

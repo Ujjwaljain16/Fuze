@@ -60,6 +60,11 @@ def test_quality_evaluator_cloudflare_challenge():
     assert metrics.challenge_detected is True
 
 
+def test_a_page_asking_whether_you_are_human_is_a_challenge():
+    text = "Verify to continue. To continue, please confirm that you're a human (and not a spambot)."
+    assert QualityEvaluator().evaluate("", text, title="The New Vimeo Player").challenge_detected is True
+
+
 def test_decision_engine_http_only():
     engine = DecisionEngine(quality_threshold=70)
 

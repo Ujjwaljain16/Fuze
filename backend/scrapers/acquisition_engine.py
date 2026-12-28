@@ -59,6 +59,7 @@ class _Attempt:
     challenge: bool = False  # an error status whose body is a bot challenge
     retryable: bool = False  # the tier failed for a reason that may pass (timeout, 5xx, 429)
     not_a_page: bool = False  # the response was a document or file, not HTML
+    landed_on: Optional[str] = None  # where a redirect ended
     plugin_versions: Dict[str, str] = field(default_factory=dict)
 
 
@@ -223,6 +224,14 @@ class ContentAcquisitionEngine:
                 )
             )
 
+        attempt = self._judge_response(strategy, url, raw_result, bookmark_id)
+        if raw_result.fetch_metadata.redirected:
+            attempt.landed_on = raw_result.final_url
+        return attempt
+
+    def _judge_response(self, strategy: str, url: str, raw_result: RawFetchResult,
+                        bookmark_id: Optional[int]) -> _Attempt:
+        """Whether what came back is the page, and if so its text."""
         status = raw_result.http_status
         # An error status page (404, 403, 503 ...) is not the bookmarked content.
         if status >= 400 or not raw_result.raw_content:
@@ -439,6 +448,12 @@ class ContentAcquisitionEngine:
             attempt = self._run_tier(strategy, url, bookmark_id, circuit_breaker)
             attempts.append(attempt)
             plugin_versions.update(attempt.plugin_versions)
+
+            # A short link (bit.ly, pin.it, spotify.link) hides a site that has an official API.
+            if attempt.landed_on and _depth == 0:
+                source_doc = self._acquire_from_source_api(attempt.landed_on, bookmark_id, wait_for_turn, _depth=1)
+                if source_doc is not None:
+                    return replace(source_doc, url=url)
 
             if attempt.norm_doc is not None:
                 decision = self.decision_engine.evaluate(attempt.quality, strategy, remaining)
