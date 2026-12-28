@@ -139,6 +139,8 @@ const Profile = () => {
           new_password: '',
           confirm_password: ''
         }))
+        // From now on the page must ask for the current password.
+        if (!hasPassword && refreshUser) await refreshUser()
       }
     } catch (err) {
       console.error('Error changing password:', err)
