@@ -53,5 +53,5 @@ def test_the_connection_is_free_while_a_password_is_checked(client, test_user, p
 def test_the_connection_is_free_for_an_unknown_account_too(client):
     held = []
     with patch('blueprints.auth._constant_time_fail', lambda _: held.append(db.session().in_transaction())):
-        assert client.post('/api/auth/login', json={'email': 'nobody@example.com', 'password': 'x'}).status_code == 401
+        assert client.post('/api/auth/login', json={'email': 'no-such-account@example.com', 'password': 'x'}).status_code == 401
     assert held == [False]
