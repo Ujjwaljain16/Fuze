@@ -302,10 +302,25 @@ def test_analysis_retries_back_off_then_give_up(app, test_user):
             if attempt_at != now:
                 assert row_id not in _run_analysis_pass(fake, attempt_at - timedelta(minutes=1))[1]
             assert row_id in _run_analysis_pass(fake, attempt_at)[1]
+            with patch.object(pipeline_reconciler, '_redis', return_value=fake):
+                pipeline_reconciler.count_failed_analysis(row_id, attempt_at)
 
         counts, analysed = _run_analysis_pass(fake, schedule[-1] + timedelta(days=7))
     assert row_id not in analysed
     assert counts['analysis_gave_up'] >= 1
+
+
+def test_an_analysis_that_is_only_postponed_never_runs_out_of_tries(app, test_user):
+    from models import db
+    now = datetime.utcnow()
+    with app.app_context():
+        row = _analysis_row(test_user, 'https://e.com/postponed', now)
+        db.session.add(row)
+        db.session.commit()
+        fake = _FakeRedis()
+        for hours in range(10):  # queued, and postponed again before the model was asked
+            assert row.id in _run_analysis_pass(fake, now + timedelta(hours=hours))[1]
+            assert row.id not in _run_analysis_pass(fake, now + timedelta(hours=hours, minutes=50))[1]
 
 
 def test_analysis_retry_waits_for_the_users_gemini_allowance(app, test_user):

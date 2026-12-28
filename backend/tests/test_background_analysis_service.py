@@ -104,3 +104,24 @@ def test_no_database_transaction_is_held_while_the_model_thinks(app, test_user):
         assert open_during_call == [False]
         db.session.expire_all()
         assert db.session.get(SavedContent, content_id).analysis_status == 'FAILED'
+
+
+@pytest.mark.parametrize('answer,stopped_by,tries', [
+    (None, 'failed', 1), (None, None, 1), (RuntimeError('boom'), None, 1),
+    (None, 'quota', 0), (None, 'unavailable', 0), (None, 'key_rejected', 0), ({'summary': 'x'}, None, 0),
+])
+def test_only_a_bad_answer_or_our_own_error_uses_up_a_try(answer, stopped_by, tries):
+    with patch('utils.event_bus.publish_pipeline_event'), \
+         patch('services.background_analysis_service.GeminiAnalyzer', return_value=MagicMock(last_failure=stopped_by)), \
+         patch('services.background_analysis_service.db'), \
+         patch('services.multi_user_api_manager.check_user_rate_limit', return_value={'can_make_request': True}), \
+         patch('services.multi_user_api_manager.get_user_api_key', return_value='key'), \
+         patch('services.multi_user_api_manager.record_user_request'), \
+         patch('core.gemini_quota.cooldown_seconds', return_value=0), \
+         patch('services.content_profile.generate_profile', side_effect=[answer]), \
+         patch('services.content_profile.store_profile'), \
+         patch('services.content_profile.index_profile_chunk'), \
+         patch('services.cache_invalidation_service.cache_invalidator'), \
+         patch('services.pipeline_reconciler.count_failed_analysis') as count:
+        BackgroundAnalysisService()._analyze_single_content(_content())
+    assert count.call_count == tries

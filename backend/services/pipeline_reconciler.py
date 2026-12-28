@@ -12,7 +12,7 @@ never runs the work twice.
   fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed),
                                          backing off to once a day while it keeps failing
   embedded, analysis PENDING/FAILED   -> queue the analysis, backing off 1h, 6h, 24h between
-                                         tries, only while the user has Gemini allowance left
+                                         failed tries, only while the user has Gemini allowance left
   Reel stored without its video       -> read the video once the user has allowance again
                                          (services/video_reader.py says which outcomes and when)
 
@@ -277,19 +277,31 @@ def _analysis_due(redis_conn, bookmark_id: int, now: datetime, stored: Optional[
         return False
     if attempts >= MAX_ANALYSIS_ATTEMPTS:
         return None
-    if attempts == 0 or not last_try:
+    if not last_try:
         return True
     if isinstance(last_try, bytes):
         last_try = last_try.decode()
-    return datetime.fromisoformat(last_try) <= _naive_utc(now) - ANALYSIS_RETRY_BACKOFF[attempts - 1]
+    return datetime.fromisoformat(last_try) <= _naive_utc(now) - ANALYSIS_RETRY_BACKOFF[max(attempts, 1) - 1]
 
 
-def _count_analysis_attempt(redis_conn, bookmark_id: int, now: datetime) -> None:
-    ttl = int(timedelta(days=30).total_seconds())
-    attempts_key = _ANALYSIS_ATTEMPTS_KEY.format(bookmark_id)
-    redis_conn.incr(attempts_key)
-    redis_conn.expire(attempts_key, ttl)
-    redis_conn.set(_ANALYSIS_LAST_TRY_KEY.format(bookmark_id), _naive_utc(now).isoformat(), ex=ttl)
+def _note_analysis_try(redis_conn, bookmark_id: int, now: datetime) -> None:
+    redis_conn.set(_ANALYSIS_LAST_TRY_KEY.format(bookmark_id), _naive_utc(now).isoformat(),
+                   ex=int(timedelta(days=30).total_seconds()))
+
+
+def count_failed_analysis(bookmark_id: int, now: Optional[datetime] = None) -> None:
+    """Use up one of the bookmark's tries: the model gave no usable answer, or our code failed. An analysis that was
+    only postponed (no quota, an outage) must not end up here, or a bad day would leave the bookmark undescribed."""
+    try:
+        redis_conn = _redis()
+        if redis_conn is None:
+            return
+        key = _ANALYSIS_ATTEMPTS_KEY.format(bookmark_id)
+        redis_conn.incr(key)
+        redis_conn.expire(key, int(timedelta(days=30).total_seconds()))
+        _note_analysis_try(redis_conn, bookmark_id, now or datetime.utcnow())
+    except Exception:
+        logger.warning("analysis_try_not_counted", extra={"bookmark_id": bookmark_id})
 
 
 def video_job_id(bookmark_id: int) -> str:
@@ -381,7 +393,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
             counts["deferred"] += 1  # not a try: the allowance comes back tomorrow
             continue
         add_description(bookmark_id)
-        _count_analysis_attempt(redis_conn, bookmark_id, now)
+        _note_analysis_try(redis_conn, bookmark_id, now)
         per_user[user_id] = per_user.get(user_id, 0) + 1
         counts["analysis_requeued"] += 1
 
