@@ -36,6 +36,16 @@ describe('a share opened while signed in', () => {
     await waitFor(() => expect(saved()).toEqual({ url: PAGE, title: '', description: '' }))
   })
 
+  it('names a video it could not preview by its site, and leaves the title to the server', async () => {
+    const short = 'https://youtube.com/shorts/dQw4w9WgXcQ?si=abc'
+    answers(Promise.resolve({ data: { success: true, title: 'Untitled', description: '' } }))
+    openShare({ text: short })
+    expect(await screen.findByRole('heading', { name: 'YouTube Short' })).toBeInTheDocument()
+    expect(screen.getAllByText(short)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Save bookmark' }))
+    await waitFor(() => expect(saved()).toEqual({ url: short, title: '', description: '' }))
+  })
+
   it('starts the note from the words shared with the link', async () => {
     answers(Promise.resolve({ data: { success: false } }))
     openShare({ text: 'Try this at work https://example.com/a' })
