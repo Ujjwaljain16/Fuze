@@ -76,6 +76,10 @@ def is_hugging_face_page(url: str) -> bool:
     return _host(urlparse(url)) in ('huggingface.co', 'hf.co')
 
 
+def is_telegram_page(url: str) -> bool:
+    return _host(urlparse(url)) in ('t.me', 'telegram.me')
+
+
 def media_key(url: str) -> Optional[Tuple[str, str]]:
     """(site, id) of a Reel, post or video. One item has many addresses, and a share adds a new tracking
     token to it every time (?igsh=, ?si=), so the id is what tells whether it was saved before."""
