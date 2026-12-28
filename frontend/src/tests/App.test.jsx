@@ -1,6 +1,6 @@
 /** The whole app with its real routes: only the API is replaced. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal()
@@ -49,6 +49,36 @@ describe('App', () => {
     })
   })
   afterEach(() => vi.restoreAllMocks())
+
+  describe('the setup guide', () => {
+    const openDashboard = (hasKey) => {
+      const answers = api.get.getMockImplementation()
+      api.get.mockImplementation((url) => (url === '/api/dashboard/summary'
+        ? Promise.resolve({ data: { apiKeyStatus: { has_api_key: hasKey } } })
+        : answers(url)))
+      signedIn()
+      openApp('/dashboard')
+    }
+
+    it('welcomes a new user the first time the dashboard opens', async () => {
+      openDashboard(false)
+      const guide = await screen.findByRole('dialog', { name: 'Welcome to Fuze' }, { timeout: 5000 })
+      expect(screen.getByText('Step 1 of 3')).toBeInTheDocument()
+
+      // Closed, it stays closed when the dashboard opens again.
+      fireEvent(guide, new Event('cancel', { cancelable: true })) // what Escape does to a <dialog>
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      act(() => { window.dispatchEvent(new CustomEvent('apiKeyStatus', { detail: { has_api_key: false } })) })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    it('starts after the key step when it is asked for by someone who has a key', async () => {
+      localStorage.setItem('show_onboarding', 'true')
+      localStorage.setItem('onboarding_completed', 'true')
+      openDashboard(true)
+      expect(await screen.findByText('Step 2 of 3', {}, { timeout: 5000 })).toBeInTheDocument()
+    })
+  })
 
   describe('a page shared from another app', () => {
     const back = () => vi.spyOn(window.history, 'back').mockImplementation(() => {})
