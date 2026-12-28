@@ -79,3 +79,23 @@ def test_app_refuses_to_boot_on_default_secrets():
                             capture_output=True, text=True, timeout=120)
     assert result.returncode != 0
     assert 'SECRET_KEY' in result.stderr
+
+
+def test_the_example_file_ships_no_secret_that_production_would_accept(monkeypatch):
+    lines = (BACKEND.parent / '.env.example').read_text(encoding='utf-8').splitlines()
+    values = dict(line.split('=', 1) for line in lines if '=' in line and not line.startswith('#'))
+    monkeypatch.setenv('APP_ENV', 'production')
+    for name in app_env.REQUIRED_SECRETS:
+        monkeypatch.setenv(name, values[name])
+        assert any(name in problem for problem in app_env.secret_problems())
+
+
+def test_a_server_running_on_the_old_sample_secret_says_so(monkeypatch):
+    from unittest.mock import patch
+    monkeypatch.setenv('APP_ENV', 'production')
+    monkeypatch.setenv('SECRET_KEY', app_env.SAMPLE_SECRET)
+    monkeypatch.setenv('JWT_SECRET_KEY', STRONG)
+    monkeypatch.delenv('API_KEY_ENCRYPTION_KEY', raising=False)
+    with patch.object(app_env, 'logger') as logger:
+        app_env.require_secrets()
+    logger.error.assert_called_once_with('sample_secret_in_use', extra={'variable': 'SECRET_KEY'})

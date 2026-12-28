@@ -10,6 +10,10 @@ import hashlib
 import hmac
 import os
 
+from core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 DEVELOPMENT = 'development'
 TESTING = 'testing'
 PRODUCTION = 'production'
@@ -31,6 +35,9 @@ KNOWN_DEFAULT_SECRETS = {
     'change-me',
     'secret',
 }
+
+# .env.example gave this for both secrets.
+SAMPLE_SECRET = 'change-this-in-production-to-a-random-string'
 
 REQUIRED_SECRETS = ('SECRET_KEY', 'JWT_SECRET_KEY')
 # Checked like the required ones when set, but may be left unset.
@@ -81,6 +88,9 @@ def require_secrets() -> None:
             f"Refusing to start in {app_env()} with unsafe secrets: {'; '.join(problems)}. "
             "Set them as secrets on the host, or set APP_ENV=development for local work."
         )
+    for name in REQUIRED_SECRETS + OPTIONAL_SECRETS:
+        if os.environ.get(name) == SAMPLE_SECRET:
+            logger.error("sample_secret_in_use", extra={"variable": name})
 
 
 def derived_secret(purpose: str) -> bytes:
