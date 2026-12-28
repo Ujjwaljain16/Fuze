@@ -4,9 +4,9 @@ from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models import IMPORTED, SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from services.bookmark_processing_service import merged_into, scrape_url_summary, take_transcript
+from services.bookmark_processing_service import merged_into, scrape_url_summary, take_transcript, truncate_title
 from services import page_queue, task_queue
-from services.bookmark_saving import save_page, update_notes
+from services.bookmark_saving import MAX_CATEGORY_LENGTH, save_page, update_notes
 from services.bookmark_service import (IMPORTS_STOP_AT_BYTES, MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull,
                                        StorageFull)
 from services.browser_transcripts import videos_for_browser, waiting_for_browser
@@ -163,7 +163,7 @@ def _insert_import_rows(rows, skip_reasons):
                     session.add_all(bms)
                 inserted.extend((bm.id, bm.url) for bm in bms)
                 continue
-            except SQLAlchemyError as chunk_err:
+            except (SQLAlchemyError, ValueError) as chunk_err:  # ValueError: text the driver can't encode
                 logger.info(f"[IMPORT] Chunk insert failed, retrying row by row: {chunk_err.__class__.__name__}")
 
             for row in chunk:
@@ -174,7 +174,7 @@ def _insert_import_rows(rows, skip_reasons):
                     inserted.append((bm.id, bm.url))
                 except IntegrityError:
                     skip_reasons['duplicate'] = skip_reasons.get('duplicate', 0) + 1
-                except SQLAlchemyError as row_err:
+                except (SQLAlchemyError, ValueError) as row_err:
                     logger.warning(f"[IMPORT] Skipping bookmark that could not be saved: {row_err.__class__.__name__}")
                     skip_reasons['insert_failed'] = skip_reasons.get('insert_failed', 0) + 1
     return inserted
@@ -230,15 +230,21 @@ def bulk_import_bookmarks():
                 skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
                 continue
 
-            url = (bm_data.get('url') or '').strip()
-            title = (bm_data.get('title') or '').strip() or 'Untitled Bookmark'
-            category = bm_data.get('category') or 'other'
+            url = sanitize_string(bm_data.get('url'))
+            title = truncate_title(sanitize_string(bm_data.get('title')))
+            category = (sanitize_string(bm_data.get('category')) or 'other')[:MAX_CATEGORY_LENGTH]
 
             if not url:
                 skipped_count += 1
                 skip_reasons['empty_url'] = skip_reasons.get('empty_url', 0) + 1
                 continue
-            if url_too_long(url):
+            try:
+                too_long, norm_url = url_too_long(url), normalize_url(url)
+            except ValueError:
+                skipped_count += 1
+                skip_reasons['invalid_format'] = skip_reasons.get('invalid_format', 0) + 1
+                continue
+            if too_long:
                 skipped_count += 1
                 skip_reasons['url_too_long'] = skip_reasons.get('url_too_long', 0) + 1
                 continue
@@ -249,14 +255,10 @@ def bulk_import_bookmarks():
                 skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
                 continue
 
-            norm_url = normalize_url(url)
             if url in existing_urls or norm_url in normalized_urls:
                 skipped_count += 1
                 skip_reasons['duplicate'] = skip_reasons.get('duplicate', 0) + 1
                 continue
-
-            if len(title) > 200:
-                title = title[:197] + "..."
 
             new_rows.append({
                 'user_id': user_id,

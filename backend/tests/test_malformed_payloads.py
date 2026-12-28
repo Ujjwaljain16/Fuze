@@ -67,6 +67,20 @@ def test_one_bad_row_does_not_lose_the_import(client, auth_headers):
     assert response.json['added'] == 1 and response.json['skipped'] == 3
 
 
+def test_an_import_cleans_its_rows_as_a_single_save_does(client, auth_headers, app, test_user):
+    from models import SavedContent
+    rows = [{'url': 'https://example.com/folder', 'title': '(3) It&#39;s\x00 here', 'category': 'f' * 150},
+            {'url': 'https://example.com/half-an-emoji', 'title': 'broken \ud83d'},
+            {'url': 'https://example.com/\ud83d', 'title': 'broken address'}, {'url': 'http://[broken', 'title': 'x'},
+            {'url': 'https://example.com/good', 'title': 'good'}]
+    response = client.post('/api/bookmarks/import', json=rows, headers=auth_headers)
+    assert response.status_code == 200
+    assert (response.json['added'], response.json['skip_reasons']) == (2, {'invalid_format': 2, 'insert_failed': 1})
+    with app.app_context():
+        saved = SavedContent.query.filter_by(user_id=test_user['id'], url='https://example.com/folder').one()
+        assert (saved.title, saved.category) == ("It's here", 'f' * 100)
+
+
 def test_feedback_errors_say_what_is_wrong(client, auth_headers, app, test_user):
     from models import SavedContent, db
     with app.app_context():
