@@ -95,7 +95,7 @@ def test_losing_the_race_returns_the_winners_bookmark(client, auth_headers, test
     assert response.json['bookmark']['id']
 
 
-def test_tags_change_only_when_they_are_sent(client, auth_headers, test_user, app):
+def test_tags_change_only_when_new_ones_are_sent(client, auth_headers, test_user, app):
     from models import SavedContent
     url = 'https://example.com/tagged'
 
@@ -107,4 +107,17 @@ def test_tags_change_only_when_they_are_sent(client, auth_headers, test_user, ap
     with patch('services.task_queue.process_bookmark_content_async'):
         assert tags_after(tags=['a', ' b ']) == 'a,b'
         assert tags_after() == 'a,b'
-        assert tags_after(tags=[]) == ''
+        assert tags_after(tags=[]) == tags_after(tags='') == 'a,b'  # what the extension and the form send when left blank
+        assert tags_after(tags=['c']) == 'c'
+
+
+@pytest.mark.parametrize('route', SAVE_ROUTES)
+def test_a_url_sent_as_title_does_not_replace_a_real_one(client, auth_headers, test_user, app, route):
+    """The extension's "Save link to Fuze" knows only the address."""
+    from models import SavedContent
+    url = 'https://example.com/linked'
+    with patch('services.task_queue.process_bookmark_content_async'):
+        for title in ('A good title', url):
+            client.post(route, json={'url': url, 'title': title}, headers=auth_headers)
+    with app.app_context():
+        assert SavedContent.query.filter_by(user_id=test_user['id'], url=url).one().title == 'A good title'
