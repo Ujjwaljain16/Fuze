@@ -103,7 +103,7 @@ const Bookmarks = () => {
   const refreshList = useRef(null)
   useEffect(() => {
     refreshList.current = (bookmarkId) => {
-      if (bookmarks.some((b) => b.id === bookmarkId && b.scrape_status === 'PENDING')) fetchBookmarks({ quiet: true })
+      if (bookmarks.some((b) => b.id === bookmarkId && (b.scrape_status === 'PENDING' || b.waiting_for_browser))) fetchBookmarks({ quiet: true })
     }
   })
   useEffect(() => {

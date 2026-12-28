@@ -361,6 +361,15 @@ describe('Bookmarks page', () => {
     expect(screen.queryByText('Nothing saved yet')).not.toBeInTheDocument()
   })
 
+  it('says that a video waits for the transcript, until it is there', async () => {
+    api.get.mockResolvedValue(page([bookmark(8, 'Go Class', { waiting_for_browser: true })]))
+    renderPage()
+    expect(await screen.findByText('Waiting for your Chrome')).toBeInTheDocument()
+    api.get.mockResolvedValue(page([bookmark(8, 'Go Class', { waiting_for_browser: false })]))
+    window.dispatchEvent(new CustomEvent('fuzeRealtimeEvent', { detail: { type: 'bookmark.pipeline.embedding.completed', bookmark_id: 8 } }))
+    await waitFor(() => expect(screen.queryByText('Waiting for your Chrome')).not.toBeInTheDocument(), { timeout: 3000 })
+  })
+
   it('shows the title once a page in the list has been read', async () => {
     api.get.mockResolvedValue(page([bookmark(7, 'Untitled Bookmark', { has_content: false, scrape_status: 'PENDING' })]))
     renderPage()

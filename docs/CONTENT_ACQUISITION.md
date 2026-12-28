@@ -320,9 +320,10 @@ An owner's note adds one request where Gemini made the notes, because the AI des
 - **Why servers don't fetch transcripts:** the caption addresses in the watch page answered with an empty body
   (27 December 2026), and robots.txt forbids them. Fuze does not work around that.
 - **Transcripts for phone saves** (`services/browser_transcripts.py`): off until the user turns it on in the extension's
-  options and grants access to youtube.com. While Chrome is open, the extension asks every half hour for videos without
+  options and grants access to youtube.com. The extension asks at once, then every half hour while Chrome is open, for videos without
   their words, opens up to 3 of them one by one in a muted background tab, and sends each transcript. A new video waits
-  for that, findable by its description and without an AI description, so it is described once. Gemini reads it instead
+  for that, findable by its description and without an AI description, so it is described once; the bookmarks page says
+  that it is waiting. Gemini reads it instead
   after 12 hours, when the page has no transcript, or at once when the extension has not asked for a day.
 - **The transcript** is one line a minute with its time. Text from a browser is never reused for other people, because
   it could say anything. When it is longer than the prompt, the description is made from parts of all of it.

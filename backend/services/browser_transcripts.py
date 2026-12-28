@@ -5,7 +5,7 @@ new videos wait for it, because Gemini's notes cost a request and say less. The 
 every half hour while Chrome is open; when it has not asked for a day, videos are read by Gemini at once.
 """
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from core.logging_config import get_logger
 from services.video_reader import MAY_PASS, OUT_OF_QUOTA, WAITING_FOR_BROWSER, YOUTUBE
@@ -29,6 +29,19 @@ def browser_is_around(user_id: int) -> bool:
     except Exception:
         logger.warning("browser_transcripts_unknown", exc_info=True)
         return False
+
+
+def waiting_for_browser(session, bookmarks) -> Set[int]:
+    """Ids of those bookmarks whose video is kept for the user's browser."""
+    from models import BookmarkMetadata
+    videos = [b.id for b in bookmarks if b.strategy_used == YOUTUBE]
+    if not videos:
+        return set()
+    payload = BookmarkMetadata.jsonb_payload
+    rows = session.query(BookmarkMetadata.bookmark_id).filter(
+        BookmarkMetadata.bookmark_id.in_(videos), payload['video_read'].as_string() == WAITING_FOR_BROWSER,
+        payload['no_transcript'].as_string().is_(None))
+    return {bookmark_id for bookmark_id, in rows}
 
 
 def videos_for_browser(session, user_id: int) -> List[Dict[str, Any]]:
