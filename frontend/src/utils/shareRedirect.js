@@ -30,11 +30,25 @@ export const loginPathForShare = (shared) => `/login?redirect=${encodeURICompone
  */
 export const usableTitle = (title) => (title && title.trim() && !['untitled', 'instagram'].includes(title.trim().toLowerCase()) ? title.trim() : '')
 
+const URL_IN_TEXT = /https?:\/\/[^\s<>"]+/gi
+
+/** An address found in a sentence, without the sentence's punctuation. A bracket that the address itself opened
+ *  stays: Wikipedia has many, such as /wiki/Rust_(programming_language). */
+const trimUrl = (found) => {
+  let url = found
+  for (;;) {
+    const unopened = url.endsWith(')') && url.split(')').length > url.split('(').length
+    if (!unopened && !/[.,;:!?'\]}*]$/.test(url)) return url
+    url = url.slice(0, -1)
+  }
+}
+
 /** What was shared besides the link itself: a note to start from. */
-export const textWithoutUrl = (text) => (text || '').replace(/https?:\/\/[^\s)]+/gi, '').replace(/[ \t]{2,}/g, ' ').trim()
+export const textWithoutUrl = (text) => (text || '').replace(URL_IN_TEXT, (found) => found.slice(trimUrl(found).length))
+  .replace(/[ \t]{2,}/g, ' ').trim()
 
 /** The first web address in shared text, without the punctuation of the sentence around it; '' if there is none. */
 export const extractUrl = (text) => {
-  const match = text?.match(/https?:\/\/[^\s)]+/i)
-  return match ? match[0].replace(/[.,;:!?]+$/, '') : ''
+  const match = text?.match(URL_IN_TEXT)
+  return match ? trimUrl(match[0]) : ''
 }

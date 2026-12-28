@@ -75,6 +75,9 @@ describe('extractUrl', () => {
     ['(see https://example.com/a), it is good', 'https://example.com/a'],
     ['https://lnkd.in/p/abc123', 'https://lnkd.in/p/abc123'],
     ['Post https://www.linkedin.com/feed/update/urn:li:activity:71234/?utm=x more', 'https://www.linkedin.com/feed/update/urn:li:activity:71234/?utm=x'],
+    ['https://en.wikipedia.org/wiki/Rust_(programming_language)', 'https://en.wikipedia.org/wiki/Rust_(programming_language)'],
+    ['(on https://en.wikipedia.org/wiki/Go_(game)).', 'https://en.wikipedia.org/wiki/Go_(game)'],
+    ['"https://example.com/a"', 'https://example.com/a'],
     ['no link here', ''],
     ['', ''],
     [null, ''],
@@ -86,6 +89,7 @@ describe('textWithoutUrl', () => {
     ['https://www.instagram.com/reel/DT2e6CADS-D/?igsh=x', ''],
     ['Try this at work https://example.com/a', 'Try this at work'],
     ['Try https://example.com/a at work', 'Try at work'],
+    ['Rust https://en.wikipedia.org/wiki/Rust_(programming_language)', 'Rust'],
     [null, ''],
   ])('%s', async (text, rest) => {
     const { textWithoutUrl } = await import('../../utils/shareRedirect')
