@@ -88,7 +88,7 @@ CI runs each of these and fails on any finding. Run them locally before pushing:
 cd backend
 ruff check .                                  # lint: pyflakes + import placement (backend/ruff.toml)
 mypy                                          # types for core/ and utils/ (backend/mypy.ini)
-pytest --cov=. --cov-fail-under=74            # suite plus the coverage floor CI enforces
+pytest --cov=. --cov-fail-under=80            # suite plus the coverage floor CI enforces
 
 cd frontend
 npm run lint -- --max-warnings=0              # ESLint; warnings fail CI too
@@ -159,8 +159,11 @@ python scripts/e2e_smoke_test.py --base-url http://localhost:5000
 3. `pip-audit` over `requirements.lock` and `requirements.txt`: known vulnerabilities fail the build
 4. `alembic upgrade head`, `alembic check`, then `downgrade 0001` → `upgrade head` → `check`
    (every downgrade must work and land on the same schema)
-5. Full suite on SQLite with coverage; total coverage under 74% fails the build
+5. Full suite on SQLite with coverage; coverage under 80% (test files not counted) fails the build
 6. Full suite again on Postgres + pgvector (`TEST_DATABASE_URL`)
+
+It also builds the production image and starts it with Postgres and Redis. The smoke test then saves a page and waits
+for the workers to fetch and index it (`docker-build.yml`).
 
 A successful Backend CI run on `main` is what triggers the Hugging Face deploy.
 
@@ -196,8 +199,8 @@ test('renders the login form', () => {
 
 ## Coverage Goals
 
-- **Backend:** CI fails under 74% total coverage. The measured total was 85% on 25 Dec 2026 (1,019 tests on the Postgres
-  lane), so the floor catches a large drop, not a small one
+- **Backend:** CI fails under 80%, test files not counted. The SQLite lane measured 83% on 28 Dec 2026, so the floor
+  catches a large drop, not a small one
 - **Frontend:** no coverage threshold is configured; `npm run test:coverage` prints a report
 - **Smoke test:** the critical user journeys over HTTP
 
