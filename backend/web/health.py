@@ -3,6 +3,7 @@ import hmac
 import os
 import time
 from datetime import datetime
+from typing import Any, Dict
 
 from flask import Blueprint, Response, jsonify, request
 from sqlalchemy import text
@@ -13,11 +14,15 @@ from core.metrics import METRICS_ENABLED, get_metrics_output
 from core.schema_version import schema_status
 from models import db
 from services.task_queue import get_queue_stats
+from services.worker_status import rq_queues, stopped_workers, waiting_pages
 from utils.redis_utils import redis_cache
+from utils.timefmt import iso_utc
 
 logger = get_logger(__name__)
 
 health_bp = Blueprint('health', __name__)
+
+WORKERS_CHECK_SECONDS = 60
 
 
 @health_bp.route('/')
@@ -151,17 +156,37 @@ def redis_health_check():
     return jsonify({'connected': True}), 200
 
 
+_workers_seen: Dict[str, Any] = {'at': None, 'stopped': []}
+
+
+# Up or down only, for the uptime monitor. Asked again at most once a minute: it costs a few Redis commands.
+@health_bp.route('/health/workers')
+@health_bp.route('/api/health/workers')
+def workers_health():
+    if _workers_seen['at'] is None or time.monotonic() - _workers_seen['at'] > WORKERS_CHECK_SECONDS:
+        try:
+            _workers_seen.update(stopped=stopped_workers(), at=time.monotonic())
+        except Exception:
+            # The database and Redis have checks of their own.
+            logger.exception("workers_health_failed")
+            return jsonify({'status': 'unknown', 'stopped': []}), 200
+    stopped = _workers_seen['stopped']
+    if stopped:
+        return error_response('workers_stopped', 'Background work has stopped', 503, status='stopped', stopped=stopped)
+    return jsonify({'status': 'running', 'stopped': []}), 200
+
+
 @health_bp.route('/health/queue')
 @health_bp.route('/api/health/queue')
 def queue_health():
     if not _internal_caller():
         return error_response('not_found', 'Not found', 404)
     try:
-        stats = get_queue_stats('default')
-        if stats.get('status') == 'connected':
-            return jsonify(stats), 200
-        extra = {k: v for k, v in stats.items() if k not in ('error', 'message')}
-        return error_response('queue_unavailable', 'Task queue is unavailable', 503, **extra)
+        queues = {name: get_queue_stats(name) for name in rq_queues()}
+        if any(stats['status'] != 'connected' for stats in queues.values()):
+            return error_response('queue_unavailable', 'Task queue is unavailable', 503)
+        pages = [{**page, 'oldest': iso_utc(page['oldest'])} for page in waiting_pages()]
+        return jsonify({'status': 'connected', 'queues': queues, 'pages': pages}), 200
     except Exception:
         logger.exception("queue_health_failed")
         return error_response('internal_error', 'Queue health check failed', 500, status='error')

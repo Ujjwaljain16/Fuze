@@ -128,6 +128,7 @@ jobs:
         env:
           REDIS_URL: redis://localhost:6379/0
           LIVE_REDIS_URL: redis://localhost:6379/14
+          TEST_REDIS_URL: redis://localhost:6379/15
           APP_ENV: testing
           DATABASE_URL: 'sqlite:///:memory:'
           GEMINI_API_KEY: 'test-key-for-ci'
@@ -142,6 +143,7 @@ jobs:
         env:
           REDIS_URL: redis://localhost:6379/0
           LIVE_REDIS_URL: redis://localhost:6379/14
+          TEST_REDIS_URL: redis://localhost:6379/15
           APP_ENV: testing
           TEST_DATABASE_URL: postgresql://fuze_test:fuze_test_password@localhost:5432/fuze_test_db
           GEMINI_API_KEY: 'test-key-for-ci'

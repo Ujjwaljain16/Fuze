@@ -155,8 +155,11 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
   reconciler in the default RQ worker every 5 minutes (see `services/pipeline_reconciler.py`).
 - Once a day the same loop deletes `bookmark_events` rows older than `BOOKMARK_EVENTS_RETENTION_DAYS`
   (default 30, `0` keeps them forever), 5000 rows per statement.
-- `GET /api/health/queue` (with `X-Internal-Token: $INTERNAL_HEALTH_TOKEN`) shows queue depth,
-  failed jobs and active workers.
+- `GET /health/workers` is public and answers 503 with the names of the workers that have stopped. An RQ worker
+  counts as stopped once its entry in Redis is gone (up to about half an hour after it died), the page worker once
+  a save has waited 30 minutes for it. `uptime-monitor.yml` opens an issue when that happens.
+- `GET /api/health/queue` (with `X-Internal-Token: $INTERNAL_HEALTH_TOKEN`) shows depth, failed jobs and active
+  workers of every RQ queue, and what waits in Postgres with the oldest wait of each kind.
 - Useful queries:
 
 ```sql
@@ -311,7 +314,8 @@ uptime check alone uses about 1,500 of the 2,000 free minutes a month: slow it d
 
 Production refuses to start unless `SECRET_KEY` and `JWT_SECRET_KEY` are set, at least 16
 characters and not a known default. `API_KEY_ENCRYPTION_KEY` is optional; when set it gets the same
-checks. Rotating `JWT_SECRET_KEY` signs everyone out.
+checks. A server still running on the value `.env.example` used to give starts, but logs `sample_secret_in_use`.
+Rotating `JWT_SECRET_KEY` signs everyone out.
 
 Users' Gemini keys are stored encrypted. Without `API_KEY_ENCRYPTION_KEY` the encryption key is
 derived from `SECRET_KEY`, so rotating `SECRET_KEY` makes every stored key undecryptable and users
