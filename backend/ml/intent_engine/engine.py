@@ -7,7 +7,7 @@ Intent × content recommendation engine.
     -> cross-encoder rerank of (intent, best passage)       [optional, changes the order]
     -> MMR diversity
     -> results explained by the passage that matched
-    -> cross-encoder confidence check of the picked results [marks weak matches, never reorders]
+    -> cross-encoder confidence check of some spare picks too [weak matches only fill the places left]
 
 No keyword lists, rule-based boosts or query-independent multipliers.
 """
@@ -42,6 +42,8 @@ SNIPPET_CHARS = 240
 # removed, so that cost is one click. Cosine similarity could not do this: irrelevant results reached 77%
 # while some useful ones sat at 66%, and its best floor kept 12% of the irrelevant at 21% loss of useful.
 WEAK_MATCH_LOGIT = -5.0
+# Picks beyond the limit that are checked as well, so that a strong match can take a weak one's place.
+SPARE_PICKS = 10
 
 
 def confidence_check_enabled() -> bool:
@@ -55,9 +57,9 @@ def mark_weak_matches(results: List[Dict[str, Any]], passages: List[str], query,
     `query` is one text for every result, or a list with one text per result (results found for different
     interests are each judged against their own interest, not against a blend of all of them).
 
-    The order is left alone (similarity plus diversity ranked well: nDCG 0.97 on the judged requests); this
-    only says how sure the engine is. When the model is unavailable nothing is marked, which the page reads as
-    "unknown", not "strong".
+    This only says how sure the engine is; similarity plus diversity ranked well (nDCG 0.97 on the judged
+    requests), so callers keep that order within the strong and the weak results. When the model is
+    unavailable nothing is marked, which the page reads as "unknown", not "strong".
     """
     if not results or len(results) != len(passages):
         return 0
@@ -300,13 +302,16 @@ def recommend(session, user_id: int, query: str = "", project_id: Optional[int] 
     rows = _load_items(session, user_id, [c["content_id"] for c in pool])
 
     doc_vecs = {cid: _parse_vec(r.get("emb")) for cid, r in rows.items()}
-    picked = _mmr([c for c in pool if c["content_id"] in rows], doc_vecs, limit)
+    checked = confidence_check_enabled()
+    picked = _mmr([c for c in pool if c["content_id"] in rows], doc_vecs, limit + SPARE_PICKS if checked else limit)
 
     results = [_build_result(c, rows[c["content_id"]]) for c in picked]
 
-    weak = 0
-    if confidence_check_enabled():
-        weak = mark_weak_matches(results, [c["passage"] for c in picked], intent.rerank_query)
+    if checked:
+        mark_weak_matches(results, [c["passage"] for c in picked], intent.rerank_query)
+        results.sort(key=lambda r: r.get("weak_match", False))  # stable: each group keeps its order
+    results = results[:limit]
+    weak = sum(r.get("weak_match", False) for r in results)
     payload = {"results": results, "intent": meta, "weak_matches": weak}
     latency_ms = round((time.perf_counter() - started) * 1000, 1)
     logger.info("intent_engine_recommendations", extra={

@@ -98,6 +98,26 @@ def test_load_context_ignores_objects_owned_by_someone_else(app):
         assert own.task_title == "B task" and own.project_title == "B secret"
 
 
+@pytest.mark.parametrize("model_up,expected", [(True, ["strong 0", "strong 2", "strong 3"]), (False, ["strong 0", "weak 1", "strong 2"])])
+def test_a_strong_match_takes_the_place_of_a_weak_one(app, model_up, expected):
+    from ml.intent_engine.engine import recommend
+    from models import db, SavedContent, User
+    names = ["strong 0", "weak 1", "strong 2", "strong 3", "weak 4"]
+    with app.app_context():
+        u = User(username=f"strong_{model_up}", email=f"strong_{model_up}@example.com", password_hash="x")
+        db.session.add(u); db.session.commit()
+        saved = [SavedContent(user_id=u.id, url=f"https://e.com/{i}", title=name, extracted_text=name) for i, name in enumerate(names)]
+        db.session.add_all(saved); db.session.commit()
+        found = [{"content_id": s.id, "passage": s.title, "similarity": 0.9 - i / 100} for i, s in enumerate(saved)]
+        with patch("ml.intent_engine.engine._document_candidates", return_value=found), \
+             patch("utils.embedding_utils.embed_query", return_value=np.ones(384, dtype=np.float32)), \
+             patch("utils.reranker.rerank_passages",
+                   side_effect=lambda q, passages: [-9.0 if p.startswith("weak") else 1.0 for p in passages] if model_up else None):
+            out = recommend(db.session, u.id, query="secure my api", limit=3, rerank=False, use_cache=False)
+    assert [r["title"] for r in out["results"]] == expected
+    assert out["weak_matches"] == 0
+
+
 def test_mmr_prefers_a_different_item_over_a_near_duplicate():
     from ml.intent_engine.engine import _mmr
     vecs = {1: np.array([1.0, 0.0]), 2: np.array([0.999, 0.04]), 3: np.array([0.0, 1.0])}

@@ -58,9 +58,10 @@ a generic sentence instead.
 
 Ranking is by passage similarity plus diversity (nDCG 0.97 on the judged requests below), but the engine always
 returns up to `limit` results, so a project with few matching bookmarks gets padded with loosely related ones.
-After the results are picked, a small cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`, about 0.3 s for ten
-pairs, baked into the image) scores each (intent, best passage) pair and marks results under a raw score of -5 as
-`weak_match`. The page folds them behind "Show N weaker matches"; nothing is removed and the order is untouched.
+A small cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`, about 0.3 s for ten pairs, baked into the image) scores
+each picked (intent, best passage) pair and marks results under a raw score of -5 as `weak_match`. For a project, task or
+query the engine picks 10 more than it returns and lists the strong ones first, so a weak match only fills a place that no
+strong one takes; within each group the order is untouched. The page folds weak matches behind "Show N weaker matches".
 
 Where the floor came from: 15 requests (5 projects, 10 tasks, 150 results) over a real library of 238 bookmarks,
 each result labelled as clearly useful, loosely related or irrelevant. The labels were assigned by the AI
