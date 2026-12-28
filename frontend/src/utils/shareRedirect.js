@@ -7,6 +7,9 @@
 // A URL has a practical length limit (and a login redirect carries it twice over); a shared post's text can be long.
 export const MAX_SHARED_TEXT = 2000
 
+// Marks a share that went through the login page (or Google's), where going "back" would not leave Fuze.
+export const AFTER_LOGIN = 'after_login'
+
 /** "/share?url=...&title=...&text=..." with only the parts that exist. */
 export const buildSharePath = ({ url, title, text } = {}) => {
   const params = new URLSearchParams()
@@ -21,7 +24,10 @@ export const buildSharePath = ({ url, title, text } = {}) => {
  * "/login?redirect=<the share path, encoded as one value>". The share path has its own "?" and "&", so it has to be
  * encoded whole: left raw, "&title=..." would be read as another parameter of the login page.
  */
-export const loginPathForShare = (shared) => `/login?redirect=${encodeURIComponent(buildSharePath(shared))}`
+export const loginPathForShare = (shared) => {
+  const path = buildSharePath(shared)
+  return `/login?redirect=${encodeURIComponent(path === '/share' ? path : `${path}&${AFTER_LOGIN}=1`)}`
+}
 
 /**
  * A title worth using, or ''. The server answers "Untitled" when it could not read a page; that must not beat the

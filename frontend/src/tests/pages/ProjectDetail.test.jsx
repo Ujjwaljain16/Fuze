@@ -99,8 +99,49 @@ describe('ProjectDetail page', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Suggest tasks' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tasks/ai-breakdown', {
       project_id: 7, project_description: 'Works offline.', skill_level: 'advanced',
-    }))
+    }, { timeout: 120000 }))
     expect(await screen.findByText('Added 3 suggested tasks')).toBeInTheDocument()
+  })
+
+  describe('when suggesting tasks fails', () => {
+    const suggest = async (failure) => {
+      renderPage()
+      await screen.findByText('Cache the app shell')
+      api.post.mockRejectedValueOnce(failure)
+      api.get.mockResolvedValue({ data: { tasks: [...TASKS, { id: 3, title: 'Added by the slow answer', subtasks: [] }] } })
+      fireEvent.click(screen.getByRole('button', { name: 'Suggest tasks' }))
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Suggest tasks' })).getByRole('button', { name: 'Suggest tasks' }))
+    }
+
+    it('shows the tasks that were added after all when the answer took too long', async () => {
+      await suggest(Object.assign(new Error('timeout of 120000ms exceeded'), { code: 'ECONNABORTED', request: {} }))
+      expect(await screen.findByText('Added by the slow answer')).toBeInTheDocument()
+      expect(screen.getByText(/The tasks may still be added/)).toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Suggest tasks' })).not.toBeInTheDocument()
+    })
+
+    it('says that Fuze is already working on it', async () => {
+      await suggest({ response: { status: 409, data: { error: 'ai_breakdown_running', message: 'Already suggesting tasks' } } })
+      expect(await screen.findByText('Already suggesting tasks')).toBeInTheDocument()
+      expect(await screen.findByText('Added by the slow answer')).toBeInTheDocument()
+    })
+
+    it('keeps the dialog open to try again when Fuze says it failed', async () => {
+      await suggest({ response: { status: 503, data: { error: 'ai_unavailable', message: "The AI couldn't answer" } } })
+      expect(await screen.findByText("The AI couldn't answer")).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Suggest tasks' })).toBeInTheDocument()
+    })
+  })
+
+  it('says so when the tasks fail to load, and can try again', async () => {
+    const answers = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => (url === '/api/projects/7' ? answers(url) : Promise.reject(new Error('offline'))))
+    renderPage()
+    expect(await screen.findByText("Couldn't load the tasks")).toBeInTheDocument()
+    expect(screen.queryByText('No tasks yet')).not.toBeInTheDocument()
+    api.get.mockImplementation(answers)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Cache the app shell')).toBeInTheDocument()
   })
 
   it('says so when the project does not exist', async () => {

@@ -31,14 +31,14 @@ vi.mock('../../services/api', async (importOriginal) => {
 import api from '../../services/api'
 import Profile from '../../pages/Profile'
 
-const renderProfile = () =>
-  render(
-    <BrowserRouter>
-      <ToastProvider>
-        <Profile />
-      </ToastProvider>
-    </BrowserRouter>
-  )
+const page = () => (
+  <BrowserRouter>
+    <ToastProvider>
+      <Profile />
+    </ToastProvider>
+  </BrowserRouter>
+)
+const renderProfile = () => render(page())
 
 describe('Profile page', () => {
   beforeEach(() => {
@@ -79,6 +79,24 @@ describe('Profile page', () => {
     )
     await waitFor(() => expect(refreshUser.mock.calls.length).toBeGreaterThan(1))
     expect(await screen.findByText('Profile updated successfully!')).toBeInTheDocument()
+  })
+
+  it('asks for the current password once a first password has been set', async () => {
+    currentUser = { ...currentUser, has_password: false }
+    const { rerender } = renderProfile()
+    await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(1))
+    refreshUser.mockImplementation(async () => { currentUser = { ...currentUser, has_password: true } })
+    for (const label of ['New password', 'Confirm new password']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: 'Str0ngPassw0rd' } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Set password' }))
+
+    await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(2))
+    expect(api.post).toHaveBeenCalledWith('/api/auth/set-password', { new_password: 'Str0ngPassw0rd' })
+    rerender(page())
+    expect(screen.getByRole('button', { name: 'Change password' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument()
+    refreshUser.mockImplementation(() => Promise.resolve(true))
   })
 
   it('shows the server message when the save is refused', async () => {

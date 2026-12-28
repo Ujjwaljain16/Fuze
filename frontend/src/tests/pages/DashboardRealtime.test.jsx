@@ -159,6 +159,54 @@ describe('Dashboard live pipeline counters', () => {
   })
 })
 
+describe('Dashboard figures during an import', () => {
+  const summary = (scraping, analyzed) => ({
+    data: { stats: { total_bookmarks: { value: 40 }, active_projects: { value: 0 }, weekly_saves: { value: 40 }, success_rate: { value: 0 } },
+      pipeline_stats: { scraping, embedding: 0, analyzing: 0, analyzed, unreadable: 0 }, apiKeyStatus: { has_api_key: false } },
+  })
+  const summaries = () => api.get.mock.calls.filter(([url]) => url === '/api/dashboard/summary').length
+  const announce = (stage, status) => act(() => {
+    window.dispatchEvent(new CustomEvent('fuzeRealtimeEvent', { detail: pipelineEvent(`bookmark.pipeline.${stage}.${status}`) }))
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    localStorage.setItem('user', JSON.stringify({ id: 1, username: 'testuser', token: 'access-token' }))
+    api.post.mockResolvedValue({ data: {} })
+  })
+  afterEach(() => {
+    realtimeClient.disconnect()
+    vi.useRealTimers()
+  })
+
+  it('counts down the pages that wait, asking the server at most once a minute', async () => {
+    const asked = vi.fn()
+    window.addEventListener('apiKeyStatus', asked)
+    api.get.mockResolvedValueOnce(summary(40, 0)).mockResolvedValue(summary(28, 12))
+    render(<BrowserRouter><ToastProvider><AuthProvider><Dashboard /></AuthProvider></ToastProvider></BrowserRouter>)
+    await waitFor(() => expect(counter('scraping')).toBe('40'))
+
+    // Each page was already counted as waiting, so starting and finishing it leaves the count where it was.
+    for (let i = 0; i < 12; i++) {
+      announce('scraping', 'started')
+      announce('scraping', 'completed')
+    }
+    expect(counter('scraping')).toBe('40')
+    expect(summaries()).toBe(1)
+
+    await act(() => vi.advanceTimersByTimeAsync(60000))
+    expect(counter('scraping')).toBe('28')
+    expect(counter('analyzed')).toBe('12')
+    expect(summaries()).toBe(2)
+    expect(asked).toHaveBeenCalledTimes(1) // or it would open the setup guide again
+
+    await act(() => vi.advanceTimersByTimeAsync(180000)) // nothing happened since
+    expect(summaries()).toBe(2)
+    window.removeEventListener('apiKeyStatus', asked)
+  })
+})
+
 describe('applyPipelineEvent', () => {
   const start = { scraping: 0, embedding: 0, analyzing: 0, analyzed: 0 }
 

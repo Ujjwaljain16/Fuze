@@ -12,6 +12,7 @@ from middleware.rate_limiting import limiter
 from services import multi_user_api_manager as api_keys
 from services.cache_invalidation_service import cache_invalidator
 from utils.gemini_utils import get_gemini_response
+from utils.redis_utils import redis_cache
 from core.logging_config import get_logger
 from utils.timefmt import iso_utc
 
@@ -203,6 +204,20 @@ def ai_task_breakdown():
     if not api_keys.check_user_rate_limit(user_id).get('can_make_request', True):
         return error_response('ai_rate_limited', "You've reached your AI usage limit for now. Try again later.", 429)
 
+    # The browser may stop waiting and ask again while this still runs: both answers would be saved.
+    lock_name = f'ai_breakdown:{project_id}'
+    lock = redis_cache.acquire_lock(lock_name)
+    if not lock and redis_cache.connected:
+        return error_response('ai_breakdown_running',
+                              'Fuze is already suggesting tasks for this project. Check the list in a minute.', 409)
+    try:
+        return _suggest_tasks(project, user_id, data, skill_level)
+    finally:
+        redis_cache.release_lock(lock_name, lock)
+
+
+def _suggest_tasks(project: Project, user_id: int, data: dict, skill_level: str):
+    project_id = project.id
     tag_rows = (db.session.query(SavedContent.tags)
                 .filter(SavedContent.user_id == user_id, SavedContent.tags.isnot(None), SavedContent.tags != '')
                 .order_by(SavedContent.saved_at.desc()).limit(20).all())

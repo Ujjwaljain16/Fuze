@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router';
 import { useAuth } from './contexts/AuthContext';
 import Landing from './pages/Landing';
@@ -41,6 +41,8 @@ function AppContent() {
   const [searchParams] = useSearchParams();
   const [isMobile, setIsMobile] = useState(isMobileWidth());
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [keyStatus, setKeyStatus] = useState(null);
+  const onboardingClosed = useRef(false); // closed once: not again on every visit to the dashboard
 
   // Mobile/PWA flows can land on any route with the OAuth fragment; finish them on the callback page.
   useEffect(() => {
@@ -77,7 +79,8 @@ function AppContent() {
         const explicitRequest = localStorage.getItem('show_onboarding') === 'true';
         const notCompleted = localStorage.getItem('onboarding_completed') !== 'true';
         
-        const shouldShow = explicitRequest || (!hasApiKey && notCompleted);
+        const shouldShow = explicitRequest || (!hasApiKey && notCompleted && !onboardingClosed.current);
+        setKeyStatus(hasApiKey); // the modal opens after this event, too late to hear it itself
         setShowOnboarding(shouldShow);
       };
       
@@ -126,6 +129,7 @@ function AppContent() {
 
 
   const handleOnboardingComplete = () => {
+    onboardingClosed.current = true;
     setShowOnboarding(false);
     localStorage.removeItem('show_onboarding');
   };
@@ -139,7 +143,7 @@ function AppContent() {
     >
       {/* Onboarding Modal */}
       {showOnboarding && (
-        <OnboardingModal onComplete={handleOnboardingComplete} />
+        <OnboardingModal onComplete={handleOnboardingComplete} keyStatus={keyStatus} />
       )}
       <div className="app-container">
         {showSidebar && (

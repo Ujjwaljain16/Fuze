@@ -52,26 +52,30 @@ const SaveContent = () => {
   }
 
   useEffect(() => {
+    // What is shown, and any answer still on its way, is about the address before this one.
+    let current = true
+    setDuplicateInfo(null)
+    setCheckingDuplicate(false)
+
     const checkDuplicate = async () => {
-      if (!formData.url.trim() || formData.url.length < 10) {
-        setDuplicateInfo(null)
-        return
-      }
+      if (!formData.url.trim() || formData.url.length < 10) return
 
       setCheckingDuplicate(true)
       try {
         const response = await api.post('/api/bookmarks/check-duplicate', { url: formData.url })
-        setDuplicateInfo(response.data)
+        if (current) setDuplicateInfo(response.data)
       } catch (err) {
         console.error('Error checking duplicate:', err)
-        setDuplicateInfo(null)
       } finally {
-        setCheckingDuplicate(false)
+        if (current) setCheckingDuplicate(false)
       }
     }
 
     const timeoutId = setTimeout(checkDuplicate, 1000)
-    return () => clearTimeout(timeoutId)
+    return () => {
+      current = false
+      clearTimeout(timeoutId)
+    }
   }, [formData.url])
 
   const handleInputChange = (e) => {

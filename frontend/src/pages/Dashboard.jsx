@@ -6,7 +6,7 @@ import { useToast } from '../contexts/ToastContext'
 import api from '../services/api'
 import { useErrorHandler } from '../hooks/useErrorHandler'
 import { getSafeHref } from '../utils/urlSafety'
-import { applyPipelineEvent, pipelineEventToast } from '../utils/pipelineEvents'
+import { applyPipelineEvent, parsePipelineEventType, pipelineEventToast } from '../utils/pipelineEvents'
 import OnboardingBanner from '../components/OnboardingBanner'
 import { Button } from '../components/ui/Button'
 import { cx, focusRing, iconButtonClass } from '../components/ui/classes'
@@ -15,6 +15,9 @@ import { EmptyState, Skeleton, SkeletonRows } from '../components/ui/States'
 import { formatSaved, hostOf } from '../components/bookmarks/format'
 
 const PIPELINE_TOAST_INTERVAL_MS = 10000
+// The events can't say which pages the figures already counted, so ask the server again while pages move along.
+// Not more often: its answer is cached for 30 seconds, and an import takes hours of a limited number of requests.
+const REFRESH_INTERVAL_MS = 60000
 
 const EMPTY_STATS = {
   total_bookmarks: { value: 0, change: '', change_value: 0 },
@@ -62,6 +65,16 @@ const Dashboard = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated])
 
+  const showSummary = ({ recentBookmarks, recentProjects, stats, pipeline_stats }) => {
+    setRecentBookmarks(recentBookmarks || [])
+    setRecentProjects(recentProjects || [])
+    if (pipeline_stats) setPipelineStats(pipeline_stats)
+    setStats(stats || EMPTY_STATS)
+  }
+
+  const refreshTimerRef = useRef(null)
+  useEffect(() => () => clearTimeout(refreshTimerRef.current), [])
+
   // Live pipeline events (bookmark.pipeline.<stage>.<status>) relayed by services/realtime.js.
   useEffect(() => {
     const handleRealtimeEvent = (e) => {
@@ -69,6 +82,17 @@ const Dashboard = () => {
       if (!event) return
 
       setPipelineStats((prev) => applyPipelineEvent(prev, event))
+      if (parsePipelineEventType(event.type) && !refreshTimerRef.current) {
+        refreshTimerRef.current = setTimeout(async () => {
+          refreshTimerRef.current = null
+          try {
+            const response = await api.get('/api/dashboard/summary', { timeout: 15000 })
+            if (response.data) showSummary(response.data)
+          } catch (error) {
+            console.error('Error refreshing the dashboard:', error) // the next event tries again
+          }
+        }, REFRESH_INTERVAL_MS)
+      }
 
       const toast = pipelineEventToast(event)
       if (toast) {
@@ -92,11 +116,7 @@ const Dashboard = () => {
       const response = await api.get('/api/dashboard/summary', { timeout: 15000 })
 
       if (response.data) {
-        const { recentBookmarks, recentProjects, stats, pipeline_stats } = response.data
-        setRecentBookmarks(recentBookmarks || [])
-        setRecentProjects(recentProjects || [])
-        if (pipeline_stats) setPipelineStats(pipeline_stats)
-        setStats(stats || EMPTY_STATS)
+        showSummary(response.data)
       }
 
       // Emit API key status event for other components (ProtectedRoute, App.jsx)

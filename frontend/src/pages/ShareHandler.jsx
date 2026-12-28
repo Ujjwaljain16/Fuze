@@ -11,7 +11,7 @@ import Loader from '../components/Loader'
 import { FormField, TextAreaField } from '../components/ui/Field'
 import { isInstagramPost, sourceOf } from '../components/bookmarks/format'
 import { sendVideo } from '../components/bookmarks/sendVideo'
-import { extractUrl, loginPathForShare, textWithoutUrl, usableTitle } from '../utils/shareRedirect'
+import { AFTER_LOGIN, extractUrl, loginPathForShare, textWithoutUrl, usableTitle } from '../utils/shareRedirect'
 
 const nameOfPost = (url) => (sourceOf(url) === 'Instagram Reel' ? 'Instagram Reel' : 'Instagram post')
 
@@ -19,6 +19,7 @@ const ShareHandler = () => {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { isAuthenticated, loading: authLoading } = useAuth()
+  const afterLogin = searchParams.has(AFTER_LOGIN)
   
   const [sharedUrl, setSharedUrl] = useState('')
   const [sharedTitle, setSharedTitle] = useState('')
@@ -169,6 +170,10 @@ const ShareHandler = () => {
         // Try to return user to previous app (where they shared from)
         // This works for PWA share targets
         setTimeout(() => {
+          if (afterLogin) {
+            navigate('/bookmarks', { replace: true })
+            return
+          }
           // Try to close the window (works if opened as share target)
           if (window.history.length > 1) {
             // If we have history, go back
@@ -272,7 +277,7 @@ const ShareHandler = () => {
         {success && (
           <div className="mt-5 flex items-start gap-2 text-body text-ink" role="status">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
-            <p>Saved. Fuze is reading {isPost ? 'it' : 'the page'} now. Taking you back…</p>
+            <p>Saved. Fuze is reading {isPost ? 'it' : 'the page'} now. {afterLogin ? 'Opening your bookmarks…' : 'Taking you back…'}</p>
           </div>
         )}
 

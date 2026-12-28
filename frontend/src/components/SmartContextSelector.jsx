@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { CheckSquare, ChevronRight, FolderOpen, Search } from 'lucide-react'
 import api from '../services/api'
 import { readContextCache, writeContextCache } from '../services/contextCache'
+import { fetchAllProjects } from '../services/projects'
 import { Button } from './ui/Button'
 import { cx, focusRing } from './ui/classes'
 import { Dialog } from './ui/Dialog'
@@ -50,11 +51,11 @@ const SmartContextSelector = ({ onSelect, onClose }) => {
       const [suggested, recent, projects] = await Promise.allSettled([
         api.get('/api/recommendations/suggested-contexts'),
         api.get('/api/recommendations/recent-contexts'),
-        api.get('/api/projects?include_tasks=true'),
+        fetchAllProjects({ includeTasks: true }),
       ])
       const suggestedContexts = suggested.value?.data.contexts || []
       const recentItems = recent.value?.data.recent || []
-      const allProjects = projects.value?.data.projects || []
+      const allProjects = projects.value || []
       setSuggestedContexts(suggestedContexts)
       setRecentItems(recentItems)
       setAllProjects(allProjects)
