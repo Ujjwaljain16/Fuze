@@ -67,6 +67,10 @@ class UnitOfWork:
         """Flush session to get IDs without committing."""
         self.session.flush()
 
+    def release(self):
+        """Give the connection back before slow work that needs no database. What was loaded is read again on next use."""
+        self.session.commit()
+
     def emit(self, event: Event):
         """Record a domain event to be dispatched post-commit."""
         self._events.append(event)

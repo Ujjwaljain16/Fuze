@@ -8,7 +8,7 @@ any token carrying a revoked family_id. The marker only needs to outlive the lon
 token, after which expiry does the job.
 """
 
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.logging_config import get_logger
@@ -55,6 +55,15 @@ def revoke_user_sessions(uow, user_id: int, keep_family_id: Optional[str] = None
         mark_family_revoked(family.family_id)
         revoked += 1
     return revoked
+
+
+def delete_expired_sessions(now: Optional[datetime] = None) -> int:
+    """Delete the sessions whose refresh token has run out: nobody can continue them."""
+    from flask import current_app
+    from uow.unit_of_work import UnitOfWork
+    lifetime = current_app.config['JWT_REFRESH_TOKEN_EXPIRES'] + timedelta(days=1)
+    with UnitOfWork() as uow:
+        return uow.token_families.delete_unused_since((now or datetime.utcnow()) - lifetime)
 
 
 def session_started_at(uow, jwt_data: dict) -> float:

@@ -7,7 +7,6 @@ import structlog
 from typing import Any, Optional
 
 SERVICE_NAME = os.getenv("SERVICE_NAME", "fuze-api")
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 HOSTNAME = socket.gethostname()
 
 
@@ -30,8 +29,9 @@ def add_correlation_id(logger, method_name, event_dict):
 
 def add_service_info(logger, method_name, event_dict):
     """Processor: inject service name and environment."""
+    from core.app_env import app_env  # imports this module
     event_dict["service"] = SERVICE_NAME
-    event_dict["environment"] = ENVIRONMENT
+    event_dict["environment"] = app_env()
     return event_dict
 
 

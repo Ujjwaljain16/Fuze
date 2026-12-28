@@ -443,6 +443,7 @@ def prune_bookmark_events(now: Optional[datetime] = None, batch_size: int = EVEN
 def run_forever(app, interval: int = INTERVAL_SECONDS, stop_event=None) -> None:
     """Loop for a daemon thread in the worker process."""
     import threading
+    from core.sessions import delete_expired_sessions
     stop_event = stop_event or threading.Event()
     while not stop_event.wait(interval):
         try:
@@ -452,6 +453,7 @@ def run_forever(app, interval: int = INTERVAL_SECONDS, stop_event=None) -> None:
             logger.exception("pipeline_reconciler_pass_failed")
         try:
             with app.app_context():
-                prune_bookmark_events()
+                if prune_bookmark_events() is not None:  # once a day
+                    delete_expired_sessions()
         except Exception:
             logger.exception("bookmark_events_prune_failed")
