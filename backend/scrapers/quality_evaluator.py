@@ -22,6 +22,8 @@ CHALLENGE_PATTERNS = [
     r"access denied",
     r"403 forbidden",
     r"pardon our interruption",
+    r"confirm that you're (?:a )?(?:not a (?:ro)?bot|human)",
+    r"verify (?:that )?you are (?:a )?human",
 ]
 
 CHALLENGE_MAX_WORDS = 300
