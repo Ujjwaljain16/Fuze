@@ -52,7 +52,7 @@ const ShareHandler = () => {
     if (url) {
       setPreviewData({
         title: isInstagramPost(url) ? usableTitle(title) || nameOfPost(url) : title || 'Untitled',
-        description: isInstagramPost(url) ? '' : text || '',
+        description: '', // the words shared with the link start the note below
         url: url,
         quality_score: 0
       })
@@ -103,7 +103,7 @@ const ShareHandler = () => {
       if (response.data.success) {
         setPreviewData({
           title: usableTitle(response.data.title) || sharedTitle || 'Untitled',
-          description: response.data.description || sharedText || '',
+          description: response.data.description || '',
           url: url,
           quality_score: response.data.quality_score || 0
         })
@@ -111,7 +111,7 @@ const ShareHandler = () => {
         // Fallback to basic preview
         setPreviewData({
           title: sharedTitle || 'Untitled',
-          description: sharedText || '',
+          description: '',
           url: url,
           quality_score: 0
         })
@@ -121,7 +121,7 @@ const ShareHandler = () => {
       // Fallback to basic preview
       setPreviewData({
         title: sharedTitle || 'Untitled',
-        description: sharedText || '',
+        description: '',
         url: url,
         quality_score: 0
       })
@@ -233,7 +233,8 @@ const ShareHandler = () => {
             </div>
           ) : (
             <>
-              {previewData?.title && <h2 className="text-title font-semibold text-ink">{previewData.title}</h2>}
+              {/* Named by its site until the server has read it; a stand-in is never saved as the title. */}
+              <h2 className="text-title font-semibold text-ink">{usableTitle(previewData?.title) || sourceOf(sharedUrl)}</h2>
               {previewData?.description && (
                 <p className="mt-2 line-clamp-3 font-serif text-read text-ink">{previewData.description}</p>
               )}

@@ -343,7 +343,8 @@ def _youtube_listing(url: str) -> Optional[SourceContent]:
     parts = [f"YouTube {kind}: {title}", meta("description")]
     if videos:
         parts.append("Videos:\n" + "\n".join(f"- {video}" for video in videos))
-    return SourceContent("youtube", title, "\n\n".join(p for p in parts if p),
+    # Not "youtube": that marks a video, which the pipeline then has read by Gemini.
+    return SourceContent("youtube_page", title, "\n\n".join(p for p in parts if p),
                          description=meta("description")[:300] or None, canonical_url=meta("url") or url,
                          raw={"type": kind, "videos_listed": len(videos)})
 

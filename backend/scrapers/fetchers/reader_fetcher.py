@@ -141,10 +141,11 @@ class ReaderFetcher:
         except ValueError:
             return done(ok=False, error=f"reader_bad_response_{resp.status_code}")
         if resp.status_code >= 400:
-            # 401/402: key or balance problem (ours); 422/451: the service refused the target.
+            # 402: out of balance; 422/451: the service refused the target. 401 is no answer about the page:
+            # the service refuses our address for a while when many requests came from it without a key.
             logger.warning("reader_refused", extra={"url": url, "status": resp.status_code,
                                                     "message": str(payload.get("message", ""))[:200]})
-            return done(ok=False, error=f"reader_http_{resp.status_code}")
+            return done(ok=False, retryable=resp.status_code == 401, error=f"reader_http_{resp.status_code}")
 
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, dict):

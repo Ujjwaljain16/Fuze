@@ -120,6 +120,8 @@ Limits and terms, checked October 2026 on the pricing page and live response hea
   the terms of the sites they read.
 - Some domains are blocked for anonymous use after abuse (for example `httpbin.org`, HTTP 403
   `AbuseAlleviationError`). A key lifts that.
+- The service can also refuse our whole address without a key (HTTP 401; it did so to the Space on 28 December 2026).
+  Such pages are tried again later. A key lifts that too.
 
 **Why Jina:** it renders JavaScript remotely and returns clean markdown with the page's
 title, metadata and the target's HTTP status. It works with no key, has headers for

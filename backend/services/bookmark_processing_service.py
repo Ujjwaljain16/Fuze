@@ -394,6 +394,8 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                     bookmark.title = final_title
 
                 bookmark.extracted_text = extracted_text
+                # With the text, not later: if this job is cut off, the reconciler still indexes it.
+                bookmark.embedding_status = 'PENDING'
                 bookmark.quality_score = quality_score
                 bookmark.author = author
                 bookmark.reading_time = reading_time
