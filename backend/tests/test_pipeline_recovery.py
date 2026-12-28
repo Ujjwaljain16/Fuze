@@ -166,8 +166,8 @@ class _FakeRedis:
     def expire(self, key, seconds):
         return True
 
-    def delete(self, key):
-        return 1 if self.data.pop(key, None) is not None else 0
+    def delete(self, *keys):
+        return sum(self.data.pop(key, None) is not None for key in keys)
 
 
 def test_reconciler_requeues_stuck_and_failed_work(app, test_user):
@@ -283,7 +283,7 @@ def test_reconciler_retries_failed_and_deferred_analyses(app, test_user):
 
 
 def test_analysis_retries_back_off_then_give_up(app, test_user):
-    from models import db
+    from models import SavedContent, db
     from services import pipeline_reconciler
     now = datetime.utcnow()
     with app.app_context():
@@ -306,8 +306,35 @@ def test_analysis_retries_back_off_then_give_up(app, test_user):
                 pipeline_reconciler.count_failed_analysis(row_id, attempt_at)
 
         counts, analysed = _run_analysis_pass(fake, schedule[-1] + timedelta(days=7))
-    assert row_id not in analysed
-    assert counts['analysis_gave_up'] >= 1
+        assert row_id not in analysed
+        assert counts['analysis_gave_up'] == 1
+        assert row_id not in _run_analysis_pass(fake, schedule[-1] + timedelta(days=60))[1]
+
+        # A new text is a new start.
+        row = db.session.get(SavedContent, row_id)
+        assert row.analysis_status == 'GAVE_UP'
+        row.analysis_status = 'PENDING'
+        db.session.commit()
+        assert row_id in _run_analysis_pass(fake, schedule[-1] + timedelta(days=61))[1]
+
+
+def test_one_users_backlog_does_not_keep_other_users_out(app, test_user, monkeypatch):
+    from models import User, db
+    from services import pipeline_reconciler
+    monkeypatch.setattr(pipeline_reconciler, 'CANDIDATE_WINDOW', 4)
+    now = datetime.utcnow()
+    with app.app_context():
+        other = User(username='small_library', email='small@example.com', password_hash='x')
+        db.session.add(other)
+        db.session.flush()
+        backlog = [_analysis_row(test_user, f'https://e.com/backlog-{i}', now) for i in range(10)]
+        single = _analysis_row({'id': other.id}, 'https://e.com/single', now, saved_at=now - timedelta(days=9))
+        db.session.add_all([*backlog, single])
+        db.session.commit()
+        assert single.id in _run_analysis_pass(_FakeRedis(), now)[1]
+        db.session.delete(single)
+        db.session.delete(other)
+        db.session.commit()
 
 
 def test_an_analysis_that_is_only_postponed_never_runs_out_of_tries(app, test_user):

@@ -25,7 +25,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import AbstractSet, Dict, Optional, Set
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 
 from core.logging_config import get_logger
 from services.page_queue import add_description, given_up_on, hand_over
@@ -354,18 +354,19 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
     """
     Queue again the analysis of bookmarks that are embedded and have text or a note but no analysis: it failed,
     hit a rate limit, or was deferred because the user's daily share of the system Gemini key ran
-    out. Newest first, so tries that gave up sink below fresh work instead of filling the window.
+    out. Everybody's newest first, then everybody's second newest: one user's backlog can fill the window.
     """
     from models import SavedContent, db
     from services.multi_user_api_manager import has_gemini_allowance
 
+    place = func.row_number().over(partition_by=SavedContent.user_id, order_by=SavedContent.saved_at.desc())
     candidates = (db.session.query(SavedContent.id, SavedContent.user_id)
                   .filter(SavedContent.embedding_status == 'SUCCESS',
                           or_(SavedContent.extracted_text != '', SavedContent.notes != ''),
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
                           SavedContent.import_queued_at.is_(None),  # not waiting already
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
-                  .order_by(SavedContent.saved_at.desc())
+                  .order_by(place, SavedContent.saved_at.desc())
                   .limit(CANDIDATE_WINDOW).all())
     if not candidates:
         return
@@ -376,6 +377,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
     state = _analysis_state_many(redis_conn, [c[0] for c in candidates])
     allowance: Dict[int, bool] = {}
     per_user: Dict[int, int] = {}
+    out_of_tries = []
     for bookmark_id, user_id in candidates:
         if counts["analysis_requeued"] >= ANALYSIS_BATCH_LIMIT:
             break
@@ -383,7 +385,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
             continue
         due = _analysis_due(redis_conn, bookmark_id, now, stored=state.get(bookmark_id, (None, None)))
         if due is None:
-            counts["analysis_gave_up"] += 1
+            out_of_tries.append(bookmark_id)
             continue
         if not due or per_user.get(user_id, 0) >= ANALYSIS_PER_USER_LIMIT:
             continue
@@ -396,6 +398,15 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
         _note_analysis_try(redis_conn, bookmark_id, now)
         per_user[user_id] = per_user.get(user_id, 0) + 1
         counts["analysis_requeued"] += 1
+
+    if out_of_tries:
+        # Final until its text or note changes. Left as it was, it would take a place in the window on every pass.
+        db.session.query(SavedContent).filter(
+            SavedContent.id.in_(out_of_tries), SavedContent.analysis_status.in_(('PENDING', 'FAILED'))).update(
+            {SavedContent.analysis_status: 'GAVE_UP'}, synchronize_session=False)
+        db.session.commit()
+        redis_conn.delete(*(_ANALYSIS_ATTEMPTS_KEY.format(i) for i in out_of_tries))  # a new text starts afresh
+        counts["analysis_gave_up"] += len(out_of_tries)
 
 
 def event_retention_days() -> int:
