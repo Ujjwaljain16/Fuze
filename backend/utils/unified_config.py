@@ -102,7 +102,6 @@ class AIConfig:
     # 1024 cut analysis JSON and Ask answers off mid-reply (3 of 6 pages failed to analyse). Only tokens used are billed.
     gemini_max_tokens: int = field(default_factory=lambda: int(os.getenv('GEMINI_MAX_TOKENS', '4096')))
     gemini_timeout: int = field(default_factory=lambda: int(os.getenv('GEMINI_TIMEOUT', '30')))
-    enable_gemini: bool = field(default_factory=lambda: os.getenv('ENABLE_GEMINI', 'true').lower() == 'true')
     # An OpenAI-compatible provider (CloseRouter, OpenRouter...) instead of Gemini for the whole
     # deployment. Off unless LLM_PROVIDER=openai_compat; see utils/llm_provider.py.
     llm_provider: str = field(default_factory=lambda: os.getenv('LLM_PROVIDER', 'gemini').strip().lower())
@@ -126,8 +125,6 @@ class CORSConfig:
         for origin in os.getenv('CORS_ORIGINS', '').split(',')
         if origin.strip()
     ])
-    supports_credentials: bool = field(default_factory=lambda: os.getenv('CORS_SUPPORTS_CREDENTIALS', 'true').lower() == 'true')
-    max_age: int = field(default_factory=lambda: int(os.getenv('CORS_MAX_AGE', '86400')))
 
 # ============================================================================
 # UNIFIED CONFIGURATION CLASS
@@ -176,7 +173,7 @@ class UnifiedConfig:
         # Check AI configuration
         from utils.llm_provider import config_problems, is_active as llm_provider_active
         errors.extend(config_problems(self.ai))
-        if self.ai.enable_gemini and not self.ai.gemini_api_key and not llm_provider_active(self.ai):
+        if not self.ai.gemini_api_key and not llm_provider_active(self.ai):
             warnings.append("GEMINI_API_KEY is not set, Gemini features will be disabled")
         
         # Log warnings and errors
@@ -263,8 +260,6 @@ class UnifiedConfig:
             
             # CORS
             'CORS_ORIGINS': self.cors.origins,
-            'CORS_SUPPORTS_CREDENTIALS': self.cors.supports_credentials,
-            'CORS_MAX_AGE': self.cors.max_age,
         }
     
     def get_redis_url(self) -> str:

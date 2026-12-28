@@ -73,19 +73,6 @@ class BookmarkRepository:
         return self._session.query(SavedContent).options(*_HEAVY_COLUMNS).filter(
             SavedContent.user_id == user_id, SavedContent.url.like(f'%{pattern}%', escape='\\')).all()
 
-    def search_bookmarks(self, user_id: int, safe_query: str, limit: int = 10) -> List[SavedContent]:
-        """Simple text search across title, notes, and tags"""
-        clean_query = sanitize_like_query(safe_query) if safe_query else ''
-        if not clean_query:
-            return []
-        return self._session.query(SavedContent).filter_by(user_id=user_id).filter(
-            db.or_(
-                SavedContent.title.ilike(f'%{clean_query}%', escape='\\'),
-                SavedContent.notes.ilike(f'%{clean_query}%', escape='\\'),
-                SavedContent.tags.ilike(f'%{clean_query}%', escape='\\')
-            )
-        ).order_by(SavedContent.saved_at.desc()).limit(limit).all()
-
     def list_bookmarks(self, user_id: int, search: Optional[str] = None, category: Optional[str] = None, page: int = 1, per_page: int = 10):
         """List bookmarks with pagination and filtering without unnecessary joins.
 
@@ -141,10 +128,6 @@ class BookmarkRepository:
         return self._session.query(SavedContent.id, SavedContent.url, SavedContent.title).filter_by(
             user_id=user_id
         ).all()
-
-    def get_user_bookmarks(self, user_id: int, limit: int = 10) -> List[SavedContent]:
-        """Fetch user bookmarks ordered by saved_at desc with limit."""
-        return self._session.query(SavedContent).filter_by(user_id=user_id).order_by(SavedContent.saved_at.desc()).limit(limit).all()
 
     # --- Bookmark Stats ---
 

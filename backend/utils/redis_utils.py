@@ -243,10 +243,6 @@ class RedisCache:
             return self.invalidate_query_cache(f"recommendations:{user_id}:*")
         return self.invalidate_query_cache("recommendations:*")
 
-    def invalidate_user_recommendations(self, user_id: int) -> int:
-        """Alias for invalidate_recommendation_cache."""
-        return self.invalidate_recommendation_cache(user_id)
-
     def invalidate_all_recommendations(self) -> int:
         """Invalidate all recommendation caches."""
         return self.invalidate_recommendation_cache()

@@ -42,7 +42,3 @@ def test_recommendation_repository_distinct_and_dict_stats(test_user, app):
         )
         repo.add_feedback(fb)
         db.session.commit()
-
-        # 5. Pagination
-        paginated_bms = repo.get_user_bookmarks(test_user['id'], limit=10, offset=0)
-        assert len(paginated_bms) >= 1

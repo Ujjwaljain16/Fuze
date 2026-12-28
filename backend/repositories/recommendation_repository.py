@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import Optional, Dict, Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from models import SavedContent, ContentAnalysis, UserFeedback
@@ -28,18 +28,6 @@ class RecommendationRepository:
         else:
             query = query.filter(UserFeedback.project_id == project_id)
         return query.order_by(UserFeedback.id.desc()).first()
-
-    def get_user_bookmarks(self, user_id: int, limit: int = 50, offset: int = 0) -> List[SavedContent]:
-        """Fetch paginated user bookmarks with limit and offset."""
-        limit = max(1, min(limit, 100))
-        return (
-            self.session.query(SavedContent)
-            .filter_by(user_id=user_id)
-            .order_by(SavedContent.saved_at.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
 
     def get_analysis_stats(self, user_id: int) -> Dict[str, Any]:
         """Get total, analyzed (using distinct count), and pending content counts for user analysis stats."""
