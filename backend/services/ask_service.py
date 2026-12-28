@@ -114,29 +114,10 @@ def gather_passages(session, user_id: int, question: str, limit: int = DEFAULT_P
             if body.strip():
                 candidates.append({"content_id": h["id"], "passage": body, "similarity": h["similarity"]})
 
-    candidates.sort(key=lambda c: c["similarity"], reverse=True)
-    chosen: List[Dict[str, Any]] = []
-    per_bookmark: Dict[int, int] = {}
-    seen_text = set()
-    budget = CONTEXT_TOKEN_BUDGET * 4
-    for c in candidates:
-        if len(chosen) >= limit:
-            break
-        passage = _tidy(c["passage"])
-        key = (c["content_id"], passage)
-        if not passage or key in seen_text or per_bookmark.get(c["content_id"], 0) >= PASSAGES_PER_BOOKMARK:
-            continue
-        if len(passage) > budget:
-            if chosen:
-                break
-            passage = passage[:budget]
-        budget -= len(passage)
-        seen_text.add(key)
-        per_bookmark[c["content_id"]] = per_bookmark.get(c["content_id"], 0) + 1
-        chosen.append(dict(c, passage=passage))
-
+    chosen = choose_passages(candidates, limit)
     if not chosen:
         return []
+    per_bookmark = {c["content_id"] for c in chosen}
     docs = {row.id: row for row in session.execute(
         text("SELECT id, title, url FROM saved_content WHERE user_id = :uid AND id IN :ids")
         .bindparams(bindparam("ids", expanding=True)),
@@ -150,6 +131,46 @@ def gather_passages(session, user_id: int, question: str, limit: int = DEFAULT_P
         passages.append(Passage(n=len(passages) + 1, bookmark_id=doc.id, title=doc.title or doc.url,
                                 url=doc.url, text=c["passage"], similarity=c["similarity"]))
     return passages
+
+
+def choose_passages(candidates: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """The best candidates within the passage limit and the context budget, best first.
+
+    A bookmark gets at most PASSAGES_PER_BOOKMARK, so one long page can't crowd out other good sources. Past that
+    it gets more only while its passages score above every other bookmark's best one: when a single page is the
+    one that covers the question, the passages that answer it are often not its top two.
+    """
+    candidates = sorted(candidates, key=lambda c: c["similarity"], reverse=True)
+    best: Dict[int, float] = {}
+    for c in candidates:
+        best.setdefault(c["content_id"], c["similarity"])
+
+    def best_elsewhere(content_id: int) -> float:
+        return max((s for cid, s in best.items() if cid != content_id), default=float("-inf"))
+
+    chosen: List[Dict[str, Any]] = []
+    per_bookmark: Dict[int, int] = {}
+    seen_text = set()
+    budget = CONTEXT_TOKEN_BUDGET * 4
+    for c in candidates:
+        if len(chosen) >= limit:
+            break
+        passage = _tidy(c["passage"])
+        key = (c["content_id"], passage)
+        if not passage or key in seen_text:
+            continue
+        if (per_bookmark.get(c["content_id"], 0) >= PASSAGES_PER_BOOKMARK
+                and c["similarity"] <= best_elsewhere(c["content_id"])):
+            continue
+        if len(passage) > budget:
+            if chosen:
+                break
+            passage = passage[:budget]
+        budget -= len(passage)
+        seen_text.add(key)
+        per_bookmark[c["content_id"]] = per_bookmark.get(c["content_id"], 0) + 1
+        chosen.append(dict(c, passage=passage))
+    return chosen
 
 
 # ------------------------------------------------------------------ generation
