@@ -58,8 +58,9 @@ const Projects = () => {
     }
   }
 
+  /** Adds the typed tasks and returns the titles of those that couldn't be added. */
   const createTasks = async (projectId) => {
-    let created = 0
+    const lost = []
     if (tasks.length > 0 && projectId) {
       for (const task of tasks) {
         try {
@@ -68,13 +69,13 @@ const Projects = () => {
             title: task.title,
             description: task.description || '',
           })
-          created++
         } catch (taskError) {
           console.error('Error creating task:', taskError)
+          lost.push(task.title)
         }
       }
     }
-    return created
+    return lost
   }
 
   const closeForms = () => {
@@ -100,13 +101,18 @@ const Projects = () => {
         const response = await api.post('/api/projects', formData)
         projectId = response.data.project_id || response.data.project.id
       }
-      const tasksCreated = await createTasks(projectId)
+      const lost = await createTasks(projectId)
+      const tasksCreated = tasks.length - lost.length
 
       closeForms()
       clearContextCaches()
       await fetchProjects()
 
       const verb = editing ? 'updated' : 'created'
+      if (lost.length > 0) {
+        error(`Project ${verb}, but ${taskCountText(lost.length)} couldn't be added: ${lost.join(', ')}. Open the project to add ${lost.length === 1 ? 'it' : 'them'} again.`, 10000)
+        return
+      }
       success(tasksCreated > 0
         ? `Project ${verb}, with ${taskCountText(tasksCreated)} ${editing ? 'added' : ''}`.trim()
         : `Project ${verb}`)

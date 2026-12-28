@@ -90,6 +90,28 @@ describe('Projects page', () => {
     expect(await screen.findByText('Project created, with 1 task')).toBeInTheDocument()
   })
 
+  it('says which part failed when the project was created without all of its tasks', async () => {
+    api.post.mockImplementation((url, body) => {
+      if (url === '/api/tasks' && body.title === 'Second') return Promise.reject(new Error('offline'))
+      return Promise.resolve({ data: url === '/api/projects' ? { project_id: 42 } : {} })
+    })
+    renderPage()
+    await screen.findByText('Offline notes app')
+    fireEvent.click(screen.getAllByRole('button', { name: 'New project' })[0])
+    const dialog = screen.getByRole('dialog', { name: 'New project' })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Docs search' } })
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Search the team docs' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add tasks' }))
+    for (const title of ['First', 'Second']) {
+      fireEvent.change(within(dialog).getByLabelText('Task title'), { target: { value: title } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add task' }))
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' }))
+
+    expect(await screen.findByText("Project created, but 1 task couldn't be added: Second. Open the project to add it again.")).toBeInTheDocument()
+    expect(screen.queryByText(/with 1 task/)).not.toBeInTheDocument()
+  })
+
   it('edits a project from its menu', async () => {
     renderPage()
     await screen.findByText('Offline notes app')
