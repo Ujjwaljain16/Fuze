@@ -536,6 +536,7 @@ project gets its own. The earlier `/api/feedback` endpoint and `feedback` table 
 | `GET` | `/health/liveness` | ❌ | Process alive (Docker `HEALTHCHECK`) |
 | `GET` | `/health/readiness` | ❌ | 503 unless database, Redis and schema (Alembic head of this build) are ready |
 | `GET` | `/api/health/database`, `/api/health/redis` | ❌ | Single-dependency up/down |
+| `GET` | `/health/workers` | ❌ | 503 with the names of the background workers that have stopped |
 | `GET` | `/api/health/queue`, `/api/health/detailed` | `X-Internal-Token` | Queue depth and failed jobs / cache stats; 404 unless `INTERNAL_HEALTH_TOKEN` is set and sent |
 | `GET` | `/metrics` | Bearer `METRICS_AUTH_TOKEN` | Prometheus metrics; 404 unless the token is configured |
 
