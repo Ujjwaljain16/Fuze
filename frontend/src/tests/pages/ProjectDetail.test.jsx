@@ -133,6 +133,17 @@ describe('ProjectDetail page', () => {
     })
   })
 
+  it('says so when the tasks fail to load, and can try again', async () => {
+    const answers = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => (url === '/api/projects/7' ? answers(url) : Promise.reject(new Error('offline'))))
+    renderPage()
+    expect(await screen.findByText("Couldn't load the tasks")).toBeInTheDocument()
+    expect(screen.queryByText('No tasks yet')).not.toBeInTheDocument()
+    api.get.mockImplementation(answers)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Cache the app shell')).toBeInTheDocument()
+  })
+
   it('says so when the project does not exist', async () => {
     api.get.mockRejectedValue({ response: { status: 404 } })
     renderPage()
