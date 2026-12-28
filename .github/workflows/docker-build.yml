@@ -52,3 +52,26 @@ jobs:
             --entrypoint python \
             fuze-backend:ci-check \
             -c "from backend.wsgi import app; print('APP_IMPORT_OK', len(list(app.url_map.iter_rules())), 'routes')"
+
+      # The tests call the workers' code directly. Only this shows that the image starts them and that they do their work.
+      - name: Start the image and save a page
+        run: |
+          docker network create fuze
+          docker run -d --name postgres --network fuze -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=fuze pgvector/pgvector:pg15
+          docker run -d --name redis --network fuze redis:7-alpine
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -d fuze; do sleep 1; done'
+          docker run -d --name app --network fuze \
+            -e APP_ENV=production \
+            -e DB_SSL_MODE=disable \
+            -e DATABASE_URL=postgresql://postgres:ci@postgres:5432/fuze \
+            -e REDIS_URL=redis://redis:6379/0 \
+            -e SECRET_KEY=ci-container-test-secret-key-xxxxxxx \
+            -e JWT_SECRET_KEY=ci-container-test-jwt-secret-xxxxxx \
+            -e CORS_ORIGINS=https://itsfuze.vercel.app \
+            fuze-backend:ci-check
+          docker run --rm --network fuze -v "$PWD/scripts:/scripts:ro" --entrypoint python \
+            fuze-backend:ci-check /scripts/e2e_smoke_test.py --base-url http://app:7860 --wait 120
+
+      - name: Show the app's log
+        if: failure()
+        run: docker logs --tail 300 app

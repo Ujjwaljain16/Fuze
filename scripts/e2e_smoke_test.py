@@ -27,11 +27,24 @@ def check(name, condition, detail=""):
         print(f"  [FAIL] {name} -- {detail}")
 
 
+def wait_until_ready(base, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if requests.get(f"{base}/health/readiness", timeout=5).status_code == 200:
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://localhost:5000")
+    parser.add_argument("--wait", type=int, default=0, help="seconds to wait for the server to be ready")
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
+    wait_until_ready(base, args.wait)
 
     run_id = uuid.uuid4().hex[:8]
     username = f"e2e_{run_id}"
@@ -92,10 +105,10 @@ def main():
     check("quick-save returns a bookmark id", bookmark_id is not None, str(r.text[:300]))
 
     if bookmark_id:
-        print(f"  Waiting for RQ worker to process bookmark {bookmark_id}...")
+        print(f"  Waiting for the page worker to process bookmark {bookmark_id}...")
         processed = False
         final_status = None
-        for _ in range(30):  # up to ~60s
+        for _ in range(60):  # up to ~2 min: a worker that has just started loads its model first
             r = requests.get(f"{base}/api/bookmarks", headers=headers, params={"per_page": 50}, timeout=10)
             if r.status_code == 200:
                 items = r.json().get("bookmarks", [])
@@ -109,6 +122,20 @@ def main():
             time.sleep(2)
         check("background pipeline actually processed the bookmark (has_content)", processed,
               f"final observed state: {final_status}")
+
+        # Search by meaning only finds a bookmark that has been indexed.
+        found = False
+        for _ in range(15):
+            r = requests.post(f"{base}/api/search/supabase-semantic", json={"query": "test article", "limit": 5},
+                              headers=headers, timeout=20)
+            found = r.status_code == 200 and bookmark_id in [hit.get("id") for hit in r.json().get("results", [])]
+            if found:
+                break
+            time.sleep(4)
+        check("the bookmark was indexed and is found by meaning", found, f"got {r.status_code}: {r.text[:300]}")
+
+        r = requests.get(f"{base}/health/workers", timeout=10)
+        check("every worker is running", r.status_code == 200 and r.json().get("status") == "running", r.text[:300])
 
     print(f"\n=== 5. Search ===")
     r = requests.get(f"{base}/api/search/text", params={"q": "test", "limit": 5}, headers=headers, timeout=10)
