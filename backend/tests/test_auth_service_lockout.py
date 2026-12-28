@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from models import User
 from services.auth_service import AuthService
 
-IDENTITIES = [{'provider': 'google', 'identity_data': {'email': email, 'email_verified': True}}
+IDENTITIES = [{'provider': 'google', 'identity_data': {'sub': f'google-{email}', 'email': email, 'email_verified': True}}
               for email in ('locked@example.com', 'new_oauth@example.com')]
 
 

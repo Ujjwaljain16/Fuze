@@ -222,9 +222,9 @@ class AuthService:
         """
         from flask_jwt_extended import create_access_token, create_refresh_token, decode_token
 
-        email, provider_id = self._verified_identity(supa_user)
+        email, google_id, supabase_id = self._verified_identity(supa_user)
 
-        user = self.uow.users.get_by_provider_id(provider_id, provider_name='google')
+        user = self._account_connected_to(google_id, supabase_id)
         if not user:
             if self.uow.users.get_by_email(email):
                 raise AccountLinkRequired(
@@ -238,8 +238,8 @@ class AuthService:
                 # Unusable random password: OAuth accounts sign in through the provider.
                 password_hash=self.hash_password(secrets.token_urlsafe(32)),
                 provider_name='google',
-                provider_user_id=provider_id,
-                user_metadata={'supabase_user_id': provider_id}
+                provider_user_id=google_id,
+                user_metadata={'supabase_user_id': supabase_id}
             )
             self.uow.users.add(user)
             self.uow.flush()
@@ -260,17 +260,17 @@ class AuthService:
 
     def link_supabase_identity(self, user_id: int, supa_user: dict) -> User:
         """Attach a verified Google identity to the signed-in user's account."""
-        email, provider_id = self._verified_identity(supa_user)
+        email, google_id, supabase_id = self._verified_identity(supa_user)
         user = self.uow.users.get_by_id(user_id)
         if not user:
             raise AuthenticationFailed("User not found")
         if (user.email or '').lower() != email:
             raise AuthenticationFailed("That Google account uses a different email address than this account.")
-        owner = self.uow.users.get_by_provider_id(provider_id, provider_name='google')
+        owner = self._account_connected_to(google_id, supabase_id)
         if owner and owner.id != user.id:
             raise AuthenticationFailed("That Google account is already connected to another account.")
         user.provider_name = 'google'
-        user.provider_user_id = provider_id
+        user.provider_user_id = google_id
         self.uow.users.add(user)
         self.uow.flush()
         return user
@@ -284,29 +284,36 @@ class AuthService:
         """
         from core.sessions import revoke_user_sessions
 
-        email, provider_id = self._verified_identity(supa_user)
-        user = self.uow.users.get_by_provider_id(provider_id, provider_name='google') or self.uow.users.get_by_email(email)
+        email, google_id, supabase_id = self._verified_identity(supa_user)
+        user = self._account_connected_to(google_id, supabase_id) or self.uow.users.get_by_email(email)
         if not user:
             raise AuthenticationFailed("No Fuze account uses that Google account's email address.")
         metadata = {**(user.user_metadata or {}), 'password_set': True}
-        if user.provider_user_id != provider_id:
+        if user.provider_user_id not in (google_id, supabase_id):
             metadata.pop('api_key', None)  # may be the previous holder's Gemini key, which would see this user's pages
         user.password_hash = self.hash_password(new_password)
         user.provider_name = 'google'
-        user.provider_user_id = provider_id
+        user.provider_user_id = google_id
         user.user_metadata = metadata
         self.record_successful_login(user)  # a locked account opens again
         revoke_user_sessions(self.uow, user.id, reason='password_reset')
         self.uow.flush()
         return self.handle_supabase_oauth(supa_user)
 
+    def _account_connected_to(self, google_id: str, supabase_id: str) -> Optional[User]:
+        user = self.uow.users.get_by_provider_id(google_id, provider_name='google')
+        if not user and (user := self.uow.users.get_by_provider_id(supabase_id, provider_name='google')):
+            user.provider_user_id = google_id  # connected when Supabase's id was the one stored
+        return user
+
     @staticmethod
-    def _verified_identity(supa_user: dict) -> Tuple[str, str]:
+    def _verified_identity(supa_user: dict) -> Tuple[str, str, str]:
+        """The email, Google's id and Supabase's id. Only Google's stays the same when the Supabase project is replaced."""
         email = (_supabase_field(supa_user, 'email') or '').lower().strip()
-        provider_id = _supabase_field(supa_user, 'id')
+        supabase_id = _supabase_field(supa_user, 'id')
         if not email:
             raise RegistrationFailed("OAuth provider returned no email address")
-        if not provider_id:
+        if not supabase_id:
             raise AuthenticationFailed("OAuth provider returned no user id")
         if not (_supabase_field(supa_user, 'email_confirmed_at') or _supabase_field(supa_user, 'confirmed_at')):
             raise AuthenticationFailed("Your Google email address is not verified.")
@@ -314,6 +321,8 @@ class AuthService:
         # confirmation emails are off). Only an address that Google itself vouches for counts.
         identities = _supabase_field(supa_user, 'identities') or []
         details = [i.get('identity_data') or {} for i in identities if i.get('provider') == 'google']
-        if not any(d.get('email_verified') is True and (d.get('email') or '').lower().strip() == email for d in details):
+        google_id = next((d.get('sub') for d in details if d.get('email_verified') is True
+                          and (d.get('email') or '').lower().strip() == email), None)
+        if not google_id:
             raise AuthenticationFailed("Google has not verified that this email address is yours.")
-        return email, str(provider_id)
+        return email, str(google_id), str(supabase_id)
