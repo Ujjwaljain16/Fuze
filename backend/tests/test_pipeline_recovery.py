@@ -166,8 +166,8 @@ class _FakeRedis:
     def expire(self, key, seconds):
         return True
 
-    def delete(self, key):
-        return 1 if self.data.pop(key, None) is not None else 0
+    def delete(self, *keys):
+        return sum(self.data.pop(key, None) is not None for key in keys)
 
 
 def test_reconciler_requeues_stuck_and_failed_work(app, test_user):
@@ -232,6 +232,48 @@ def test_reconciler_gives_up_after_the_backoff_schedule(app, test_user):
         assert db.session.get(SavedContent, row_id).scrape_status == 'FAILED'  # out of the retry window
 
 
+def test_an_error_of_ours_is_retried_like_a_fetch_that_failed(app, test_user):
+    from models import db, SavedContent
+    from services import bookmark_processing_service as processing
+    with app.app_context():
+        row = SavedContent(user_id=test_user['id'], url='https://e.com/crash', title='crash')
+        db.session.add(row)
+        db.session.commit()
+        row_id = row.id
+        with patch.object(processing, 'extract_article_content', side_effect=KeyError('a bug')), \
+             patch('utils.event_bus.publish_pipeline_event'), pytest.raises(KeyError):
+            processing.process_bookmark_content_task(row_id, 'https://e.com/crash', test_user['id'])
+    row = _bookmark(app, row_id)
+    assert row.scrape_status == 'FAILED_FETCH' and row.scraped_at  # the wait before the retry counts from here
+
+
+def test_a_page_read_in_part_is_tried_again_without_an_rq_job_and_keeps_its_text(app, test_user):
+    from models import db, SavedContent
+    from services import pipeline_reconciler
+    from services.page_queue import claim_next
+    now = datetime.utcnow()
+    with app.app_context():
+        row = SavedContent(user_id=test_user['id'], url='https://e.com/part', title='part', extracted_text='a part',
+                           scrape_status='FAILED_FETCH', embedding_status='SUCCESS', analysis_status='SUCCESS',
+                           saved_at=now - timedelta(days=1), scraped_at=now - timedelta(hours=2))
+        db.session.add(row)
+        db.session.commit()
+        row_id = row.id
+        fake = _FakeRedis()
+        with patch.object(pipeline_reconciler, '_redis', return_value=fake), \
+             patch('services.task_queue.enqueue_bookmark_processing') as enqueue_fetch:
+            assert pipeline_reconciler.reconcile(now)['fetch_requeued'] == 1
+            waiting = claim_next()
+            assert waiting.id == row_id and waiting.imported  # behind what people just saved
+
+            fake.data.pop(pipeline_reconciler._LOCK_KEY)
+            fake.data[pipeline_reconciler._ATTEMPTS_KEY.format(row_id)] = len(pipeline_reconciler.FETCH_RETRY_BACKOFF)
+            assert pipeline_reconciler.reconcile(now + timedelta(days=2))['fetch_gave_up'] == 1
+        enqueue_fetch.assert_not_called()
+        row = db.session.get(SavedContent, row_id)
+        assert (row.scrape_status, row.extracted_text) == ('SUCCESS', 'a part')
+
+
 def _analysis_row(test_user, url, now, **fields):
     from models import SavedContent
     values = dict(user_id=test_user['id'], url=url, title='t', scrape_status='SUCCESS',
@@ -283,7 +325,7 @@ def test_reconciler_retries_failed_and_deferred_analyses(app, test_user):
 
 
 def test_analysis_retries_back_off_then_give_up(app, test_user):
-    from models import db
+    from models import SavedContent, db
     from services import pipeline_reconciler
     now = datetime.utcnow()
     with app.app_context():
@@ -302,10 +344,52 @@ def test_analysis_retries_back_off_then_give_up(app, test_user):
             if attempt_at != now:
                 assert row_id not in _run_analysis_pass(fake, attempt_at - timedelta(minutes=1))[1]
             assert row_id in _run_analysis_pass(fake, attempt_at)[1]
+            with patch.object(pipeline_reconciler, '_redis', return_value=fake):
+                pipeline_reconciler.count_failed_analysis(row_id, attempt_at)
 
         counts, analysed = _run_analysis_pass(fake, schedule[-1] + timedelta(days=7))
-    assert row_id not in analysed
-    assert counts['analysis_gave_up'] >= 1
+        assert row_id not in analysed
+        assert counts['analysis_gave_up'] == 1
+        assert row_id not in _run_analysis_pass(fake, schedule[-1] + timedelta(days=60))[1]
+
+        # A new text is a new start.
+        row = db.session.get(SavedContent, row_id)
+        assert row.analysis_status == 'GAVE_UP'
+        row.analysis_status = 'PENDING'
+        db.session.commit()
+        assert row_id in _run_analysis_pass(fake, schedule[-1] + timedelta(days=61))[1]
+
+
+def test_one_users_backlog_does_not_keep_other_users_out(app, test_user, monkeypatch):
+    from models import User, db
+    from services import pipeline_reconciler
+    monkeypatch.setattr(pipeline_reconciler, 'CANDIDATE_WINDOW', 4)
+    now = datetime.utcnow()
+    with app.app_context():
+        other = User(username='small_library', email='small@example.com', password_hash='x')
+        db.session.add(other)
+        db.session.flush()
+        backlog = [_analysis_row(test_user, f'https://e.com/backlog-{i}', now) for i in range(10)]
+        single = _analysis_row({'id': other.id}, 'https://e.com/single', now, saved_at=now - timedelta(days=9))
+        db.session.add_all([*backlog, single])
+        db.session.commit()
+        assert single.id in _run_analysis_pass(_FakeRedis(), now)[1]
+        db.session.delete(single)
+        db.session.delete(other)
+        db.session.commit()
+
+
+def test_an_analysis_that_is_only_postponed_never_runs_out_of_tries(app, test_user):
+    from models import db
+    now = datetime.utcnow()
+    with app.app_context():
+        row = _analysis_row(test_user, 'https://e.com/postponed', now)
+        db.session.add(row)
+        db.session.commit()
+        fake = _FakeRedis()
+        for hours in range(10):  # queued, and postponed again before the model was asked
+            assert row.id in _run_analysis_pass(fake, now + timedelta(hours=hours))[1]
+            assert row.id not in _run_analysis_pass(fake, now + timedelta(hours=hours, minutes=50))[1]
 
 
 def test_analysis_retry_waits_for_the_users_gemini_allowance(app, test_user):

@@ -324,3 +324,69 @@ def test_delete_all_leaves_other_users_bookmarks(app, client, test_user, other_u
     with app.app_context():
         assert SavedContent.query.filter_by(user_id=test_user['id']).count() == 0
         assert SavedContent.query.filter_by(user_id=other_user['id']).count() == 1
+
+
+# ---------------------------------------------------------------------------------------------------
+# Sweep: every GET without an id, such as a list or the dashboard, called by an intruder.
+# ---------------------------------------------------------------------------------------------------
+
+NOT_ABOUT_ONE_USER = re.compile(r'^(/|/metrics|(/api)?/health(/.*)?)$')
+NEVER_ENDS = {'/api/realtime/stream'}  # tests/test_live_events.py checks whose events it carries
+# The owner in this test has nothing that these would show, so they can't prove that the sweep reached any data.
+SAME_FOR_EVERYBODY = {'/api/bookmarks/import/progress', '/api/recommendations/status', '/api/user/api-key',
+                      '/api/user/api-key/status', '/api/user/api-key/usage'}
+
+
+def _reads_without_an_id(app, tag):
+    """[(method, path, body)], asking for the owner's things wherever a route takes a query."""
+    url = f'https://www.instagram.com/p/{tag}/'
+    query = {'/api/search/text': f'?q={tag}', '/api/bookmarks/lookup': f'?url={quote(url, safe="")}'}
+    rules = sorted(rule.rule for rule in app.url_map.iter_rules() if 'GET' in rule.methods and not rule.arguments)
+    reads = [('GET', rule + query.get(rule, ''), None) for rule in rules
+             if not NOT_ABOUT_ONE_USER.match(rule) and rule not in NEVER_ENDS]
+    return [*reads, ('GET', f'/api/bookmarks?search={tag}', None),
+            ('POST', '/api/bookmarks/check-duplicate', {'url': url})]
+
+
+def test_reads_without_an_id_show_nothing_of_another_user(app, client, test_user, patch_redis_for_tests):
+    tag = f'zq{uuid.uuid4().hex[:10]}'
+
+    def read_all(headers):
+        patch_redis_for_tests.store.clear()  # an answer cached before the owner existed would hide a leak
+        answers = {}
+        for method, path, body in _reads_without_an_id(app, tag):
+            response = client.open(path, method=method, json=body, headers=headers)
+            assert response.status_code in (200, 404), (path, response.get_data(as_text=True))
+            answers[path] = {k: v for k, v in response.json.items() if k != 'exported_at'}
+        return answers
+
+    with app.app_context():
+        intruder = _bearer(test_user['id'])
+    before = read_all(intruder)
+    with app.app_context():
+        ids = _make_owner(tag)
+        owner = _bearer(ids['user'])
+    try:
+        after, owners = read_all(intruder), read_all(owner)
+    finally:
+        with app.app_context():
+            _drop_owner(ids)
+
+    assert len(before) >= 18, list(before)
+    assert after == before  # counts too, not only titles
+    not_reached = [path for path in owners if owners[path] == after[path] and path not in SAME_FOR_EVERYBODY]
+    assert not not_reached, f'the owner sees no more than the intruder at {not_reached}'
+
+
+def test_a_page_that_another_user_has_can_still_be_imported(app, client, test_user, other_user):
+    from models import SavedContent, db
+    url = f'https://example.com/{uuid.uuid4().hex}'
+    with app.app_context():
+        db.session.add(SavedContent(user_id=other_user['id'], url=url, title='Theirs'))
+        db.session.commit()
+        headers = _bearer(test_user['id'])
+    response = client.post('/api/bookmarks/import', json=[{'url': url, 'title': 'Mine'}], headers=headers)
+    assert (response.json['added'], response.json['skip_reasons']) == (1, {})
+    with app.app_context():
+        titles = {b.user_id: b.title for b in SavedContent.query.filter_by(url=url)}
+    assert titles == {test_user['id']: 'Mine', other_user['id']: 'Theirs'}

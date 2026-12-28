@@ -485,8 +485,9 @@ class ContentAcquisitionEngine:
         final = accepted or best
         if final is not None:
             final_norm_doc, final_quality = final.norm_doc, final.quality
-            if accepted is None and final_quality.challenge_detected:
-                outcome, retryable = "blocked", tier_retryable
+            if accepted is None:
+                # The best of what there was; the tier that was down may still have the whole page.
+                outcome, retryable = "blocked" if final_quality.challenge_detected else "ok", tier_retryable
         else:
             outcome = "failed"
             # The page's own answer decides: no response, a server error or rate limiting may

@@ -3,7 +3,7 @@ import secrets
 from typing import Optional, Tuple
 from flask import Blueprint, jsonify
 from core.http_errors import error_response
-from core.request_body import json_object
+from core.request_body import json_object, not_text_error
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.orm import joinedload
 
@@ -67,10 +67,12 @@ def get_user_subtask(subtask_id: int, user_id: int) -> Tuple[Optional[Subtask], 
 def create_task():
     user_id = int(get_jwt_identity())
     data = json_object()
+    if (invalid := not_text_error(data, 'title', 'description')):
+        return invalid
 
     project_id = data.get('project_id')
-    raw_title = str(data.get('title', '')).strip()
-    raw_description = str(data.get('description', '')).strip() if data.get('description') is not None else ''
+    raw_title = (data.get('title') or '').strip()
+    raw_description = (data.get('description') or '').strip()
 
     if not project_id or not raw_title:
         return error_response('missing_fields', 'project_id and title are required', 400)
@@ -263,6 +265,8 @@ def update_task(task_id):
     """Update a task"""
     user_id = int(get_jwt_identity())
     data = json_object()
+    if (invalid := not_text_error(data, 'title', 'description')):
+        return invalid
 
     task, project = get_user_task(task_id, user_id)
     if not task:
@@ -270,7 +274,7 @@ def update_task(task_id):
 
     try:
         if 'title' in data:
-            title = str(data['title']).strip()
+            title = (data['title'] or '').strip()
             if not title:
                 return error_response('title_required', 'Task title cannot be empty', 400)
             if len(title) > MAX_TITLE_LENGTH:
@@ -278,7 +282,7 @@ def update_task(task_id):
             task.title = title
 
         if 'description' in data:
-            desc = str(data['description']).strip() if data['description'] is not None else ''
+            desc = (data['description'] or '').strip()
             if len(desc) > MAX_DESCRIPTION_LENGTH:
                 return error_response('description_too_long', f'Description exceeds maximum length of {MAX_DESCRIPTION_LENGTH}', 400)
             task.description = desc
@@ -337,19 +341,21 @@ def create_subtask(task_id):
     """Create a new subtask for a task"""
     user_id = int(get_jwt_identity())
     data = json_object()
+    if (invalid := not_text_error(data, 'title', 'description')):
+        return invalid
 
     task, project = get_user_task(task_id, user_id)
     if not task:
         return error_response('task_not_found', 'Task not found', 404)
 
-    title = str(data.get('title', '')).strip()
+    title = (data.get('title') or '').strip()
     if not title:
         return error_response('title_required', 'Subtask title is required', 400)
 
     if len(title) > MAX_SUBTASK_TITLE_LENGTH:
         return error_response('title_too_long', f'Title exceeds maximum length of {MAX_SUBTASK_TITLE_LENGTH}', 400)
 
-    description = str(data.get('description', '')).strip() if data.get('description') is not None else ''
+    description = (data.get('description') or '').strip()
     if len(description) > MAX_DESCRIPTION_LENGTH:
         return error_response('description_too_long', f'Description exceeds maximum length of {MAX_DESCRIPTION_LENGTH}', 400)
 
@@ -419,6 +425,8 @@ def update_subtask(subtask_id):
     """Update a subtask"""
     user_id = int(get_jwt_identity())
     data = json_object()
+    if (invalid := not_text_error(data, 'title', 'description')):
+        return invalid
 
     subtask, task, project = get_user_subtask(subtask_id, user_id)
     if not subtask:
@@ -427,7 +435,7 @@ def update_subtask(subtask_id):
     try:
 
         if 'title' in data:
-            title = str(data['title']).strip()
+            title = (data['title'] or '').strip()
             if not title:
                 return error_response('title_required', 'Subtask title cannot be empty', 400)
             if len(title) > MAX_SUBTASK_TITLE_LENGTH:
@@ -435,7 +443,7 @@ def update_subtask(subtask_id):
             subtask.title = title
 
         if 'description' in data:
-            desc = str(data['description']).strip() if data['description'] is not None else ''
+            desc = (data['description'] or '').strip()
             if len(desc) > MAX_DESCRIPTION_LENGTH:
                 return error_response('description_too_long', f'Description exceeds maximum length of {MAX_DESCRIPTION_LENGTH}', 400)
             subtask.description = desc

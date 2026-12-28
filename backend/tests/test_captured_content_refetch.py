@@ -64,3 +64,17 @@ def test_clearly_better_server_fetch_replaces_the_capture(app, captured_bookmark
     bm = _run_fetch(app, captured_bookmark, _fetched(full))
     assert bm.extracted_text == full
     assert bm.strategy_used == 'HTTP'
+
+
+def test_a_new_capture_with_another_text_is_indexed_and_described_again(app, client, auth_headers, captured_bookmark, no_queue):  # noqa: F811
+    from models import SavedContent, db
+    with app.app_context():
+        SavedContent.query.filter_by(id=captured_bookmark.id).update({'embedding_status': 'SUCCESS', 'analysis_status': 'SUCCESS'})
+        db.session.commit()
+
+    def save(text):
+        client.post('/api/bookmarks', headers=auth_headers, json={'url': captured_bookmark.url, 'captured': {'text': text}})
+        bm = _bookmark(app, captured_bookmark.id)
+        return bm.embedding_status, bm.analysis_status
+    assert save(ARTICLE_WORDS) == ('SUCCESS', 'SUCCESS')
+    assert save(ARTICLE_WORDS + ' and an update') == ('PENDING', 'PENDING')

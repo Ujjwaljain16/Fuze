@@ -18,6 +18,7 @@ from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, VIDEO_SAID, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
+from models import IMPORTED
 from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile, use_video_profile
@@ -368,6 +369,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 return
             if strategy_used in VIDEO_SOURCES:
                 _lock_row(uow, bookmark)
+            imported = imported or bookmark.source == IMPORTED  # the row knows it on a retry too
 
             if strategy_used in VIDEO_SOURCES and (video_text := video_part(bookmark.extracted_text)):
                 # Read before, or its owner added the video while this fetch was waiting its turn.
@@ -376,11 +378,15 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 content_hash = compute_content_hash(extracted_text)
                 provider_raw_payload.update(_record_of_kept_video(uow, bookmark_id, strategy_used))
 
+            # A poor page, because the reader was down: it is kept, and FAILED_FETCH has the reconciler ask again.
+            poor_for_now = isinstance(scraped, ContentDocument) and scraped.retryable
+            asked_again = poor_for_now and bookmark.scrape_status == 'FAILED_FETCH'
+
             # Idempotency check: Content hash unchanged?
             needs_embedding = bookmark.embedding_status != 'SUCCESS'
             if getattr(bookmark, 'content_hash', None) == content_hash and content_hash:
                 logger.info("bg_acquisition_idempotency_skip", extra={"bookmark_id": bookmark_id, "hash": content_hash})
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if asked_again else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
             elif has_captured_content(bookmark) and strategy_used not in VIDEO_SOURCES and not (
@@ -394,7 +400,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                     and fetch_is_worse(bookmark.extracted_text, scraped)):
                 logger.info("bg_acquisition_kept_better_text", extra={"bookmark_id": bookmark_id})
                 content_hash = bookmark.content_hash
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if asked_again else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
                 is_skipped = True
             else:
@@ -412,7 +418,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 bookmark.strategy_used = strategy_used
                 bookmark.scrapling_version = scrapling_version
                 bookmark.extractor_version = extractor_version
-                bookmark.scrape_status = 'SUCCESS'
+                bookmark.scrape_status = 'FAILED_FETCH' if poor_for_now else 'SUCCESS'
                 bookmark.scraped_at = datetime.utcnow()
 
                 # Persist raw provider JSON payload into bookmark_metadata table if payload exists
@@ -439,7 +445,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 return video_url
             _read_post_video(bookmark_id, user_id,
                              lambda post: read_instagram_video(address(), post.get('duration'), user_id))
-        elif strategy_used == YOUTUBE and not is_skipped and not read_already and not (imported or importing()):
+        elif strategy_used == YOUTUBE and not is_skipped and not read_already and not imported:
             # One Gemini request per video: a large import would use up its owner's day.
             _read_post_video(bookmark_id, user_id, lambda post: _notes_on_youtube_video(post, user_id))
 
@@ -485,7 +491,9 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
             service = BookmarkService(uow)
             bookmark = service.get_bookmark(bookmark_id)
             if bookmark and not _keeps_its_text(bookmark):
-                bookmark.scrape_status = 'FAILED'
+                # An error of ours says nothing about the page, so leave it to the reconciler's retries.
+                bookmark.scrape_status = 'FAILED_FETCH'
+                bookmark.scraped_at = datetime.utcnow()
         raise
 
 

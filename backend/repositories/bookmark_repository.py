@@ -12,9 +12,10 @@ _HEAVY_COLUMNS = (defer(SavedContent.extracted_text), defer(SavedContent.embeddi
 
 def fully_processed():
     """SQL condition: nothing is left to do for the bookmark. SKIPPED is a post that was read but says too
-    little to describe; a page with no text is unreadable instead, whatever became of its analysis."""
+    little to describe, GAVE_UP one that Gemini could not describe in several tries; a page with no text is
+    unreadable instead, whatever became of its analysis."""
     return (SavedContent.analysis_status == 'SUCCESS') | (
-        (SavedContent.analysis_status == 'SKIPPED') & (func.coalesce(SavedContent.extracted_text, '') != ''))
+        SavedContent.analysis_status.in_(('SKIPPED', 'GAVE_UP')) & (func.coalesce(SavedContent.extracted_text, '') != ''))
 
 
 class BookmarkRepository:

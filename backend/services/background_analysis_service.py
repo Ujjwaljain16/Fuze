@@ -60,6 +60,7 @@ class BackgroundAnalysisService:
 
     def _analyze_single_content(self, content: SavedContent, user_id: Optional[int] = None, pipeline_run_id: Optional[str] = None):
         """Analyze a single content item without mutating ORM fields or making duplicate LLM calls."""
+        from services.pipeline_reconciler import count_failed_analysis
         from utils.event_bus import publish_pipeline_event, generate_pipeline_run_id
         run_id = pipeline_run_id or generate_pipeline_run_id()
         content_id = content.id
@@ -152,8 +153,8 @@ class BackgroundAnalysisService:
                 stopped_by = getattr(gemini_analyzer, 'last_failure', None)
                 if gemini_quota.cooldown_seconds(api_key or os.environ.get('GEMINI_API_KEY')) > 0:
                     stopped_by = 'quota'
-                if stopped_by in ('quota', 'unavailable'):
-                    # The model was out of quota or unreachable (a DNS blip, a provider outage):
+                if stopped_by in ('quota', 'unavailable', 'key_rejected'):
+                    # The model was out of quota or unreachable (a DNS blip, a provider outage), or refused the key:
                     # nothing is wrong with this bookmark. Stays PENDING so a later pass retries it,
                     # instead of a FAILED that then waits an hour or more.
                     logger.info("bg_analysis_stopped_by_provider", extra={"content_id": content_id, "reason": stopped_by})
@@ -170,6 +171,7 @@ class BackgroundAnalysisService:
                 logger.warning("bg_analysis_empty_result", extra={"content_id": content_id})
                 content.analysis_status = 'FAILED'
                 db.session.commit()
+                count_failed_analysis(content_id)
                 publish_pipeline_event(
                     event_type="bookmark.pipeline.analysis.failed",
                     bookmark_id=content_id,
@@ -216,6 +218,7 @@ class BackgroundAnalysisService:
                 # Search can't find the item by its profile yet: FAILED makes the reconciler analyze it again.
                 content.analysis_status = 'FAILED'
                 db.session.commit()
+                count_failed_analysis(content_id)
 
             try:
                 from services.cache_invalidation_service import cache_invalidator
@@ -248,6 +251,7 @@ class BackgroundAnalysisService:
         except Exception as e:
             logger.error("bg_analysis_single_content_exception", extra={"content_id": content_id, "error": str(e)})
             db.session.rollback()
+            count_failed_analysis(content_id)
             if analysis_announced:
                 publish_pipeline_event(
                     event_type="bookmark.pipeline.analysis.failed",

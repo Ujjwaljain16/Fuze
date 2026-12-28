@@ -84,8 +84,9 @@ def wake(session) -> None:
         session.execute(text("SELECT pg_notify(:channel, '')"), {'channel': CHANNEL})
 
 
-def add(bookmark_id: int, queued_for: str) -> bool:
-    """Queue a saved bookmark ahead of the imports. False when that failed and the caller has to use RQ."""
+def add(bookmark_id: int, queued_for: Optional[str]) -> bool:
+    """Queue a saved bookmark ahead of the imports, or among them with `queued_for` None. False when that failed
+    and the caller has to use RQ."""
     from models import SavedContent
     from uow.unit_of_work import UnitOfWork
     needs_fetch = and_(SavedContent.import_queued_at.isnot(None),
@@ -134,15 +135,6 @@ def hand_over(bookmark_id: int) -> None:
     with UnitOfWork() as uow:
         uow.session.query(SavedContent).filter(SavedContent.id == bookmark_id).update(
             {SavedContent.import_queued_at: None, SavedContent.queued_for: None}, synchronize_session=False)
-
-
-def _try_again_later(bookmark_id: int) -> None:
-    """An error of ours says nothing about the page, so leave it to the reconciler's retries."""
-    from models import SavedContent
-    from uow.unit_of_work import UnitOfWork
-    with UnitOfWork() as uow:
-        uow.session.query(SavedContent).filter(SavedContent.id == bookmark_id, SavedContent.scrape_status == 'FAILED').update(
-            {SavedContent.scrape_status: 'FAILED_FETCH'}, synchronize_session=False)
 
 
 def claim_next(after_user: int = 0, describe: bool = False) -> Optional[Waiting]:
@@ -197,9 +189,6 @@ def process(bookmark: Waiting) -> None:
                     if not bookmark.imported:
                         enqueue_bookmark_processing(bookmark.id, bookmark.url, bookmark.user_id)  # RQ retries soon
                     # An import's failure is recorded on the bookmark, and the reconciler tries again later.
-                except Exception:
-                    _try_again_later(bookmark.id)
-                    raise
             if work.embed:
                 pipeline.generate_embedding_task(bookmark.id, bookmark.user_id)
     except Exception:

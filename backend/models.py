@@ -106,6 +106,9 @@ class Project(Base):
 MAX_PAGE_TEXT = 100_000
 
 
+IMPORTED = 'import'  # saved_content.source of a bookmark that came with an import and was not saved by hand since
+
+
 class SavedContent(Base):
     __tablename__ = 'saved_content'
     id = Column(Integer, primary_key=True)

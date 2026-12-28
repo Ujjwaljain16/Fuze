@@ -379,6 +379,24 @@ def test_a_new_note_is_indexed_and_the_same_note_is_not(app, client, auth_header
     assert statuses(app, bookmark_id) == ('docker demo', 'PENDING', 'PENDING')
 
 
+@pytest.mark.parametrize('text,status,described', [(None, 'SKIPPED', False), ('its own text', 'PENDING', True)])
+def test_clearing_the_only_note_removes_the_description_made_from_it(app, client, auth_headers, test_user, text, status, described):
+    from models import ContentAnalysis, db
+    bookmark_id = add_bookmark(app, test_user['id'], notes='docker demo', extracted_text=text, scrape_status='BLOCKED',
+                               analysis_status='SUCCESS')
+    with app.app_context():
+        db.session.add(ContentAnalysis(content_id=bookmark_id, analysis_data={'summary': 'About Docker.'}))
+        db.session.commit()
+    with patch('services.bookmark_saving.request_indexing') as index:
+        client.put(f'/api/bookmarks/{bookmark_id}/notes', json={'notes': ''}, headers=auth_headers)
+    index.assert_called_once()
+    assert statuses(app, bookmark_id) == ('', 'PENDING', status)
+    with app.app_context():
+        assert bool(ContentAnalysis.query.filter_by(content_id=bookmark_id).count()) is described  # text: until the new one
+        ContentAnalysis.query.filter_by(content_id=bookmark_id).delete()
+        db.session.commit()
+
+
 def test_a_note_on_a_page_still_being_fetched_waits_for_the_page(app, client, auth_headers, test_user):
     bookmark_id = add_bookmark(app, test_user['id'], scrape_status='PENDING')
     with patch('services.bookmark_saving.request_indexing') as index:

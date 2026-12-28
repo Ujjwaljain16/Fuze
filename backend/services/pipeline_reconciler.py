@@ -8,11 +8,12 @@ enqueues the missing step again. Jobs use fixed ids per bookmark and stage, so a
 never runs the work twice.
 
   scrape PENDING for a while          -> enqueue the fetch again
-  scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up
+  scrape FAILED_FETCH (transient)     -> retry after 1h, 6h, 24h, then give up; also a page that could only
+                                         be read in part, whose text is kept meanwhile
   fetched but embedding not SUCCESS   -> enqueue the embedding (title/notes if the fetch failed),
                                          backing off to once a day while it keeps failing
   embedded, analysis PENDING/FAILED   -> queue the analysis, backing off 1h, 6h, 24h between
-                                         tries, only while the user has Gemini allowance left
+                                         failed tries, only while the user has Gemini allowance left
   Reel stored without its video       -> read the video once the user has allowance again
                                          (services/video_reader.py says which outcomes and when)
 
@@ -25,9 +26,10 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import AbstractSet, Dict, Optional, Set
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import case, delete, func, or_, select
 
 from core.logging_config import get_logger
+from services import page_queue
 from services.page_queue import add_description, given_up_on, hand_over
 
 logger = get_logger(__name__)
@@ -126,7 +128,8 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
     """One pass. Safe to run from several processes: a Redis lock lets only one pass run at a time."""
     from models import SavedContent, db
     from services.pipeline_orchestrator import PipelineOrchestrator, embedding_job_id
-    from services.task_queue import bookmark_job_id, enqueue_bookmark_processing, is_job_active
+    from services.task_queue import (INSTAGRAM_QUEUE, bookmark_job_id, enqueue_bookmark_processing, is_job_active,
+                                     queue_for_page)
 
     now = now or datetime.utcnow()
     counts = {"fetch_requeued": 0, "fetch_gave_up": 0, "embedding_requeued": 0,
@@ -147,7 +150,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
 
     # 1. Fetches that never ran or failed for a reason that may have passed.
     candidates = (db.session.query(SavedContent.id, SavedContent.url, SavedContent.user_id,
-                                   SavedContent.scrape_status, SavedContent.scraped_at)
+                                   SavedContent.scrape_status, SavedContent.scraped_at, SavedContent.has_extracted_text)
                   .filter(or_(
                       (SavedContent.scrape_status == 'PENDING') & (SavedContent.saved_at < stale)
                       & or_(SavedContent.scraped_at.is_(None), SavedContent.scraped_at < stale)
@@ -158,7 +161,7 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
                   .limit(CANDIDATE_WINDOW).all())
     attempts_by_id = _fetch_attempts_many(redis_conn, [c[0] for c in candidates])
     handled = 0
-    for bookmark_id, url, user_id, status, scraped_at in candidates:
+    for bookmark_id, url, user_id, status, scraped_at, has_text in candidates:
         attempts = attempts_by_id.get(bookmark_id, 0)
         if (attempts < len(FETCH_RETRY_BACKOFF) and status == 'FAILED_FETCH' and scraped_at
                 and _naive_utc(scraped_at) > now - FETCH_RETRY_BACKOFF[attempts]):
@@ -174,9 +177,16 @@ def reconcile(now: Optional[datetime] = None) -> Dict[str, int]:
         if attempts >= len(FETCH_RETRY_BACKOFF):
             # Terminal: drop it out of this oldest-first window so it can't crowd out new work.
             db.session.query(SavedContent).filter(SavedContent.id == bookmark_id).update(
-                {SavedContent.scrape_status: 'FAILED'}, synchronize_session=False)
+                {SavedContent.scrape_status: case((SavedContent.has_extracted_text, 'SUCCESS'), else_='FAILED')},
+                synchronize_session=False)
             db.session.commit()
             counts["fetch_gave_up"] += 1
+            continue
+        if status == 'FAILED_FETCH' and has_text and queue_for_page(url) != INSTAGRAM_QUEUE:
+            # Not urgent, and a reader outage during an import leaves many of these: no RQ job for each.
+            if page_queue.add(bookmark_id, None):
+                _count_fetch_attempt(redis_conn, bookmark_id)
+                counts["fetch_requeued"] += 1
             continue
         hand_over(bookmark_id)
         if enqueue_bookmark_processing(bookmark_id, url, user_id) is not None:
@@ -277,19 +287,31 @@ def _analysis_due(redis_conn, bookmark_id: int, now: datetime, stored: Optional[
         return False
     if attempts >= MAX_ANALYSIS_ATTEMPTS:
         return None
-    if attempts == 0 or not last_try:
+    if not last_try:
         return True
     if isinstance(last_try, bytes):
         last_try = last_try.decode()
-    return datetime.fromisoformat(last_try) <= _naive_utc(now) - ANALYSIS_RETRY_BACKOFF[attempts - 1]
+    return datetime.fromisoformat(last_try) <= _naive_utc(now) - ANALYSIS_RETRY_BACKOFF[max(attempts, 1) - 1]
 
 
-def _count_analysis_attempt(redis_conn, bookmark_id: int, now: datetime) -> None:
-    ttl = int(timedelta(days=30).total_seconds())
-    attempts_key = _ANALYSIS_ATTEMPTS_KEY.format(bookmark_id)
-    redis_conn.incr(attempts_key)
-    redis_conn.expire(attempts_key, ttl)
-    redis_conn.set(_ANALYSIS_LAST_TRY_KEY.format(bookmark_id), _naive_utc(now).isoformat(), ex=ttl)
+def _note_analysis_try(redis_conn, bookmark_id: int, now: datetime) -> None:
+    redis_conn.set(_ANALYSIS_LAST_TRY_KEY.format(bookmark_id), _naive_utc(now).isoformat(),
+                   ex=int(timedelta(days=30).total_seconds()))
+
+
+def count_failed_analysis(bookmark_id: int, now: Optional[datetime] = None) -> None:
+    """Use up one of the bookmark's tries: the model gave no usable answer, or our code failed. An analysis that was
+    only postponed (no quota, an outage) must not end up here, or a bad day would leave the bookmark undescribed."""
+    try:
+        redis_conn = _redis()
+        if redis_conn is None:
+            return
+        key = _ANALYSIS_ATTEMPTS_KEY.format(bookmark_id)
+        redis_conn.incr(key)
+        redis_conn.expire(key, int(timedelta(days=30).total_seconds()))
+        _note_analysis_try(redis_conn, bookmark_id, now or datetime.utcnow())
+    except Exception:
+        logger.warning("analysis_try_not_counted", extra={"bookmark_id": bookmark_id})
 
 
 def video_job_id(bookmark_id: int) -> str:
@@ -342,18 +364,19 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
     """
     Queue again the analysis of bookmarks that are embedded and have text or a note but no analysis: it failed,
     hit a rate limit, or was deferred because the user's daily share of the system Gemini key ran
-    out. Newest first, so tries that gave up sink below fresh work instead of filling the window.
+    out. Everybody's newest first, then everybody's second newest: one user's backlog can fill the window.
     """
     from models import SavedContent, db
     from services.multi_user_api_manager import has_gemini_allowance
 
+    place = func.row_number().over(partition_by=SavedContent.user_id, order_by=SavedContent.saved_at.desc())
     candidates = (db.session.query(SavedContent.id, SavedContent.user_id)
                   .filter(SavedContent.embedding_status == 'SUCCESS',
                           or_(SavedContent.extracted_text != '', SavedContent.notes != ''),
                           SavedContent.analysis_status.in_(('PENDING', 'FAILED')),
                           SavedContent.import_queued_at.is_(None),  # not waiting already
                           or_(SavedContent.embedded_at.is_(None), SavedContent.embedded_at < stale))
-                  .order_by(SavedContent.saved_at.desc())
+                  .order_by(place, SavedContent.saved_at.desc())
                   .limit(CANDIDATE_WINDOW).all())
     if not candidates:
         return
@@ -364,6 +387,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
     state = _analysis_state_many(redis_conn, [c[0] for c in candidates])
     allowance: Dict[int, bool] = {}
     per_user: Dict[int, int] = {}
+    out_of_tries = []
     for bookmark_id, user_id in candidates:
         if counts["analysis_requeued"] >= ANALYSIS_BATCH_LIMIT:
             break
@@ -371,7 +395,7 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
             continue
         due = _analysis_due(redis_conn, bookmark_id, now, stored=state.get(bookmark_id, (None, None)))
         if due is None:
-            counts["analysis_gave_up"] += 1
+            out_of_tries.append(bookmark_id)
             continue
         if not due or per_user.get(user_id, 0) >= ANALYSIS_PER_USER_LIMIT:
             continue
@@ -381,9 +405,18 @@ def _retry_analyses(redis_conn, now: datetime, stale: datetime, counts: Dict[str
             counts["deferred"] += 1  # not a try: the allowance comes back tomorrow
             continue
         add_description(bookmark_id)
-        _count_analysis_attempt(redis_conn, bookmark_id, now)
+        _note_analysis_try(redis_conn, bookmark_id, now)
         per_user[user_id] = per_user.get(user_id, 0) + 1
         counts["analysis_requeued"] += 1
+
+    if out_of_tries:
+        # Final until its text or note changes. Left as it was, it would take a place in the window on every pass.
+        db.session.query(SavedContent).filter(
+            SavedContent.id.in_(out_of_tries), SavedContent.analysis_status.in_(('PENDING', 'FAILED'))).update(
+            {SavedContent.analysis_status: 'GAVE_UP'}, synchronize_session=False)
+        db.session.commit()
+        redis_conn.delete(*(_ANALYSIS_ATTEMPTS_KEY.format(i) for i in out_of_tries))  # a new text starts afresh
+        counts["analysis_gave_up"] += len(out_of_tries)
 
 
 def event_retention_days() -> int:

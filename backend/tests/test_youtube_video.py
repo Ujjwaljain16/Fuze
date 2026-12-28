@@ -154,12 +154,27 @@ def test_without_the_video_the_description_is_kept(app, test_user, youtube, ask,
     assert (text, status, payload['video_read']) == ('Git for beginners.', 'SUCCESS', failure)
 
 
-@pytest.mark.parametrize('queue', ['rq', 'page worker'])
-def test_the_videos_of_an_import_are_not_read(app, test_user, youtube, ask, queue):
-    bookmark_id = new_bookmark(app, test_user['id'])
-    with patch('services.bookmark_processing_service.importing', return_value=queue == 'page worker'):
-        text, _, payload = process(app, bookmark_id, test_user['id'], imported=queue == 'rq')
+def test_the_videos_of_an_import_are_not_read_even_on_a_retry(app, client, auth_headers, test_user, youtube, ask):
+    from models import SavedContent
+    from services.bookmark_saving import save_page
+    with patch('blueprints.bookmarks.enqueue_bookmarks_bulk', return_value=1):
+        client.post('/api/bookmarks/import', headers=auth_headers, json=[{'url': URL, 'title': 'Git'}])
+    with app.app_context():
+        bookmark_id = SavedContent.query.filter_by(user_id=test_user['id'], url=URL).one().id
+    text, _, payload = process(app, bookmark_id, test_user['id'])  # the reconciler's job does not say 'imported'
     assert text == 'Git for beginners.' and 'video_read' not in payload
+    ask.assert_not_called()
+
+    with app.app_context(), patch('services.task_queue.process_bookmark_content_async'):
+        save_page(test_user['id'], URL, refetch_duplicate=True)
+        SavedContent.query.filter_by(id=bookmark_id).update({'content_hash': None})
+        SavedContent.query.session.commit()
+    assert NOTED in process(app, bookmark_id, test_user['id'])[0]
+
+
+def test_a_job_that_says_it_is_from_an_import_reads_no_video(app, test_user, youtube, ask):
+    text, _, _ = process(app, new_bookmark(app, test_user['id']), test_user['id'], imported=True)
+    assert text == 'Git for beginners.'
     ask.assert_not_called()
 
 
