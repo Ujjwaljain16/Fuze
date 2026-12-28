@@ -9,7 +9,7 @@ from services import page_queue, task_queue
 from services.bookmark_saving import save_page, update_notes
 from services.bookmark_service import (IMPORTS_STOP_AT_BYTES, MAX_BOOKMARKS_PER_USER, BookmarkService, LibraryFull,
                                        StorageFull)
-from services.browser_transcripts import videos_for_browser
+from services.browser_transcripts import videos_for_browser, waiting_for_browser
 from services.cache_invalidation_service import cache_invalidator
 from services.captured_content import CaptureRejected, clean_transcript
 from services.multi_user_api_manager import has_gemini_allowance
@@ -354,6 +354,7 @@ def list_bookmarks():
             per_page=per_page
         )
         
+        waiting = waiting_for_browser(uow.session, pagination.items)
         bookmarks = [{
             'id': b.id,
             'url': b.url,
@@ -365,7 +366,9 @@ def list_bookmarks():
             # Why there is no text when there is none (e.g. DISALLOWED: the site forbids automated reading)
             'scrape_status': b.scrape_status,
             # Read, but too little in it to recommend: a line from the owner fixes that
-            'needs_note': b.analysis_status == 'SKIPPED'
+            'needs_note': b.analysis_status == 'SKIPPED',
+            # A video whose transcript the user's own Chrome will fetch
+            'waiting_for_browser': b.id in waiting
         } for b in pagination.items]
         
         total = pagination.total

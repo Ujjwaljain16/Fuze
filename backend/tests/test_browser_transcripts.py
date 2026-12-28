@@ -67,6 +67,17 @@ def test_the_transcript_from_the_browser_is_stored_and_gemini_never_asked(app, c
     ask.assert_not_called()
 
 
+def test_the_list_says_which_videos_wait_for_the_browser(app, client, auth_headers, waiting, test_user, ask):  # noqa: F811
+    def shown():
+        from utils.redis_utils import redis_cache
+        with patch.object(redis_cache, 'get_cache', return_value=None):
+            return {b['id']: b['waiting_for_browser'] for b in client.get('/api/bookmarks', headers=auth_headers).json['bookmarks']}
+    other = new_bookmark(app, test_user['id'], url='https://example.com/page')
+    assert shown() == {waiting: True, other: False}
+    send(client, auth_headers, waiting, '')  # no transcript: Gemini's turn
+    assert shown() == {waiting: False, other: False}
+
+
 def test_without_the_extension_gemini_reads_the_video_at_once(app, test_user, youtube, ask):  # noqa: F811
     assert NOTED in process(app, new_bookmark(app, test_user['id']), test_user['id'])[0]
 

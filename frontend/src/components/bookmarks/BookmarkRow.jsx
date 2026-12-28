@@ -47,6 +47,15 @@ export default function BookmarkRow({ bookmark, onDelete, onNoteSaved }) {
               Still reading this page
             </span>
           )}
+          {bookmark.waiting_for_browser && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+              title="The Fuze extension gets this video's transcript while Chrome is open on your computer"
+            >
+              <Clock aria-hidden="true" className="size-3 self-center" />
+              Waiting for your Chrome
+            </span>
+          )}
           {problem && (
             <button
               type="button"
