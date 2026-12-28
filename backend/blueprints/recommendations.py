@@ -124,18 +124,21 @@ def generate_personalized_context():
             str(context.get(k)).strip() for k in ('title', 'description', 'technologies', 'user_interests')
             if context.get(k) and str(context.get(k)).strip())
 
-        from services.multi_user_api_manager import get_user_api_key
-        user_api_key = get_user_api_key(user_id)
-        if not user_api_key:
-            return error_response('api_key_required', 'User API key not found. Please add your Gemini API key in settings.', 400)
-
         from ml.intent_engine.explain import build_explain_prompt, generate_explanation
         with UnitOfWork() as uow:
             prompt = build_explain_prompt(uow.session, user_id, content_id, query=query, project_id=project_id,
                                           task_id=task_id, subtask_id=subtask_id)
+        if prompt is None:
+            return error_response('explanation_unavailable', 'Could not generate an explanation for this item', 404)
+
+        from services.multi_user_api_manager import get_user_api_key
+        user_api_key = get_user_api_key(user_id)  # counts against the user's day, so only once there is something to ask
+        if not user_api_key:
+            return error_response('api_key_required', 'User API key not found. Please add your Gemini API key in settings.', 400)
+
         # Gemini runs after the session is closed: a transaction held for the call pins a pooled
         # connection for seconds, and a few slow calls exhaust the pool for every other request.
-        summary = generate_explanation(prompt, content_id, api_key=user_api_key) if prompt else None
+        summary = generate_explanation(prompt, content_id, api_key=user_api_key)
         if summary is None:
             return error_response('explanation_unavailable', 'Could not generate an explanation for this item', 404)
 

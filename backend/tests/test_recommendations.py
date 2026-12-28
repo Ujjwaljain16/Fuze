@@ -126,3 +126,21 @@ def test_context_lists_need_a_valid_login(client, path):
     assert client.get(f'/api/recommendations/{path}').status_code == 401
     bad = client.get(f'/api/recommendations/{path}', headers={'Authorization': 'Bearer not.a.token'})
     assert bad.status_code in (401, 422)
+
+
+def test_an_explanation_of_something_that_is_not_there_spends_no_allowance(client, auth_headers, app, test_user):
+    from models import SavedContent, db
+    with app.app_context():
+        mine = SavedContent(user_id=test_user['id'], url='https://example.com/explain', title='Rust ownership')
+        db.session.add(mine)
+        db.session.commit()
+        mine_id = mine.id
+
+    def ask(content_id):
+        with patch('services.multi_user_api_manager.get_user_api_key', return_value='key') as key, \
+             patch('ml.intent_engine.explain.generate_explanation', return_value='It helps.'):
+            response = client.post('/api/recommendations/generate-context', headers=auth_headers,
+                                   json={'recommendation_id': content_id, 'context': {'title': 'learn rust'}})
+        return response.status_code, key.call_count
+    assert ask(mine_id + 1000) == (404, 0)
+    assert ask(mine_id) == (200, 1)
