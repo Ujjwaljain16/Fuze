@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import api, { getApiErrorMessage } from '../services/api'
 import { clearContextCaches } from '../services/contextCache'
+import { fetchAllProjects } from '../services/projects'
 import { Button, IconButton } from '../components/ui/Button'
 import { cx, focusRing } from '../components/ui/classes'
 import { ConfirmDialog } from '../components/ui/Dialog'
@@ -48,8 +49,7 @@ const Projects = () => {
     try {
       setLoading(true)
       setLoadError(false)
-      const response = await api.get('/api/projects')
-      setProjects(response.data.projects || [])
+      setProjects(await fetchAllProjects({ includeTasks: false }))
     } catch (err) {
       console.error('Error fetching projects:', err)
       setLoadError(true)

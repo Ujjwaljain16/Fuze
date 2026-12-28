@@ -56,6 +56,19 @@ describe('Projects page', () => {
     expect(screen.getByText('React, IndexedDB')).toBeInTheDocument()
   })
 
+  it('lists every project when they span several pages', async () => {
+    const all = Array.from({ length: 103 }, (_, i) => ({ ...PROJECT, id: i + 1, title: `Project number ${i + 1}` }))
+    // As the server pages: 10 at a time unless asked for more, and never more than 100.
+    api.get.mockImplementation((url, { params: { page = 1, per_page: asked = 10 } = {} } = {}) => {
+      const size = Math.min(asked, 100)
+      return Promise.resolve({ data: { projects: all.slice((page - 1) * size, page * size), pages: Math.ceil(all.length / size) } })
+    })
+    renderPage()
+    expect(await screen.findByText('Project number 1')).toBeInTheDocument()
+    expect(screen.getByText('Project number 11')).toBeInTheDocument()
+    expect(screen.getByText('Project number 103')).toBeInTheDocument()
+  })
+
   it('creates a project with its tasks and clears the recommendation caches', async () => {
     renderPage()
     await screen.findByText('Offline notes app')
