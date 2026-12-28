@@ -110,6 +110,7 @@ def test_reader_never_sees_internal_or_secret_urls():
     (None, 429, True),
     (None, 503, True),
     (None, 402, False),  # out of balance: retrying won't help
+    (None, 401, True),  # our address is refused without a key: says nothing about the page
     (None, 422, False),
 ])
 def test_reader_failures_and_retryability(public_url, side_effect, status, retryable):
