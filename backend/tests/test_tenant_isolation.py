@@ -312,3 +312,15 @@ def test_delete_by_url_cannot_touch_another_users_bookmark(app, client, test_use
 
     # Control: the same path does resolve the bookmark for its owner.
     assert client.delete(path, headers=owner_headers).status_code == 200
+
+
+def test_delete_all_leaves_other_users_bookmarks(app, client, test_user, other_user):
+    from models import SavedContent, db
+    with app.app_context():
+        db.session.add_all([SavedContent(user_id=user['id'], url='https://example.com/shared', title='Saved')
+                            for user in (test_user, other_user)])
+        db.session.commit()
+    assert client.delete('/api/bookmarks/all', headers=_bearer(test_user['id'])).status_code == 200
+    with app.app_context():
+        assert SavedContent.query.filter_by(user_id=test_user['id']).count() == 0
+        assert SavedContent.query.filter_by(user_id=other_user['id']).count() == 1
