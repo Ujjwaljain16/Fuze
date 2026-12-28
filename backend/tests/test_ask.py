@@ -254,6 +254,27 @@ def test_passages_are_fenced_and_page_text_cannot_close_the_fence():
 
 # ------------------------------------------------------------------ Postgres lane: real pgvector SQL
 
+def _cand(content_id, similarity, words):
+    return {"content_id": content_id, "similarity": similarity, "passage": words}
+
+
+def test_a_page_that_alone_covers_the_question_is_not_cut_to_two_passages():
+    """The passages that answer a question are often not a page's top two; weaker pages must not take their place."""
+    from services.ask_service import choose_passages
+    page = [_cand(1, s, f'ranking passage {i}') for i, s in enumerate([0.80, 0.76, 0.74, 0.74, 0.72])]
+    unrelated = [_cand(2, 0.70, 'system design'), _cand(3, 0.69, 'sql basics'), _cand(3, 0.68, 'more sql')]
+    chosen = choose_passages(unrelated + page, limit=6)
+    assert [c["passage"] for c in chosen] == [f'ranking passage {i}' for i in range(5)] + ['system design']
+
+
+def test_two_good_pages_still_get_two_passages_each():
+    from services.ask_service import choose_passages
+    first = [_cand(1, s, f'first {i}') for i, s in enumerate([0.80, 0.78, 0.74])]
+    second = [_cand(2, s, f'second {i}') for i, s in enumerate([0.79, 0.73, 0.72])]
+    chosen = choose_passages(first + second, limit=10)
+    assert [c["passage"] for c in chosen] == ['first 0', 'second 0', 'first 1', 'second 1']
+
+
 def test_passage_retrieval_on_pgvector_caps_per_bookmark_and_stays_in_tenant(app, test_user, other_user):
     from sqlalchemy import text as sql
     from models import db
@@ -280,7 +301,7 @@ def test_passage_retrieval_on_pgvector_caps_per_bookmark_and_stays_in_tenant(app
         chunk(long_page, uid, 0, 'long passage best', _unit(1.0, 0.01))
         chunk(long_page, uid, 1, 'long passage second', _unit(1.0, 0.02))
         chunk(long_page, uid, 2, 'long passage third', _unit(1.0, 0.03))
-        chunk(short_page, uid, 0, 'short passage', _unit(1.0, 0.2))
+        chunk(short_page, uid, 0, 'short passage', _unit(1.0, 0.025))     # better than the long page's third
         chunk(short_page, uid, 0, 'GEMINI PROFILE TEXT', QUERY, kind='profile')
         chunk(short_page, uid, 1, 'OTHER MODEL PASSAGE', QUERY, model='some-other-model')
         chunk(theirs, other_user, 0, 'OTHER USER PASSAGE', QUERY)
