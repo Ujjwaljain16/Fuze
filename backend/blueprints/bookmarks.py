@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify
 from core.http_errors import error_response
 from core.request_body import json_object
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from models import SavedContent
+from models import IMPORTED, SavedContent
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.bookmark_processing_service import merged_into, scrape_url_summary, take_transcript
 from services import page_queue, task_queue
@@ -265,6 +265,7 @@ def bulk_import_bookmarks():
                 'notes': '',
                 'category': category,
                 'quality_score': 0,
+                'source': IMPORTED,
                 'import_queued_at': None if queue_for_page(url) == INSTAGRAM_QUEUE else datetime.utcnow(),
             })
             existing_urls.add(url)

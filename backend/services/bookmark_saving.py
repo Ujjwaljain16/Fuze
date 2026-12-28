@@ -53,6 +53,7 @@ def save_page(user_id: int, url: str, title: str = '', notes: str = '', tags: Op
                     index_now = service.set_notes(bookmark, notes)
                 if tags:
                     bookmark.tags = tags
+                bookmark.source = None  # someone wants this one, so its video may be read
                 # A post does not change, but it may be gone by now, and that would mark the bookmark unreadable.
                 already_read = bool(is_post and bookmark.extracted_text and bookmark.strategy_used != CAPTURE_STRATEGY)
                 if already_read and bookmark.strategy_used == YOUTUBE:

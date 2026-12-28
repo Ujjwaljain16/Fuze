@@ -18,6 +18,7 @@ from scrapers.acquisition_engine import ContentAcquisitionEngine
 from scrapers.instagram import STRATEGY as INSTAGRAM, VIDEO_SAID, note_says_enough
 from scrapers.models import ContentDocument, compute_content_hash
 from core.events import ScrapingCompleted, ScrapingSkipped
+from models import IMPORTED
 from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile, use_video_profile
@@ -368,6 +369,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 return
             if strategy_used in VIDEO_SOURCES:
                 _lock_row(uow, bookmark)
+            imported = imported or bookmark.source == IMPORTED  # the row knows it on a retry too
 
             if strategy_used in VIDEO_SOURCES and (video_text := video_part(bookmark.extracted_text)):
                 # Read before, or its owner added the video while this fetch was waiting its turn.
@@ -443,7 +445,7 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
                 return video_url
             _read_post_video(bookmark_id, user_id,
                              lambda post: read_instagram_video(address(), post.get('duration'), user_id))
-        elif strategy_used == YOUTUBE and not is_skipped and not read_already and not (imported or importing()):
+        elif strategy_used == YOUTUBE and not is_skipped and not read_already and not imported:
             # One Gemini request per video: a large import would use up its owner's day.
             _read_post_video(bookmark_id, user_id, lambda post: _notes_on_youtube_video(post, user_id))
 
