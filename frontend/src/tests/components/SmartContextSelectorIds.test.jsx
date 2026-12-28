@@ -60,6 +60,17 @@ describe('SmartContextSelector context ids', () => {
     expect(feedbackContext(context, [], 1)).toMatchObject({ project_id: 12, task_id: 5 })
   })
 
+  it('offers the projects beyond the first page too', async () => {
+    const answers = api.get.getMockImplementation()
+    api.get.mockImplementation((url, { params } = {}) => (url.startsWith('/api/projects')
+      ? Promise.resolve({ data: { projects: [{ id: params?.page || 1, title: `From page ${params?.page || 1}`, tasks: [] }], pages: 2 } })
+      : answers(url)))
+    render(<SmartContextSelector onSelect={vi.fn()} onClose={vi.fn()} />)
+    expect(await screen.findByText('From page 1')).toBeInTheDocument()
+    expect(screen.getByText('From page 2')).toBeInTheDocument()
+    api.get.mockImplementation(answers)
+  })
+
   it('says so when projects fail to load, and shows them although recent items failed', async () => {
     localStorage.clear()
     sessionStorage.clear()

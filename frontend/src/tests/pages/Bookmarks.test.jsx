@@ -103,6 +103,15 @@ describe('Bookmarks page', () => {
     )
   })
 
+  it('starts a category from its first page', async () => {
+    renderPage()
+    await screen.findByText('Write-ahead logging')
+    fireEvent.click(screen.getByRole('button', { name: /next/i }))
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 2, per_page: 10 } }))
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'programming' } })
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/api/bookmarks', { params: { page: 1, per_page: 10, category: 'programming' } }))
+  })
+
   it('filters by words after the user stops typing', async () => {
     renderPage()
     await screen.findByText('Write-ahead logging')

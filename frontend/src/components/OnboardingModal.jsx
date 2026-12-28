@@ -5,10 +5,11 @@ import { Dialog } from './ui/Dialog'
 
 const STEPS = 3
 
-const OnboardingModal = ({ onComplete, forceApiKey = false }) => {
-  const [currentStep, setCurrentStep] = useState(1)
-  const [hasApiKey, setHasApiKey] = useState(false)
-  const [loading, setLoading] = useState(true)
+/** keyStatus: whether the user has a key of their own, or null while nobody has said yet. */
+const OnboardingModal = ({ onComplete, forceApiKey = false, keyStatus = null }) => {
+  const [currentStep, setCurrentStep] = useState(keyStatus ? 2 : 1)
+  const [hasApiKey, setHasApiKey] = useState(Boolean(keyStatus))
+  const [loading, setLoading] = useState(keyStatus === null)
   const [dontShowAgain, setDontShowAgain] = useState(false)
 
   useEffect(() => {

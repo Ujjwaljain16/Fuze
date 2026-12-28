@@ -20,23 +20,18 @@ const SESSION_KEYS = ['token', 'access_token', 'refresh_token']
 const sessionTokensOf = (user) =>
   Object.fromEntries(SESSION_KEYS.filter((k) => user?.[k]).map((k) => [k, user[k]]))
 
-const storedSessionTokens = () => {
+const readStoredUser = () => {
   try {
-    return sessionTokensOf(JSON.parse(localStorage.getItem('user') || '{}'))
+    return JSON.parse(localStorage.getItem('user') || 'null')
   } catch {
-    return {}
+    return null
   }
 }
 
+const storedSessionTokens = () => sessionTokensOf(readStoredUser())
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    try {
-      const storedUser = localStorage.getItem('user')
-      return storedUser ? JSON.parse(storedUser) : null
-    } catch {
-      return null
-    }
-  })
+  const [user, setUser] = useState(readStoredUser)
   const [loading, setLoading] = useState(true)
   const userRef = useRef(null) // Track user to avoid closure issues
   const { error: showErrorToast } = useToast()
@@ -92,6 +87,30 @@ export const AuthProvider = ({ children }) => {
       window.removeEventListener('authExpired', handleAuthExpired)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Another tab signed out or in. Every tab uses the tokens in localStorage, so a tab that still showed the
+  // previous account would save into the new one.
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key !== 'user' && event.key !== null) return // null: everything was cleared
+      const stored = readStoredUser()
+      const shown = userRef.current
+      if (!stored) {
+        if (!shown) return
+        setUser(null)
+        userRef.current = null
+      } else if (!shown) {
+        setUser(stored)
+        userRef.current = stored
+      } else if (stored.id && shown.id && stored.id !== shown.id) {
+        // The open page holds the previous account's data. A refreshed token or edited profile keeps the id.
+        window.location.reload()
+      }
+    }
+
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
   }, [])
 
   // quiet: a background check (the app opening signed out) says nothing if it fails: the visitor did not

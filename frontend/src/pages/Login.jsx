@@ -155,7 +155,7 @@ export default function FuzeAuth() {
           const redirectTo = getSafeInternalRedirect(searchParams.get('redirect'));
           setSuccess(redirectTo === '/dashboard' ? 'Logged in. Opening your dashboard…' : 'Logged in. Taking you back…');
           // Navigate immediately - no artificial delay
-          navigate(redirectTo);
+          navigate(redirectTo, { replace: true });
         } else {
           setError(result.error || "Couldn't log in. Try again.");
           setIsSubmitting(false);
@@ -205,7 +205,7 @@ export default function FuzeAuth() {
           if (signedIn.success) {
             const redirectTo = getSafeInternalRedirect(searchParams.get('redirect'));
             setSuccess('Account created. Opening Fuze…');
-            navigate(redirectTo);
+            navigate(redirectTo, { replace: true });
             return;
           }
           setSuccess('Account created. Log in to continue.');

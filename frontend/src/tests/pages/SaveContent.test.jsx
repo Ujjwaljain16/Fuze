@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { BrowserRouter } from 'react-router'
 import { ToastProvider } from '../../contexts/ToastContext'
 
@@ -77,6 +77,27 @@ describe('SaveContent page', () => {
 
     expect(await screen.findByText('Fuze reads and names Instagram posts after you save them')).toBeInTheDocument()
     expect(screen.getByLabelText(/Title/)).toHaveValue('My title')
+  })
+
+  it('ignores a slow answer about an address that has been changed since', async () => {
+    const answers = {}
+    api.post.mockImplementation((_, { url }) => new Promise((resolve) => { answers[url] = resolve }))
+    renderPage()
+    const type = async (url) => {
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: url } })
+      await waitFor(() => expect(answers[url]).toBeDefined(), { timeout: 3000 })
+    }
+    await type('https://example.com/saved')
+    await type('https://example.com/new')
+    await act(async () => answers['https://example.com/saved']({ data: { isDuplicate: true, existingBookmark: { title: 'Old copy' } } }))
+    expect(screen.queryByText(/You already saved this page/)).not.toBeInTheDocument()
+    expect(screen.getByText('Checking your library…')).toBeInTheDocument()
+
+    await act(async () => answers['https://example.com/new']({ data: { isDuplicate: false } }))
+    expect(screen.getByText('Not in your library yet.')).toBeInTheDocument()
+    // Nor may that answer stay while another address is typed.
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://example.com/third' } })
+    expect(screen.queryByText('Not in your library yet.')).not.toBeInTheDocument()
   })
 
   it('says when the page is already in the library', async () => {

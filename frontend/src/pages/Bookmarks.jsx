@@ -273,7 +273,7 @@ const Bookmarks = () => {
             <SelectField
               aria-label="Category"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={(e) => { setFilter(e.target.value); setPage(1) }}
               className="order-3 md:order-none md:w-44"
             >
               {FILTER_CATEGORIES.map((option) => (
