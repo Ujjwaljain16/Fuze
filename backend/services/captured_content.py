@@ -99,23 +99,19 @@ def parse_captured(raw: Any) -> Optional[CapturedPage]:
 
     text = raw.get('text')
     html = raw.get('html')
-    transcript = raw.get('transcript') or ''
+    transcript = clean_transcript(raw.get('transcript') or '')
     if text is None:
         text = ''
     if not isinstance(text, str):
         raise CaptureRejected('captured.text must be a string')
     if html is not None and not isinstance(html, str):
         raise CaptureRejected('captured.html must be a string')
-    if not isinstance(transcript, str):
-        raise CaptureRejected('captured.transcript must be a string')
 
     # Sizes are checked on what was sent, before any cleanup could shrink it.
     if _utf8_len(text) > MAX_CAPTURED_TEXT_BYTES:
         raise CaptureRejected(f'captured.text is larger than {MAX_CAPTURED_TEXT_BYTES} bytes', status=413)
     if html is not None and _utf8_len(html) > MAX_CAPTURED_HTML_BYTES:
         raise CaptureRejected(f'captured.html is larger than {MAX_CAPTURED_HTML_BYTES} bytes', status=413)
-    if _utf8_len(transcript) > MAX_CAPTURED_TEXT_BYTES:
-        raise CaptureRejected(f'captured.transcript is larger than {MAX_CAPTURED_TEXT_BYTES} bytes', status=413)
 
     text = clean_captured_text(text)
     html = html.replace('\x00', '') if html else None
@@ -127,8 +123,16 @@ def parse_captured(raw: Any) -> Optional[CapturedPage]:
         html=html or None,
         canonical_url=_clean_canonical(raw.get('canonical_url')),
         lang=_clean_lang(raw.get('lang')),
-        transcript=clean_captured_text(transcript),
+        transcript=transcript,
     )
+
+
+def clean_transcript(transcript: Any) -> str:
+    if not isinstance(transcript, str):
+        raise CaptureRejected('transcript must be a string')
+    if _utf8_len(transcript) > MAX_CAPTURED_TEXT_BYTES:
+        raise CaptureRejected(f'transcript is larger than {MAX_CAPTURED_TEXT_BYTES} bytes', status=413)
+    return clean_captured_text(transcript)
 
 
 def _word_count(text: Optional[str]) -> int:

@@ -44,7 +44,7 @@ export function Privacy() {
       <Section title="What Fuze stores">
         <ul>
           <li><strong>Your account:</strong> username, email address and a hash of your password. With Google sign-in, also the name, picture and account id that Google sends.</li>
-          <li><strong>What you save:</strong> links, titles, notes, tags, the text of the pages, and for Instagram Reels the caption, what is said and what is written on screen. For YouTube videos, the description and the transcript or notes on what is said and shown; notes made from a public video may be reused for others who save it. Video files are not kept.</li>
+          <li><strong>What you save:</strong> links, titles, notes, tags, the text of the pages, and for Instagram Reels the caption, what is said and what is written on screen. For YouTube videos, the description and the transcript or notes on what is said and shown; notes made from a public video may be reused for others who save it. If you turn on transcripts for phone saves in the extension, it opens the YouTube videos you saved in a background tab of your browser to read them. Video files are not kept.</li>
           <li><strong>What you make:</strong> projects, tasks, and your ratings of suggestions.</li>
           <li><strong>Your Gemini key,</strong> if you add one, encrypted.</li>
           <li><strong>Server logs:</strong> requests with their IP address and browser, to keep Fuze running and to stop abuse.</li>

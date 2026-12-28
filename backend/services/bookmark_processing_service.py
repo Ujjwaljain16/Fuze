@@ -22,7 +22,8 @@ from services.page_queue import add_description, importing
 from services.pipeline_orchestrator import PipelineOrchestrator
 from services.content_profile import reuse_profile, use_video_profile
 from services.captured_content import fetch_beats_capture, has_captured_content
-from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, READ, VIDEO_SOURCES, YOUTUBE, VideoContent,
+from services.browser_transcripts import browser_is_around
+from services.video_reader import (MAY_PASS, OUT_OF_QUOTA, READ, VIDEO_SOURCES, WAITING_FOR_BROWSER, YOUTUBE, VideoContent,
                                    read_instagram_video, read_video, read_youtube_video, reading_record, video_part,
                                    with_video, youtube_notes_of_another_bookmark)
 from utils.content_version import bump_lists_version
@@ -545,6 +546,36 @@ def add_transcript(uow, bookmark, transcript: str) -> bool:
     return True
 
 
+def take_transcript(bookmark_id: int, user_id: int, transcript: str) -> bool:
+    """Store what the user's browser found for a video that waits to be read, '' for nothing: Gemini may read it then.
+    False when there is no such video."""
+    from models import BookmarkMetadata
+    stored = False
+    with UnitOfWork() as uow:
+        bookmark = BookmarkService(uow).get_bookmark(bookmark_id)
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        if not bookmark or bookmark.user_id != user_id or bookmark.strategy_used != YOUTUBE or not meta:
+            return False
+        _lock_row(uow, bookmark)
+        uow.session.refresh(meta)
+        if meta.jsonb_payload.get('video_read') in READ:
+            return True  # read meanwhile, and described: a second description would cost another request
+        if transcript:
+            stored = add_transcript(uow, bookmark, transcript)
+        else:
+            meta.jsonb_payload = {**meta.jsonb_payload, 'no_transcript': True}
+    if stored:
+        _index_with_video(bookmark_id, user_id)
+    return True
+
+
+def _waits_for_browser(bookmark_id: int) -> bool:
+    from models import BookmarkMetadata
+    with UnitOfWork() as uow:
+        meta = uow.session.get(BookmarkMetadata, bookmark_id)
+        return bool(meta and (meta.jsonb_payload or {}).get('video_read') == WAITING_FOR_BROWSER)
+
+
 def _index_with_video(bookmark_id: int, user_id: int) -> None:
     from services.cache_invalidation_service import cache_invalidator
     cache_invalidator.after_content_update(bookmark_id, user_id)
@@ -608,6 +639,8 @@ def _notes_on_youtube_video(post: Dict[str, Any], user_id: int) -> Tuple[Optiona
     if video:
         logger.info("video_read", extra={"outcome": "reused", "source": "youtube"})
         return video, 'ok'
+    if post.get('duration') and 'video_read' not in post and browser_is_around(user_id):
+        return None, WAITING_FOR_BROWSER
     return read_youtube_video(post['video_id'], post.get('duration'), user_id)
 
 
@@ -755,7 +788,8 @@ def generate_embedding_task(bookmark_id: int, user_id: int):
         logger.warning("bg_embedding_cache_invalidation_warning", extra={"bookmark_id": bookmark_id, "error": str(cache_err)})
 
     # Not written here: the next bookmarks would wait to become searchable for as long as Gemini takes.
-    if has_content and is_embedded and not described:
+    # A video whose transcript is on its way is described once, with it.
+    if has_content and is_embedded and not described and not _waits_for_browser(bookmark_id):
         add_description(bookmark_id)
 
 

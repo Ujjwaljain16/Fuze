@@ -119,7 +119,7 @@ OWNER_PASSWORD = 'owner-pass-123'
 # password route would accept it.
 MUTATION_BODY = {
     'title': 'hijacked', 'description': 'hijacked', 'notes': 'hijacked', 'technologies': 'hijacked', 'completed': True,
-    'technology_interests': 'hijacked', 'current_password': OWNER_PASSWORD, 'new_password': 'hijacked-pass-1',
+    'technology_interests': 'hijacked', 'current_password': OWNER_PASSWORD, 'new_password': 'hijacked-pass-1', 'transcript': 'hijacked',
 }
 
 _PARAM_RE = re.compile(r'<(?:(\w+)(?:\([^>]*\))?:)?(\w+)>')
@@ -177,7 +177,7 @@ def test_every_id_route_is_covered_by_the_sweep(app):
 
 def _make_owner(tag):
     """A user with one of every object an id route can name. Every title carries `tag`."""
-    from models import db, User, Project, Task, Subtask, SavedContent, UserFeedback
+    from models import BookmarkMetadata, db, User, Project, Task, Subtask, SavedContent, UserFeedback
     from services.auth_service import AuthService
     user = User(username=f'owner_{tag}', email=f'owner_{tag}@example.com',
                 password_hash=AuthService(None).hash_password(OWNER_PASSWORD), technology_interests=f'{tag} interests')
@@ -186,9 +186,11 @@ def _make_owner(tag):
     project = Project(user_id=user.id, title=f'{tag} project', description=f'{tag} plans',
                       technologies=f'{tag} stack')
     bookmark = SavedContent(user_id=user.id, url=f'https://www.instagram.com/p/{tag}/', title=f'{tag} bookmark',
-                            extracted_text=f'{tag} private text', notes=f'{tag} notes', scrape_status='SUCCESS')
+                            extracted_text=f'{tag} private text', notes=f'{tag} notes', scrape_status='SUCCESS',
+                            strategy_used='API:youtube')
     db.session.add_all([project, bookmark])
     db.session.flush()
+    db.session.add(BookmarkMetadata(bookmark_id=bookmark.id, jsonb_payload={'video_read': 'waiting_for_browser'}))
     task = Task(project_id=project.id, title=f'{tag} task', description=f'{tag} task details')
     db.session.add(task)
     db.session.flush()

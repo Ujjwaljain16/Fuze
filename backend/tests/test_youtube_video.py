@@ -46,6 +46,13 @@ def youtube():
 
 
 @pytest.fixture(autouse=True)
+def no_browser_around():
+    """test_task_queue leaves a mock as the Redis connection, and a mock finds every key."""
+    with patch('services.browser_transcripts._redis', return_value=None):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def forget_videos(app):
     """One test's notes would be reused by the next."""
     yield

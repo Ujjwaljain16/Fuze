@@ -297,21 +297,21 @@ def video_job_id(bookmark_id: int) -> str:
 
 
 def _retry_videos(redis_conn, now: datetime, counts: Dict[str, int]) -> Set[int]:
-    """Enqueue the videos that are due another try; returns the bookmarks being read, newest first."""
+    """Enqueue the videos that are due another try; returns the bookmarks being read or waiting for their transcript."""
     from models import BookmarkMetadata, SavedContent, db
     from services.multi_user_api_manager import has_gemini_allowance
     from services.task_queue import INSTAGRAM_QUEUE, enqueue_unique, get_queue, instagram_has_own_worker, is_job_active
-    from services.video_reader import MAY_PASS, OUT_OF_QUOTA, VIDEO_SOURCES, retry_due
+    from services.video_reader import MAY_PASS, OUT_OF_QUOTA, VIDEO_SOURCES, WAITING_FOR_BROWSER, retry_due
 
     waiting = (db.session.query(SavedContent.id, SavedContent.user_id, BookmarkMetadata.jsonb_payload)
                .join(BookmarkMetadata, BookmarkMetadata.bookmark_id == SavedContent.id)
                .filter(SavedContent.strategy_used.in_(VIDEO_SOURCES), SavedContent.scrape_status == 'SUCCESS',
                        SavedContent.saved_at > now - timedelta(days=VIDEO_RETRY_DAYS),
-                       BookmarkMetadata.jsonb_payload['video_read'].as_string().in_(OUT_OF_QUOTA + MAY_PASS))
+                       BookmarkMetadata.jsonb_payload['video_read'].as_string().in_((WAITING_FOR_BROWSER,) + OUT_OF_QUOTA + MAY_PASS))
                .order_by(SavedContent.saved_at.desc())
                .limit(CANDIDATE_WINDOW).all())
     due = [(bookmark_id, user_id) for bookmark_id, user_id, record in waiting if retry_due(record, now)]
-    being_read: Set[int] = set()
+    being_read = {bookmark_id for bookmark_id, _, record in waiting if record.get('video_read') == WAITING_FOR_BROWSER}
     queue = get_queue(INSTAGRAM_QUEUE if instagram_has_own_worker() else 'default') if due else None
     if queue is None:
         return being_read

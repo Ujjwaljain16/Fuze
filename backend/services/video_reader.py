@@ -46,6 +46,8 @@ MAX_NOTE_CHARS = 1000
 OUT_OF_QUOTA = ('quota', 'no_key', 'rate_limited', 'key_rejected')
 READ = ('ok', 'from_browser')  # by Gemini, or the transcript that the extension sent
 MAY_PASS = ('unavailable', 'download_failed', 'error', 'failed', 'interrupted')
+WAITING_FOR_BROWSER = 'waiting_for_browser'  # see services/browser_transcripts.py
+_BROWSER_WAIT = timedelta(hours=12)
 _QUOTA_WAIT = timedelta(hours=1)
 _REJECTED_KEY_WAIT = timedelta(hours=24)  # until its owner replaces the key
 _RETRY_WAITS = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]
@@ -112,7 +114,9 @@ def reading_record(outcome: str, earlier: Optional[Dict[str, Any]] = None) -> Di
 def retry_due(record: Dict[str, Any], now: datetime) -> bool:
     """Whether a video that could not be read should be tried again now. The user's quota is the caller's to check."""
     outcome, failed = record.get('video_read'), record.get('video_tries', 0)
-    if outcome in OUT_OF_QUOTA:
+    if outcome == WAITING_FOR_BROWSER:
+        wait = timedelta(0) if record.get('no_transcript') else _BROWSER_WAIT
+    elif outcome in OUT_OF_QUOTA:
         wait = _REJECTED_KEY_WAIT if outcome == 'key_rejected' else _QUOTA_WAIT
     elif outcome in MAY_PASS and 0 < failed <= len(_RETRY_WAITS):
         wait = _RETRY_WAITS[failed - 1]
