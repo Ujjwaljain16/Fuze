@@ -107,6 +107,7 @@ YT_PAGE = """<html><head><meta name="description" content="Short meta descriptio
     "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s",
     "https://youtu.be/dQw4w9WgXcQ?si=abc",
     "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc",
     "https://www.youtube.com/shorts/dQw4w9WgXcQ",
 ])
 def test_youtube_uses_oembed_and_the_pages_json_ld(url):

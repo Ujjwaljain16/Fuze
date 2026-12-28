@@ -846,6 +846,7 @@ _ADAPTERS: Dict[str, Callable[[str], Optional[SourceContent]]] = {
     "news.ycombinator.com": hackernews,
     "youtube.com": youtube,
     "m.youtube.com": youtube,
+    "music.youtube.com": youtube,
     "youtu.be": youtube,
     **{host: reddit for host in _REDDIT_HOSTS},
     **{host: twitter for host in _X_HOSTS},
