@@ -137,15 +137,6 @@ def hand_over(bookmark_id: int) -> None:
             {SavedContent.import_queued_at: None, SavedContent.queued_for: None}, synchronize_session=False)
 
 
-def _try_again_later(bookmark_id: int) -> None:
-    """An error of ours says nothing about the page, so leave it to the reconciler's retries."""
-    from models import SavedContent
-    from uow.unit_of_work import UnitOfWork
-    with UnitOfWork() as uow:
-        uow.session.query(SavedContent).filter(SavedContent.id == bookmark_id, SavedContent.scrape_status == 'FAILED').update(
-            {SavedContent.scrape_status: 'FAILED_FETCH'}, synchronize_session=False)
-
-
 def claim_next(after_user: int = 0, describe: bool = False) -> Optional[Waiting]:
     """Take the oldest waiting bookmark of the next user after `after_user`, going round all waiting users:
     first those with a page they just saved, then those with an import. With `describe`, take from those
@@ -198,9 +189,6 @@ def process(bookmark: Waiting) -> None:
                     if not bookmark.imported:
                         enqueue_bookmark_processing(bookmark.id, bookmark.url, bookmark.user_id)  # RQ retries soon
                     # An import's failure is recorded on the bookmark, and the reconciler tries again later.
-                except Exception:
-                    _try_again_later(bookmark.id)
-                    raise
             if work.embed:
                 pipeline.generate_embedding_task(bookmark.id, bookmark.user_id)
     except Exception:

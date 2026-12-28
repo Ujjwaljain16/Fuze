@@ -232,6 +232,21 @@ def test_reconciler_gives_up_after_the_backoff_schedule(app, test_user):
         assert db.session.get(SavedContent, row_id).scrape_status == 'FAILED'  # out of the retry window
 
 
+def test_an_error_of_ours_is_retried_like_a_fetch_that_failed(app, test_user):
+    from models import db, SavedContent
+    from services import bookmark_processing_service as processing
+    with app.app_context():
+        row = SavedContent(user_id=test_user['id'], url='https://e.com/crash', title='crash')
+        db.session.add(row)
+        db.session.commit()
+        row_id = row.id
+        with patch.object(processing, 'extract_article_content', side_effect=KeyError('a bug')), \
+             patch('utils.event_bus.publish_pipeline_event'), pytest.raises(KeyError):
+            processing.process_bookmark_content_task(row_id, 'https://e.com/crash', test_user['id'])
+    row = _bookmark(app, row_id)
+    assert row.scrape_status == 'FAILED_FETCH' and row.scraped_at  # the wait before the retry counts from here
+
+
 def test_a_page_read_in_part_is_tried_again_without_an_rq_job_and_keeps_its_text(app, test_user):
     from models import db, SavedContent
     from services import pipeline_reconciler

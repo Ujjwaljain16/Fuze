@@ -491,7 +491,9 @@ def process_bookmark_content_task(bookmark_id: int, url: str, user_id: int, impo
             service = BookmarkService(uow)
             bookmark = service.get_bookmark(bookmark_id)
             if bookmark and not _keeps_its_text(bookmark):
-                bookmark.scrape_status = 'FAILED'
+                # An error of ours says nothing about the page, so leave it to the reconciler's retries.
+                bookmark.scrape_status = 'FAILED_FETCH'
+                bookmark.scraped_at = datetime.utcnow()
         raise
 
 
