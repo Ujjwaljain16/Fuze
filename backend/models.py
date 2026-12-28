@@ -60,7 +60,7 @@ class User(Base):
     technology_interests = Column(TEXT)
     user_metadata = Column(JSON)  # Store user-specific data like API keys (encrypted)
     # OAuth provider info
-    provider_name = Column(String(50), nullable=True, index=True)
+    provider_name = Column(String(50), nullable=True)
     provider_user_id = Column(String(200), nullable=True, index=True)
     created_at = Column(DateTime, default=func.now())
     # Account lockout fields
@@ -72,7 +72,6 @@ class User(Base):
     __table_args__ = (
         db.Index('idx_users_username_lower', func.lower(username)),  # Case-insensitive username search
         db.Index('idx_users_email_lower', func.lower(email)),  # Case-insensitive email search
-        db.Index('idx_users_created_at', created_at),  # For user analytics
     )
 
     # What a user may see about their own account. Everything else (user_metadata holds the
@@ -122,7 +121,7 @@ class SavedContent(Base):
     tags = Column(TEXT)
     category = Column(String(100))
     notes = Column(TEXT)
-    quality_score = Column(Integer, default=10)  # filtered per user via idx_saved_content_user_quality
+    quality_score = Column(Integer, default=10)
     embedding_metadata = Column(JSON, nullable=True)
     
     # Stage status & timestamp fields for event-driven pipeline
@@ -163,7 +162,6 @@ class SavedContent(Base):
     # Production indexes and unique constraints
     __table_args__ = (
         UniqueConstraint('user_id', 'url', name='_user_url_uc'),
-        db.Index('idx_saved_content_user_quality', 'user_id', 'quality_score'),
         db.Index('idx_saved_content_user_saved_at', 'user_id', 'saved_at'),
         # Matches the actual partial index created by alembic migration 0003
         # (CREATE INDEX CONCURRENTLY ... WHERE extracted_text IS NOT NULL AND
@@ -275,7 +273,6 @@ class UserFeedback(Base):
     __table_args__ = (
         db.Index('idx_user_feedback_user', 'user_id'),
         db.Index('idx_user_feedback_content', 'content_id'),
-        db.Index('idx_user_feedback_timestamp', 'timestamp'),
         db.Index('idx_user_feedback_project', 'project_id'),
         # One current judgment per user, bookmark and project (migration 0019). Only for ratings that name a
         # project: deleting a project sets its ratings' project_id to NULL, and those must not collide with a
@@ -337,8 +334,8 @@ class BookmarkEvent(Base):
     # every event insert failed there (silently: publish_pipeline_event logs and moves on).
     id = Column(BigInteger().with_variant(Integer, 'sqlite'), primary_key=True)
     event_id = Column(String(64), unique=True, nullable=False, index=True)
-    bookmark_id = Column(BigInteger, ForeignKey('saved_content.id', ondelete='CASCADE'), nullable=False, index=True)
-    user_id = Column(BigInteger, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    bookmark_id = Column(BigInteger, ForeignKey('saved_content.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(BigInteger, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     pipeline_run_id = Column(String(64), nullable=False)
     sequence = Column(Integer, default=1, nullable=False)
     type = Column(String(100), nullable=False)
