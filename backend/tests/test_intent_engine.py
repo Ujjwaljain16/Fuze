@@ -189,7 +189,8 @@ def test_recommend_end_to_end_on_document_fallback(app):
         item = SavedContent(user_id=u.id, url="https://example.com/jwt", title="JWT in Flask",
                             extracted_text="How to issue and refresh JWTs in Flask.", quality_score=85)
         db.session.add(item); db.session.commit()
-        db.session.add(ContentAnalysis(content_id=item.id, analysis_data={
+        item_id = item.id
+        db.session.add(ContentAnalysis(content_id=item_id, analysis_data={
             "profile_version": "profile-v1", "summary": "JWT auth in Flask", "use_when": "securing an API",
             "content_type": "tutorial", "audience_level": "intermediate", "technologies": ["Flask"],
             "key_concepts": ["JWT"]}))
@@ -202,7 +203,7 @@ def test_recommend_end_to_end_on_document_fallback(app):
             out = recommend(db.session, u.id, query="secure my api", rerank=False, use_cache=False)
 
     r = out["results"][0]
-    assert r["id"] == item.id and r["score"] == 71.0 and r["engine_used"] == "intent_engine"
+    assert r["id"] == item_id and r["score"] == 71.0 and r["engine_used"] == "intent_engine"
     assert r["basic_summary"] == "JWT auth in Flask" and r["content_type"] == "tutorial"
     assert r["quality_score"] == 8.5
     assert "How to issue and refresh JWTs" in r["reason"]
@@ -382,3 +383,36 @@ def test_retrieve_each_keeps_the_queries_apart_with_one_statement_each():
     assert [c["content_id"] for c in lists[0]] == [7] == [c["content_id"] for c in lists[1]]
     queries = [c for c in session.execute.call_args_list if "<=>" in str(c.args[0])]
     assert len(queries) == 2                                 # one SQL statement per query vector
+
+
+@pytest.mark.parametrize("interests", [None, ["React", "system design"]])
+def test_no_connection_is_held_while_the_models_run(app, interests):
+    """Each process has a handful of connections: slow models must not keep them from other requests."""
+    from ml.intent_engine.engine import recommend, recommend_interests
+    from models import db, Project, SavedContent, User
+    from utils.embedding_utils import active_embedding_model_name
+    held = []
+    with app.app_context():
+        u = User(username=f"held_{bool(interests)}", email=f"held_{bool(interests)}@example.com", password_hash="x")
+        db.session.add(u); db.session.commit()
+        user_id = u.id
+        project = Project(user_id=user_id, title="Secure API", description="JWT", technologies="Flask")
+        db.session.add_all([project, SavedContent(user_id=user_id, url="https://e.com/jwt", title="JWT", extracted_text="JWT",
+                                                  embedding=[1.0] * 384, embedding_metadata={"model": active_embedding_model_name()})])
+        db.session.commit()
+        project_id = project.id
+        db.session.commit()
+
+        def embed(text):
+            held.append(("embed", db.session().in_transaction()))
+            return np.ones(384, dtype=np.float32)
+
+        def score(query, passages):
+            held.append(("score", db.session().in_transaction()))
+            return [1.0] * len(passages)
+        with patch("utils.embedding_utils.embed_query", side_effect=embed), \
+             patch("utils.reranker.rerank_passages", side_effect=score), patch("ml.intent_engine.intent.schedule_intent"):
+            out = (recommend_interests(db.session, user_id, interests, use_cache=False) if interests
+                   else recommend(db.session, user_id, project_id=project_id, rerank=True, use_cache=False))
+    assert [r["title"] for r in out["results"]] == ["JWT"]
+    assert {name for name, _ in held} == {"embed", "score"} and not any(busy for _, busy in held), held

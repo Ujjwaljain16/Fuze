@@ -7,7 +7,6 @@ from core.logging_config import get_logger
 logger = get_logger(__name__)
 
 VALID_FEEDBACK_TYPES = {"helpful", "not_relevant", "clicked", "saved", "like", "dislike", "completed"}
-DEFAULT_LEARNING_STYLE = "adaptive"
 # Keys a client may attach to feedback. Anything else is dropped before it is stored.
 FEEDBACK_DATA_KEYS = {"source", "timestamp", "project_id", "task_id", "query", "position", "score"}
 

@@ -26,11 +26,6 @@ class ExtractorRegistry:
         return decorator
 
     @classmethod
-    def register_plugin_class(cls, name: str, plugin_cls: Type[ExtractorPlugin]):
-        """Directly register an ExtractorPlugin class."""
-        cls._registry[name] = plugin_cls
-
-    @classmethod
     def get_all_plugins(cls) -> List[ExtractorPlugin]:
         """Instantiate and return all registered plugins in standard order."""
         return [plugin_cls() for plugin_cls in cls._registry.values()]

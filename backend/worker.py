@@ -28,7 +28,7 @@ if backend_dir not in sys.path:
 if parent_dir not in sys.path:
     sys.path.insert(0, parent_dir)
 
-ALLOWED_QUEUES = {'default', 'high', 'low', 'background_analysis', 'recommendations', 'instagram'}
+ALLOWED_QUEUES = {'default', 'high', 'instagram'}
 
 # Redis is metered (Upstash's free plan allows 500,000 commands a month), so an idle worker must stay quiet.
 # RQ's own scheduler woke every second to look for due retries: two commands a second, all day, per worker,

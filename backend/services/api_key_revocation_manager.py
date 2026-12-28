@@ -13,9 +13,6 @@ from core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-# SCAN page size and DEL batch size. KEYS blocks Redis while it walks the whole keyspace,
-# which on a shared instance stalls every other client (cache, queue, rate limits).
-SCAN_COUNT = 500
 
 
 class APIKeyRevocationManager:

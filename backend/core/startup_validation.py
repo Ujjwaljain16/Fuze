@@ -52,13 +52,9 @@ def _verify_metrics_registered():
 
     required_metrics = [
         "http_request_duration",
-        "recommendation_latency",
         "gemini_calls_total",
         "rq_queue_depth",
-        "embedding_generation_duration",
         "feature_flag_evaluation_total",
-        "embedding_null_rate",
-        "recommendation_requests_total",
     ]
     for metric in required_metrics:
         if not hasattr(metrics, metric):

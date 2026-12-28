@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, Tuple
 from urllib.parse import urlparse
 
 from sqlalchemy import func, text
@@ -90,19 +90,9 @@ class BookmarkService:
             logger.error("database_storage_full", extra={"bytes": size, "waiting": waiting, "stop_at": stop_at})
         return left
 
-    def search_bookmarks(self, user_id: int, query: str, limit: int = 10) -> List[SavedContent]:
-        """Search bookmarks"""
-        if not user_id or not query:
-            return []
-        return self.uow.bookmarks.search_bookmarks(user_id, query, limit)
-
     def list_bookmarks(self, user_id: int, search: Optional[str] = None, category: Optional[str] = None, page: int = 1, per_page: int = 10):
         """List bookmarks with pagination and filtering"""
         return self.uow.bookmarks.list_bookmarks(user_id, search, category, page, per_page)
-
-    def get_user_bookmarks(self, user_id: int, limit: int = 10, offset: int = 0) -> List[SavedContent]:
-        """Fetch user bookmarks with limit and offset."""
-        return self.uow.bookmarks.get_user_bookmarks(user_id=user_id, limit=limit)
 
     def get_bookmark_stats(self, user_id: int) -> Dict[str, Any]:
         """How many bookmarks the user has, saved in the last 7 days, and what share is fully processed."""

@@ -251,6 +251,11 @@ def _cache_key(intent: Intent, user_id: int, limit: int, rerank: bool) -> str:
     return "intent_recs:" + hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
+def _release_connection(session) -> None:
+    """Models take a while and read nothing. A few slow requests must not hold every connection of the process."""
+    session.commit()
+
+
 def recommend(session, user_id: int, query: str = "", project_id: Optional[int] = None,
               task_id: Optional[int] = None, subtask_id: Optional[int] = None,
               limit: int = 10, rerank: Optional[bool] = None, use_cache: bool = True) -> Dict[str, Any]:
@@ -265,6 +270,7 @@ def recommend(session, user_id: int, query: str = "", project_id: Optional[int] 
     limit = max(1, min(int(limit or 10), 50))
 
     ctx = load_context(session, user_id, query, project_id, task_id, subtask_id)
+    _release_connection(session)
     intent = resolve_intent(ctx)
     meta = {"intent_text": intent.text, "intent_statement": intent.statement, "needs": intent.needs,
             "intent_source": "llm" if intent.statement else "context"}
@@ -291,6 +297,7 @@ def recommend(session, user_id: int, query: str = "", project_id: Optional[int] 
         c["relevance"] = max(0.0, min(1.0, c["similarity"]))
     if rerank and pool:
         from utils.reranker import rerank_passages
+        _release_connection(session)
         scores = rerank_passages(intent.rerank_query, [c["passage"] for c in pool[:RERANK_TOP_N]])
         if scores is not None:
             for c, s in zip(pool, scores):
@@ -300,6 +307,7 @@ def recommend(session, user_id: int, query: str = "", project_id: Optional[int] 
     pool.sort(key=lambda c: c["relevance"], reverse=True)
 
     rows = _load_items(session, user_id, [c["content_id"] for c in pool])
+    _release_connection(session)
 
     doc_vecs = {cid: _parse_vec(r.get("emb")) for cid, r in rows.items()}
     checked = confidence_check_enabled()
@@ -416,6 +424,7 @@ def recommend_interests(session, user_id: int, interests, limit: int = 10, use_c
 
     picked = interleave_by_interest(per_interest, limit)
     rows = _load_items(session, user_id, [c["content_id"] for c in picked])
+    _release_connection(session)
     picked = [c for c in picked if c["content_id"] in rows]
 
     results = []

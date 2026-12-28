@@ -280,31 +280,6 @@ export const handleApiError = (error, context = '') => {
   };
 };
 
-// Retry mechanism for failed requests
-export const retryRequest = async (requestFn, maxRetries = 3, delay = 1000) => {
-  let lastError;
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      return await requestFn();
-    } catch (error) {
-      lastError = error;
-
-      const errorInfo = handleApiError(error);
-      if (!errorInfo.isRetryable || attempt === maxRetries) {
-        throw error;
-      }
-
-      // Exponential backoff
-      const waitTime = delay * Math.pow(2, attempt - 1);
-
-      await new Promise(resolve => setTimeout(resolve, waitTime));
-    }
-  }
-
-  throw lastError;
-};
-
 // Enhanced error display hook - Note: This is a utility function, not a React hook
 // Components should import and use this pattern: const { error } = useToast(); const { handleError } = useErrorHandler();
 export const createErrorHandler = (toastFunctions) => {

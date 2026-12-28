@@ -20,16 +20,9 @@ Access:
   Authorization: Bearer {METRICS_AUTH_TOKEN}
 
 Usage:
-  from core.metrics import (
-      http_request_duration,
-      recommendation_latency,
-      cache_hit_total,
-      cache_miss_total,
-      ...
-  )
+  from core.metrics import rq_queue_depth
 
-  with recommendation_latency.labels(engine="smart", stage="full").time():
-      results = pipeline.run(request)
+  rq_queue_depth.labels(queue="default").set(len(queue))
 """
 
 import os
@@ -90,26 +83,6 @@ if PROMETHEUS_AVAILABLE and METRICS_ENABLED:
         buckets=_LATENCY_BUCKETS,
     )
 
-    # Recommendation pipeline latency — instrumented in pipeline.py
-    recommendation_latency = Histogram(
-        "fuze_recommendation_latency_seconds",
-        "Recommendation pipeline duration in seconds",
-        labelnames=["engine", "stage"],
-        buckets=_LATENCY_BUCKETS,
-    )
-
-    # Cache hits and misses — instrumented in redis_utils.py
-    cache_hit_total = Counter(
-        "fuze_cache_hit_total",
-        "Total cache hits",
-        labelnames=["cache_type"],
-    )
-    cache_miss_total = Counter(
-        "fuze_cache_miss_total",
-        "Total cache misses",
-        labelnames=["cache_type"],
-    )
-
     # RQ queue depth — instrumented in task_queue.py on enqueue
     rq_queue_depth = Gauge(
         "fuze_rq_queue_depth",
@@ -124,31 +97,11 @@ if PROMETHEUS_AVAILABLE and METRICS_ENABLED:
         labelnames=["model", "status"],
     )
 
-    # Embedding generation latency (bookmark embedding jobs)
-    embedding_generation_duration = Histogram(
-        "fuze_embedding_generation_duration_seconds",
-        "Time to generate a single embedding",
-        buckets=(0.01, 0.025, 0.05, 0.075, 0.1, 0.2, 0.5, 1.0, 2.0),
-    )
-
     # Feature flag evaluation — instrumented in feature_flags.py
     feature_flag_evaluation_total = Counter(
         "fuze_feature_flag_evaluation_total",
         "Total feature flag evaluations",
         labelnames=["flag", "result"],
-    )
-
-    # Embedding null rate gauge — set by backfill verification
-    embedding_null_rate = Gauge(
-        "fuze_embedding_null_rate",
-        "Fraction of saved_content rows with NULL embedding (Gate 0 metric)",
-    )
-
-    # Total recommendation requests — tracks traffic distribution
-    recommendation_requests_total = Counter(
-        "fuze_recommendation_requests_total",
-        "Total recommendation requests",
-        labelnames=["engine", "result"],
     )
 
     # Event-driven processing pipeline stage metrics
@@ -174,15 +127,9 @@ else:
     _noop: Any = _NoOpMetric()
 
     http_request_duration = _noop
-    recommendation_latency = _noop
-    cache_hit_total = _noop
-    cache_miss_total = _noop
     rq_queue_depth = _noop
     gemini_calls_total = _noop
-    embedding_generation_duration = _noop
     feature_flag_evaluation_total = _noop
-    embedding_null_rate = _noop
-    recommendation_requests_total = _noop
     pipeline_events_total = _noop
 
 

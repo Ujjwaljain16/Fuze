@@ -8,7 +8,6 @@ from worker import ALLOWED_QUEUES
 def test_allowed_queues():
     assert 'default' in ALLOWED_QUEUES
     assert 'high' in ALLOWED_QUEUES
-    assert 'background_analysis' in ALLOWED_QUEUES
     assert 'invalid_queue' not in ALLOWED_QUEUES
 
 
