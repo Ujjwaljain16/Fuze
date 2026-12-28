@@ -1,9 +1,11 @@
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 
 from scrapers import source_adapters as sa
+from scrapers.safe_http import SafeResponse
 
 
 def _resp(json_data=None, text="", content=b""):
@@ -154,8 +156,8 @@ def test_youtube_page_errors_still_return_oembed_data():
     assert c.author == "Rick Astley" and c.description is None
 
 
-@pytest.mark.parametrize("url", ["https://www.youtube.com/@RickAstleyYT", "https://www.youtube.com/watch?v=short",
-                                 "https://www.youtube.com/playlist?list=PL123"])
+@pytest.mark.parametrize("url", ["https://www.youtube.com/watch?v=short", "https://www.youtube.com/clip/Ugkx",
+                                 "https://www.youtube.com/feed/subscriptions"])
 def test_youtube_non_video_urls_fall_back(url):
     with patch.object(sa, "_get") as get:
         assert sa.fetch_from_source(url) is None
@@ -560,3 +562,118 @@ def test_the_title_and_author_of_a_linkedin_post_are_normalized_too(linkedin_fet
     content = sa.fetch_from_source(_POST_URL)
     assert content.title == "GitHub tips"
     assert content.author == "Jane Doe"
+
+
+# --- Links to one thing inside a site ---------------------------------------------------------
+
+def _file(content, headers=None, status=200):
+    return SafeResponse(url="", status_code=status, headers=headers or {}, content=content)
+
+
+def test_a_link_to_one_github_file_gives_that_file_not_the_readme():
+    with patch.object(sa, "_get", return_value=_file(b"[project]\nname = 'Flask'")) as get:
+        c = sa.fetch_from_source("https://github.com/pallets/flask/blob/feat/x/pyproject.toml#L3")
+    get.assert_called_once_with("https://raw.githubusercontent.com/pallets/flask/feat/x/pyproject.toml")
+    assert "name = 'Flask'" in c.text and c.title == "pyproject.toml · pallets/flask"
+    assert c.canonical_url == "https://github.com/pallets/flask/blob/feat/x/pyproject.toml"
+
+
+def test_a_github_notebook_is_its_cells_without_their_outputs():
+    notebook = {"cells": [{"cell_type": "markdown", "source": ["# Arrays\n", "How they work"]},
+                          {"cell_type": "code", "source": ["import numpy"], "outputs": [{"data": "iVBORw0KGgo"}]}]}
+    with patch.object(sa, "_get", return_value=_file(json.dumps(notebook).encode())):
+        c = sa.fetch_from_source("https://github.com/a/b/blob/main/x.ipynb")
+    assert "# Arrays\nHow they work" in c.text and "import numpy" in c.text and "iVBOR" not in c.text
+
+
+def test_an_image_on_github_and_a_pages_own_text_are_left_to_the_page_reader():
+    with patch.object(sa, "_get", return_value=_file(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")):
+        assert sa.fetch_from_source("https://github.com/a/b/blob/main/logo.png") is None
+    with patch.object(sa, "_get") as get:
+        assert sa.fetch_from_source("https://github.com/a/b/releases/tag/v1") is None
+        assert sa.fetch_from_source("https://github.com/a/b/discussions/12") is None
+        assert sa.fetch_from_source("https://github.com/a/b/compare/v1...v2") is None
+    get.assert_not_called()
+
+
+_CHANNEL = """<html><head><meta property="og:title" content="Fireship">
+<meta property="og:description" content="Code tutorials"></head><script>
+{"lockupMetadataViewModel":{"title":{"content":"Rust \\u0026 \\"Go\\" in 100 seconds"}}},
+{"lockupMetadataViewModel":{"title":{"content":"Rust \\u0026 \\"Go\\" in 100 seconds"}}}</script></html>"""
+
+
+@pytest.mark.parametrize("url,kind", [
+    ("https://www.youtube.com/@fireship", "channel"), ("https://www.youtube.com/@fireship/videos", "channel"),
+    ("https://www.youtube.com/c/Fireship", "channel"), ("https://www.youtube.com/user/fireship", "channel"),
+    ("https://www.youtube.com/playlist?list=PLx", "playlist")])
+def test_a_youtube_channel_or_playlist_keeps_its_description_and_videos(url, kind):
+    with patch("scrapers.robots_manager.RobotsManager.can_fetch", return_value=True), \
+            patch.object(sa, "_get", return_value=_file(_CHANNEL.encode())):
+        c = sa.fetch_from_source(url)
+    assert c.title == "Fireship" and c.raw == {"type": kind, "videos_listed": 1}
+    assert "Code tutorials" in c.text and '- Rust & "Go" in 100 seconds' in c.text
+
+
+def test_a_youtube_channel_is_not_read_when_robots_disallow_it():
+    with patch("scrapers.robots_manager.RobotsManager.can_fetch", return_value=False), patch.object(sa, "_get") as get:
+        assert sa.fetch_from_source("https://www.youtube.com/@fireship") is None
+    get.assert_not_called()
+
+
+_DOC = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
+
+
+@pytest.mark.parametrize("url,address", [
+    (f"https://docs.google.com/document/d/{_DOC}/edit?usp=sharing", f"document/d/{_DOC}/export?format=txt"),
+    (f"https://docs.google.com/document/u/0/d/{_DOC}/mobilebasic", f"document/d/{_DOC}/export?format=txt"),
+    (f"https://docs.google.com/spreadsheets/d/{_DOC}/edit#gid=42", f"spreadsheets/d/{_DOC}/export?format=csv&gid=42"),
+    (f"https://docs.google.com/presentation/d/{_DOC}/edit", f"presentation/d/{_DOC}/export/txt")])
+def test_a_shared_google_document_is_read_as_text(url, address):
+    answer = _file("\ufeffMeeting notes".encode(), {"Content-Type": "text/plain; charset=utf-8", "Content-Disposition":
+                   "attachment; filename=\"Plan.txt\"; filename*=UTF-8''Q3%20plan%20v1.2.txt"})
+    with patch.object(sa, "safe_get", return_value=answer) as get:
+        c = sa.fetch_from_source(url)
+    assert get.call_args.args[0] == f"https://docs.google.com/{address}"
+    assert (c.title, c.text) == ("Q3 plan v1.2", "Meeting notes")
+
+
+@pytest.mark.parametrize("answer", [_file(b"", status=404), _file(b"", status=401),
+                                    _file(b"<title>Sign in</title>", {"Content-Type": "text/html; charset=utf-8"})])
+def test_a_private_google_document_is_unavailable_and_the_sign_in_page_is_not_stored(answer):
+    with patch.object(sa, "safe_get", return_value=answer), pytest.raises(sa.SourceUnavailable) as e:
+        sa.fetch_from_source(f"https://docs.google.com/document/d/{_DOC}/edit")
+    assert e.value.gone
+
+
+@pytest.mark.parametrize("url,endpoint", [
+    ("https://vimeo.com/76979871", "https://vimeo.com/api/oembed.json"),
+    ("https://open.spotify.com/track/4cOd", "https://open.spotify.com/oembed"),
+    ("https://in.pinterest.com/pin/99/", "https://www.pinterest.com/oembed.json"),
+    ("https://www.pinterest.co.uk/pin/99/", "https://www.pinterest.com/oembed.json")])
+def test_media_sites_are_named_by_their_oembed_answer(url, endpoint):
+    data = {"title": "New player", "author_name": "Staff", "description": "What changed", "provider_name": "Vimeo"}
+    with patch.object(sa, "_get", return_value=_resp(data)) as get:
+        c = sa.fetch_from_source(url)
+    assert get.call_args.args[0] == endpoint and get.call_args.kwargs["params"]["url"] == url
+    assert c.title == "New player" and c.text == "Vimeo: New player by Staff\n\nWhat changed"
+
+
+def test_a_site_that_only_looks_like_pinterest_is_an_ordinary_page():
+    assert sa.adapter_for("https://pinterest.com.evil.example/pin/9") is None
+    assert sa.adapter_for("https://notpinterest.com/pin/9") is None
+
+
+def test_a_short_link_is_read_like_the_page_it_leads_to():
+    from scrapers.acquisition_engine import ContentAcquisitionEngine
+    from scrapers.models import FetchMetadata, RawFetchResult
+    short, target = "https://bit.ly/abc", "https://vimeo.com/76979871"
+    landed = RawFetchResult(url=short, final_url=target, http_status=403, headers={}, raw_content=b"bot check",
+                            fetch_metadata=FetchMetadata("HTTP", 1, 403, redirected=True))
+    engine = ContentAcquisitionEngine()
+    with patch("scrapers.acquisition_engine.is_safe_url", return_value=True), \
+            patch.object(engine.robots_manager, "can_fetch", return_value=True), \
+            patch.object(engine.rate_limiter, "acquire", return_value=(True, 0)), \
+            patch.object(engine.fetchers["HTTP"], "fetch", return_value=landed), \
+            patch.object(sa, "_get", return_value=_resp({"title": "New player", "author_name": "Staff"})):
+        doc = engine.acquire_and_normalize(short)
+    assert doc.outcome == "ok" and doc.url == short and doc.metadata.title == "New player"
