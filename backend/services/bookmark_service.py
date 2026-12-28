@@ -7,6 +7,7 @@ from sqlalchemy import func, text
 from core.logging_config import get_logger
 from models import SavedContent
 from scrapers.source_adapters import known_instagram_post
+from services.content_profile import remove_profile
 from services.page_queue import DESCRIBE
 from uow.unit_of_work import UnitOfWork
 from core.events import BookmarkCreated, BookmarkDeleted
@@ -178,6 +179,10 @@ class BookmarkService:
         bookmark.notes = notes
         bookmark.embedding_status = 'PENDING'
         bookmark.analysis_status = 'PENDING'
+        if not notes.strip() and not bookmark.extracted_text:
+            # Nothing is left to describe, so no analysis would replace the one made from the old note.
+            bookmark.analysis_status = 'SKIPPED'
+            remove_profile(self.uow.session, bookmark.id)
         return bookmark.scrape_status != 'PENDING'
 
     def delete_bookmark(self, bookmark: SavedContent):
