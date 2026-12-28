@@ -38,7 +38,7 @@ describe('Landing page', () => {
     const { container } = renderLanding()
     const marks = container.querySelectorAll('mark')
     expect(marks).toHaveLength(1)
-    expect(marks[0]).toHaveTextContent(/cache pages/)
+    expect(marks[0]).toHaveTextContent(/remove the container/)
   })
 
   it('sends a visitor to sign up', () => {

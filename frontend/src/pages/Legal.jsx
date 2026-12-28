@@ -25,7 +25,7 @@ const LegalPage = ({ title, children }) => {
           Fuze
         </Link>
         <h1 className="mt-8 text-heading font-semibold tracking-[-0.01em]">{title}</h1>
-        <p className="mt-1 text-small text-faint">Last changed 27 December 2026</p>
+        <p className="mt-1 text-small text-faint">Last changed 28 December 2026</p>
         {children}
       </div>
     </div>
@@ -53,7 +53,8 @@ export function Privacy() {
       <Section title="The browser extension">
         <p>
           The extension reads a page&apos;s text only when you save that page with it, and sends the address, title and text to
-          Fuze. That includes pages behind a login, so save those only if you want their text stored.
+          Fuze. That includes pages behind a login, so save those only if you want their text stored. The one exception is
+          transcripts for phone saves, if you turn them on: see above.
         </p>
         <p>
           While you are signed in, it also sends the address, title and folder name of each new bookmark you make in Chrome,
@@ -66,6 +67,7 @@ export function Privacy() {
           <li><strong>Google Gemini</strong> gets page text, Reel videos, the links of YouTube videos, projects and your questions, to describe pages and write answers. On Google&apos;s free plan, Google may use this to improve its products, and people there may read it. See <Out href="https://ai.google.dev/gemini-api/terms">Google&apos;s terms</Out>. Don&apos;t save anything confidential.</li>
           <li><strong>Supabase</strong> hosts the database (in the United States) and handles Google sign-in.</li>
           <li><strong>Hugging Face, Northflank and Upstash</strong> run the servers, the video reader and the cache.</li>
+          <li><strong>Jina AI and the Internet Archive</strong> get the address of a page that Fuze can&apos;t read by itself, to fetch its text.</li>
           <li><strong>Vercel</strong> hosts this website and counts page views without cookies. It gets the page&apos;s address without anything you saved or searched for.</li>
           <li><strong>Google Fonts</strong> delivers fonts, and sees your IP address.</li>
           <li><strong>GitHub</strong> keeps encrypted backups. <strong>Sentry</strong> may get a report when something breaks.</li>
