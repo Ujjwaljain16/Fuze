@@ -87,7 +87,7 @@ NEW_PASSWORD = 'a-new-password-1'
 
 
 def _google(account_email, user_id=None, **identity):
-    data = {'email': account_email, 'email_verified': True, **identity}
+    data = {'sub': f'sub-{account_email}', 'email': account_email, 'email_verified': True, **identity}
     return {'id': user_id or f'google-{account_email}', 'email': account_email, 'email_confirmed_at': CONFIRMED,
             'identities': [{'provider': 'google', 'identity_data': data}]}
 
@@ -139,7 +139,23 @@ def test_a_reset_replaces_the_google_account_connected_before(client, app, test_
     assert _oauth(client, _google(test_user['email'])).status_code == 409
     assert _reset(client, _google(test_user['email'])).status_code == 200
     assert _oauth(client, _google(test_user['email'])).json['user']['id'] == test_user['id']
-    assert _oauth(client, _google(test_user['email'], f"before-{test_user['id']}")).status_code == 409
+    assert _oauth(client, _google(test_user['email'], f"before-{test_user['id']}", sub='another-google-account')).status_code == 409
+
+
+def test_google_sign_in_survives_a_new_supabase_project(client, app):
+    """Moving to another project gave the same Google account a new Supabase id, and its owner could not get in."""
+    from models import User, db
+    email = 'moved@example.com'
+    user_id = _oauth(client, _google(email, 'id-in-first-project')).json['user']['id']
+    assert _oauth(client, _google(email, 'id-in-second-project')).json['user']['id'] == user_id
+    assert _oauth(client, _google(email, 'id-in-third-project', sub='another-google-account')).status_code == 409
+
+    with app.app_context():
+        db.session.get(User, user_id).provider_user_id = 'id-in-second-project'  # as accounts were stored before
+        db.session.commit()
+    db.session.remove()
+    for project in ('second', 'third'):
+        assert _oauth(client, _google(email, f'id-in-{project}-project')).json['user']['id'] == user_id
 
 
 @pytest.mark.parametrize('change', [
