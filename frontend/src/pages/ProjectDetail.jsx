@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { ChevronLeft, ListPlus, Plus } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import api, { getApiErrorMessage } from '../services/api'
+import api, { getApiErrorCode, getApiErrorMessage } from '../services/api'
 import { clearContextCaches } from '../services/contextCache'
 import { Button } from '../components/ui/Button'
 import { cx, focusRing } from '../components/ui/classes'
@@ -12,6 +12,8 @@ import { FormField, SelectField, TextAreaField, TextField } from '../components/
 import { EmptyState, Skeleton, SkeletonRows } from '../components/ui/States'
 import TaskItem from '../components/projects/TaskItem'
 
+// The server tries a slow model more than once before it gives up.
+const SUGGEST_TIMEOUT_MS = 120000
 const EMPTY_SUBTASK = { title: '', description: '' }
 
 const ProjectDetail = () => {
@@ -96,7 +98,7 @@ const ProjectDetail = () => {
         project_id: parseInt(id),
         project_description: project.description,
         skill_level: skillLevel,
-      })
+      }, { timeout: SUGGEST_TIMEOUT_MS })
 
       if (response.data.success) {
         const n = response.data.tasks.length
@@ -109,7 +111,16 @@ const ProjectDetail = () => {
       }
     } catch (err) {
       console.error('Error generating AI tasks:', err)
-      error(getApiErrorMessage(err, "Couldn't suggest tasks. Try again."))
+      // Every answer from Fuze has a code. Without one it may still be working, and asking again adds more tasks.
+      const code = getApiErrorCode(err)
+      if (!code || code === 'ai_breakdown_running') {
+        setShowAITaskModal(false)
+        clearContextCaches()
+        fetchTasks()
+      }
+      error(code
+        ? getApiErrorMessage(err, "Couldn't suggest tasks. Try again.")
+        : 'No answer yet. The tasks may still be added, so check the list in a minute before you ask again.')
     } finally {
       setAiGenerating(false)
     }
