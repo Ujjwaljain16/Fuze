@@ -227,6 +227,7 @@ def login():
 
             # Timing-safe: always run bcrypt even when user not found
             if not user:
+                uow.release()
                 _constant_time_fail(password)
                 return error_response('invalid_credentials', 'Invalid credentials', 401)
 
@@ -238,11 +239,14 @@ def login():
             locked = user.account_locked_until and user.account_locked_until > now
             if locked or login_throttle.client_blocked(user.id, client):
                 logger.warning(f"Login blocked: user_id={user.id} account_locked={bool(locked)}")
+                uow.release()
                 _constant_time_fail(password)
                 return error_response('invalid_credentials', 'Invalid credentials', 401)
 
-            # Password verification
-            if not auth_service.verify_password(user.password_hash, password):
+            # A burst of logins must not hold every connection while the passwords are checked.
+            password_hash = user.password_hash
+            uow.release()
+            if not auth_service.verify_password(password_hash, password):
                 throttled = login_throttle.record_client_failure(user.id, client)
                 lockout_data = auth_service.record_failed_login(
                     user, lock_after=login_throttle.ACCOUNT_LIMIT_WITH_CLIENT_THROTTLE if throttled

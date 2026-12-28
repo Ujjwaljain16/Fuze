@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -45,6 +46,10 @@ class TokenFamilyRepository:
         family.revoked_reason = reason
         family.last_used_at = func.now()
         return True
+
+    def delete_unused_since(self, cutoff: datetime) -> int:
+        """Delete the sessions last used before `cutoff`; returns how many."""
+        return self.session.query(TokenFamily).filter(TokenFamily.last_used_at < cutoff).delete(synchronize_session=False)
 
     def update_current_jti(self, family_id: str, jti: str) -> bool:
         """
