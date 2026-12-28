@@ -40,8 +40,11 @@ export const unreadableNote = (bookmark) => {
     const who = site ? site.name : 'This site'
     return `${who} doesn't allow automated reading, so Fuze couldn't read this page. ${WHAT_TO_DO}`
   }
-  if (bookmark.scrape_status === 'FAILED') {
-    return `Fuze couldn't read this page; it may need a login or may be gone. ${WHAT_TO_DO}`
+  if (bookmark.scrape_status === 'FAILED' || bookmark.scrape_status === 'BLOCKED') {
+    return `Fuze couldn't read this page; it may be private, need a login or be gone. ${WHAT_TO_DO}`
+  }
+  if (bookmark.scrape_status === 'SUCCESS') {
+    return `Fuze opened this page but found no text on it. ${WHAT_TO_DO}`
   }
   return null
 }
