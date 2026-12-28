@@ -484,6 +484,7 @@ def delete_bookmark(bookmark_id):
         
     # Invalidate caches using comprehensive cache invalidation service (outside UoW)
     cache_invalidator.after_content_delete(bookmark_id_for_cache, user_id_for_cache)
+    bump_lists_version(user_id)  # now, for the list this page is about to load
     
     return jsonify({'message': 'Bookmark deleted'}), 200
 

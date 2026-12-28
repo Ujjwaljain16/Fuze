@@ -24,6 +24,19 @@ def test_delete_all_clears_the_import_dedupe_cache_immediately(client, auth_head
     invalidate.assert_called_once_with(test_user['id'])
 
 
+def test_a_deleted_bookmark_is_gone_from_the_list_before_the_background_work_runs(app, client, auth_headers, test_user):
+    from models import SavedContent, db
+    with app.app_context():
+        bookmark = SavedContent(user_id=test_user['id'], url='https://example.com/gone', title='Gone')
+        db.session.add(bookmark)
+        db.session.commit()
+        bookmark_id = bookmark.id
+    before = cache_keys.bookmarks_page(test_user['id'], 1, 20, '', '')
+    with patch('services.cache_invalidation_service._dispatch_async'):
+        assert client.delete(f'/api/bookmarks/{bookmark_id}', headers=auth_headers).status_code == 200
+    assert cache_keys.bookmarks_page(test_user['id'], 1, 20, '', '') != before
+
+
 def test_invalidation_from_rq_jobs_runs_inline():
     """RQ work horses exit with os._exit(): background-thread invalidations never ran."""
     from services import cache_invalidation_service as cis
