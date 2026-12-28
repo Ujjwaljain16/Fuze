@@ -67,8 +67,7 @@ class TestAPIIntegration:
                                      'technologies': 'Python'
                                  },
                                  headers=headers)
-        # May return 200 or 404 depending on content
-        assert rec_response.status_code in [200, 404]
+        assert rec_response.status_code == 200
     
     def test_bookmark_to_recommendation_flow(self, client, test_user, app):
         """Test flow from saving bookmark to getting recommendations"""

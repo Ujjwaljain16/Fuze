@@ -33,11 +33,8 @@ class TestSearch:
                 'limit': 10
             }, headers=auth_headers)
             
-            # May return 200 with results or 404 if no matches
-            assert response.status_code in [200, 404]
-            if response.status_code == 200:
-                data = response.json
-                assert 'results' in data or 'bookmarks' in data
+            assert response.status_code == 200
+            assert 'results' in response.json
     
     def test_semantic_search_empty_query(self, client, auth_headers):
         """Test semantic search with empty query"""
