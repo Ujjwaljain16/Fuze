@@ -4,8 +4,9 @@
 
 ### A personal knowledge base for everything you save.
 
-Save content from the web, search by meaning, ask questions with
-source citations, and rediscover useful resources while working on projects.
+Save pages, Instagram Reels and YouTube videos, search them by meaning,
+ask questions with source citations, and rediscover useful resources
+while working on projects.
 
 [![Backend CI](https://github.com/Ujjwaljain16/Fuze/actions/workflows/backend-ci.yml/badge.svg)](https://github.com/Ujjwaljain16/Fuze/actions/workflows/backend-ci.yml)
 [![Frontend CI](https://github.com/Ujjwaljain16/Fuze/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/Ujjwaljain16/Fuze/actions/workflows/frontend-ci.yml)
@@ -83,6 +84,8 @@ Search by meaning: the sentences of each result that share words with the query 
 ### Save content from anywhere
 
 - Save webpages using the Chrome extension.
+- Save public Instagram Reels and find them by what is said and shown in them, also in English when the speech is not.
+- Save YouTube videos with their transcript (from the extension) or timed notes on the whole video.
 - Import existing Chrome bookmarks.
 - Capture supported LinkedIn posts and articles.
 - Install Fuze as a Progressive Web App.
@@ -526,6 +529,7 @@ The reference deployment uses the following infrastructure.
 |---|---|
 | Frontend | Vercel |
 | Backend | Hugging Face Spaces — Docker SDK |
+| Worker for sites the Space can't reach (Instagram, YouTube, Telegram) | Northflank |
 | PostgreSQL and pgvector | Supabase |
 | Redis | Upstash |
 
@@ -553,7 +557,8 @@ is available in [`deploy/`](deploy/).
 - [x] Background processing and job reconciliation
 - [x] Reduce cross-region database latency
 - [ ] Benchmark question answering on the live deployment
-- [ ] Measure throughput under sustained concurrent load
+- [x] Load-test the production server setup with 200 simulated people
+- [x] Read Instagram Reels and YouTube videos
 
 ## Documentation
 
