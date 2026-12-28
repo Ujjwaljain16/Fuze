@@ -17,6 +17,7 @@ from flask_jwt_extended import (
 )
 from sqlalchemy.exc import IntegrityError
 import bcrypt
+from flask_limiter.util import get_remote_address
 
 from models import TokenFamily, User
 from uow.unit_of_work import UnitOfWork
@@ -64,7 +65,7 @@ def validate_email(email: str) -> bool:
 # ---------------------------------------------------------------------------
 
 @auth_bp.route('/check-username', methods=['POST'])
-@limiter.limit("30 per minute")
+@limiter.limit("30 per minute", key_func=get_remote_address)
 def check_username():
     """Fast username availability check endpoint"""
     try:
@@ -108,10 +109,11 @@ def check_username():
         return error_response('internal_error', 'Service temporarily unavailable', 500, available=False)
 
 
-# Sign-up and login are counted per address, which a whole college or office can share. Guessing passwords is
+# Sign-up and login are counted per address, even with a token: otherwise every account would bring a new allowance.
+# A whole college or office can share an address, so the limits are generous. Guessing passwords is
 # stopped per account by core.login_throttle.
 @auth_bp.route('/register', methods=['POST'])
-@limiter.limit("60 per hour")
+@limiter.limit("60 per hour", key_func=get_remote_address)
 def register():
     """Production-grade registration endpoint with validation and rate limiting"""
     try:
@@ -197,7 +199,7 @@ def verify_token():
 
 
 @auth_bp.route('/login', methods=['POST'])
-@limiter.limit("50 per 15 minutes")
+@limiter.limit("50 per 15 minutes", key_func=get_remote_address)
 def login():
     """Production-grade login with timing-safe auth, account lockout, and token families."""
     start_time = time.time()
@@ -225,6 +227,7 @@ def login():
 
             # Timing-safe: always run bcrypt even when user not found
             if not user:
+                uow.release()
                 _constant_time_fail(password)
                 return error_response('invalid_credentials', 'Invalid credentials', 401)
 
@@ -236,11 +239,14 @@ def login():
             locked = user.account_locked_until and user.account_locked_until > now
             if locked or login_throttle.client_blocked(user.id, client):
                 logger.warning(f"Login blocked: user_id={user.id} account_locked={bool(locked)}")
+                uow.release()
                 _constant_time_fail(password)
                 return error_response('invalid_credentials', 'Invalid credentials', 401)
 
-            # Password verification
-            if not auth_service.verify_password(user.password_hash, password):
+            # A burst of logins must not hold every connection while the passwords are checked.
+            password_hash = user.password_hash
+            uow.release()
+            if not auth_service.verify_password(password_hash, password):
                 throttled = login_throttle.record_client_failure(user.id, client)
                 lockout_data = auth_service.record_failed_login(
                     user, lock_after=login_throttle.ACCOUNT_LIMIT_WITH_CLIENT_THROTTLE if throttled
@@ -615,7 +621,7 @@ def _fetch_supabase_user(access_token):
 
 
 @auth_bp.route('/supabase-oauth', methods=['POST'])
-@limiter.limit("20 per minute")
+@limiter.limit("20 per minute", key_func=get_remote_address)
 def supabase_oauth():
     """Exchange a Supabase OAuth access token for a local application session."""
     try:
@@ -646,7 +652,7 @@ def supabase_oauth():
 
 
 @auth_bp.route('/reset-password', methods=['POST'])
-@limiter.limit("5 per 15 minutes")
+@limiter.limit("5 per 15 minutes", key_func=get_remote_address)
 def reset_password():
     """Set a new password after signing in to Google with the account's email. Ends every session and starts one."""
     try:
@@ -667,6 +673,8 @@ def reset_password():
         from core import cache_keys
         from utils.redis_utils import redis_cache
         redis_cache.delete_cache(cache_keys.profile(user_data['id']))
+        from services.multi_user_api_manager import api_manager
+        api_manager.forget_cached_key(user_data['id'])
         from core import login_throttle
         login_throttle.clear_client_failures(user_data['id'], request.remote_addr or 'unknown')
         logger.info(f"Password reset with Google: user={user_data['id']}")

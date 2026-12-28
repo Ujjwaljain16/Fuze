@@ -25,7 +25,7 @@ def _oauth(client, payload):
 
 def test_pre_registered_password_account_is_not_taken_over(client, test_user):
     """Attacker registers the victim's email with a password; the victim then uses Google."""
-    response = _oauth(client, {'id': 'google-victim', 'email': test_user['email'], 'email_confirmed_at': CONFIRMED})
+    response = _oauth(client, _google(test_user['email'], 'google-victim'))
     assert response.status_code == 409
     assert response.json['error'] == 'account_link_required'
     assert 'access_token' not in response.json
@@ -36,8 +36,20 @@ def test_unverified_provider_email_is_rejected(client):
     assert response.status_code == 403
 
 
+def test_a_confirmed_address_without_google_opens_no_account(client, login_headers, test_user):
+    """Supabase can confirm any address on a password sign-up, so its word alone proves nothing."""
+    payload = {**_google('victim@example.com'),
+               'identities': [{'provider': 'email', 'identity_data': {'email': 'victim@example.com', 'email_verified': True}}]}
+    assert _oauth(client, payload).status_code == 403
+
+    payload = {**_google(test_user['email']), 'identities': []}
+    with _supabase_returns(payload):
+        linked = client.post('/api/auth/link-oauth', json={'access_token': 'supa-token'}, headers=login_headers)
+    assert linked.status_code == 403
+
+
 def test_new_google_user_is_created_then_signs_back_in(client):
-    payload = {'id': 'google-new', 'email': 'brand-new@example.com', 'email_confirmed_at': CONFIRMED}
+    payload = _google('brand-new@example.com', 'google-new')
     first = _oauth(client, payload)
     second = _oauth(client, payload)
     assert first.status_code == 200 and second.status_code == 200
@@ -46,7 +58,7 @@ def test_new_google_user_is_created_then_signs_back_in(client):
 
 
 def test_owner_links_google_after_signing_in_with_password(client, login_headers, test_user):
-    payload = {'id': 'google-owner', 'email': test_user['email'], 'email_confirmed_at': CONFIRMED}
+    payload = _google(test_user['email'], 'google-owner')
     with _supabase_returns(payload):
         linked = client.post('/api/auth/link-oauth', json={'access_token': 'supa-token'}, headers=login_headers)
     assert linked.status_code == 200
@@ -57,7 +69,7 @@ def test_owner_links_google_after_signing_in_with_password(client, login_headers
 
 
 def test_link_rejects_a_google_account_with_another_email(client, login_headers):
-    payload = {'id': 'google-other', 'email': 'someone-else@example.com', 'email_confirmed_at': CONFIRMED}
+    payload = _google('someone-else@example.com', 'google-other')
     with _supabase_returns(payload):
         response = client.post('/api/auth/link-oauth', json={'access_token': 'supa-token'}, headers=login_headers)
     assert response.status_code == 403
@@ -100,6 +112,21 @@ def test_the_owner_of_the_email_resets_the_password_and_every_session_ends(clien
     assert refresh == [401, 200]
     assert _login(client, test_user['email'], test_user['password']).status_code == 401
     assert _login(client, test_user['email'], NEW_PASSWORD).status_code == 200
+
+
+@pytest.mark.parametrize('connected_before,kept', [('google-{email}', True), ('someone-else', False), (None, False)])
+def test_a_reset_keeps_the_gemini_key_only_for_the_same_google_account(client, app, test_user, connected_before, kept):
+    from models import User, db
+    with app.app_context():
+        user = db.session.get(User, test_user['id'])
+        user.provider_user_id = connected_before and connected_before.format(email=test_user['email'])
+        user.user_metadata = {'api_key': {'encrypted': 'x'}, 'other': 1}
+        db.session.commit()
+    db.session.remove()  # the suite's shared session still holds the user as it was
+    assert _reset(client, _google(test_user['email'])).status_code == 200
+    with app.app_context():
+        metadata = db.session.get(User, test_user['id']).user_metadata
+    assert ('api_key' in metadata, metadata['other'], metadata['password_set']) == (kept, 1, True)
 
 
 def test_a_reset_replaces_the_google_account_connected_before(client, app, test_user):

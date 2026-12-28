@@ -71,7 +71,7 @@ Few tests carry a marker, so `-m` is not a way to run the whole suite in parts.
 - `APP_ENV=testing` is forced (unset would mean production)
 - `DATABASE_URL`, `REDIS_URL` and `SENTRY_DSN` from a local `.env` are overridden before
   anything is imported, so the suite cannot reach production services. Redis defaults to
-  `redis://127.0.0.1:6379/15` (`TEST_REDIS_URL` overrides); `test_live_events.py` uses
+  `redis://127.0.0.1:56379/15` (`TEST_REDIS_URL` overrides); `test_live_events.py` uses
   `LIVE_REDIS_URL` (default `redis://localhost:56379/14`)
 - No real LLM is reachable: the `LLM_*` variables are forced to empty/`gemini`, and the
   reader and archive acquisition tiers are switched off

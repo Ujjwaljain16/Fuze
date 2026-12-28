@@ -179,7 +179,7 @@ One SQLAlchemy engine per process, configured by `utils/unified_config.py` (the 
 | `pool_size` | 3 (`DB_POOL_SIZE`) | 2 (`DB_WORKER_POOL_SIZE`) |
 | `max_overflow` | 2 (`DB_MAX_OVERFLOW`) | 1 (`DB_WORKER_MAX_OVERFLOW`) |
 
-Also: `pool_recycle` 300 s, `pool_timeout` 20 s, connect timeout 5 s, `statement_timeout` 15 s (set per
+Also: `pool_recycle` 3600 s, `pool_timeout` 20 s, connect timeout 5 s, `statement_timeout` 15 s (set per
 connection, so it works through Supabase's pooler), `sslmode=require` in production, and a ping only after a
 connection has been idle (`DB_PING_IDLE_SECONDS`, default 15; `utils/db_pool.py`). All processes share the
 pooler's connection limit; see the budget in [OPERATIONS.md](OPERATIONS.md).
@@ -334,7 +334,6 @@ Flask blueprints, all behind JWT validation, input validation and rate limiting:
 | recommendations, feedback | `/api/recommendations` |
 | search, ask | `/api/search`, `/api/ask` |
 | dashboard, profile, events (SSE) | `/api/dashboard`, `/api`, `/api` |
-| linkedin | registered when available |
 
 Health: `/health/liveness` (no dependencies; the Docker `HEALTHCHECK`), `/health/readiness` (503 unless the
 database, Redis and a schema at this build's Alembic head are ready), and `/api/health` (public up/down only).
@@ -394,7 +393,8 @@ runs:
   connections after fork). `post_fork` calls `psycogreen.patch_psycopg()` so Postgres waits yield, and sets one
   torch thread per worker; CPU-bound work (query embedding, bcrypt) runs on gevent's thread pool
   (`utils/cooperative.py`).
-- **RQ workers** for the `default` and `high` queues.
+- **RQ workers** for the `default` and `high` queues, and the **page worker**. The `instagram` queue's worker runs on
+  another host.
 
 The Space deploys only after Backend CI passes on that commit. The frontend is deployed on Vercel. Backups,
 rollback, secrets, keep-alives and the database connection budget are in [OPERATIONS.md](OPERATIONS.md);

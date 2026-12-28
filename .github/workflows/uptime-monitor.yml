@@ -57,8 +57,16 @@ jobs:
             schema=$(jq -r '.schema // empty' <<<"$body" 2>/dev/null || true)
             echo "attempt $attempt: stage=$stage readiness=$code schema=${schema:-?}"
             if [ "$code" = "200" ] && [ "$schema" = "current" ]; then
-              state=up
-              break
+              # A stopped worker leaves saves unread while every page still loads.
+              stopped=$(curl -sS --max-time 20 "${SPACE_URL%/}/health/workers" 2>/dev/null | jq -r '(.stopped // []) | join(", ")' 2>/dev/null || true)
+              if [ -z "$stopped" ]; then
+                state=up
+                break
+              fi
+              state=workers
+              echo "attempt $attempt: stopped workers: $stopped"
+            else
+              state=down
             fi
             # Paused and error stages never recover without someone acting; don't wait for them.
             case "$stage" in
@@ -71,6 +79,8 @@ jobs:
           case "$state" in
             up)
               detail="Backend is ready on the current schema (stage $stage)." ;;
+            workers)
+              detail="The site answers, but these background workers have stopped: $stopped. The instagram worker runs on Northflank, the others in the Space. New saves of that kind wait until it is back." ;;
             paused)
               detail="The Hugging Face Space is $stage${hf_error:+ (\"$hf_error\")}. A paused Space does not wake on requests: restart it from the Space settings, or contact HF if it was paused by them." ;;
             error)

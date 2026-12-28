@@ -60,3 +60,36 @@ def test_custom_429_handler(app):
         data = response.json
         assert data['error'] == 'rate_limit_exceeded'
         assert data['retry_after'] == '60'
+
+
+@pytest.fixture
+def limited_app():
+    """The sign-in routes with counting on, which the suite's own app has off."""
+    from flask import Flask
+    from flask_jwt_extended import JWTManager
+    from blueprints.auth import auth_bp
+    from middleware.rate_limiting import limiter
+    small = Flask(__name__)
+    small.config.update(JWT_SECRET_KEY='x' * 48, RATELIMIT_STORAGE_URI='memory://')
+    JWTManager(small)
+    small.register_blueprint(auth_bp)
+    was_enabled, limiter.enabled = limiter.enabled, True
+    limiter.init_app(small)
+    yield small
+    limiter.reset()
+    limiter.enabled = was_enabled
+
+
+@pytest.mark.parametrize('path', ['/api/auth/check-username', '/api/auth/register', '/api/auth/login',
+                                  '/api/auth/supabase-oauth', '/api/auth/reset-password'])
+def test_a_token_brings_no_new_allowance_to_the_signed_out_routes(limited_app, path):
+    """Every account's token used to come with a sign-up limit of its own."""
+    from flask_jwt_extended import create_access_token
+    left = []
+    for user in ('1', '2', '3'):
+        with limited_app.app_context():
+            token = create_access_token(identity=user)
+            response = limited_app.test_client().post(path, json={}, headers={'Authorization': f'Bearer {token}'},
+                                                      environ_base={'REMOTE_ADDR': '203.0.113.9'})
+        left.append(int(response.headers['X-RateLimit-Remaining']))
+    assert left == [left[0], left[0] - 1, left[0] - 2]

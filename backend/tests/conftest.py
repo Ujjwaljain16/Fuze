@@ -39,9 +39,10 @@ os.environ['APP_ENV'] = 'testing'
 
 # .env points at production Upstash; without this the suite writes cache keys and rate-limit
 # counters there and enqueues RQ jobs that a production worker would later run against the real DB.
-os.environ['REDIS_URL'] = os.getenv('TEST_REDIS_URL', 'redis://127.0.0.1:6379/15')
+# Not 6379 either: that is often the developer's own Redis. Name one to use in TEST_REDIS_URL.
+os.environ['REDIS_URL'] = os.getenv('TEST_REDIS_URL', 'redis://127.0.0.1:56379/15')
 os.environ['REDIS_HOST'] = '127.0.0.1'
-os.environ['REDIS_PORT'] = '6379'
+os.environ['REDIS_PORT'] = '56379'
 os.environ['REDIS_DB'] = '15'
 os.environ.pop('REDIS_PASSWORD', None)
 os.environ.pop('REDIS_SSL', None)

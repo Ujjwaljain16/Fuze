@@ -145,6 +145,8 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
 - RQ runs each job in a forked work horse with its own copy of the pool, so while a job runs a
   worker program can hold up to twice its pool (the reconciler thread in the parent plus the horse).
   Budget `2 × 3` per RQ program if the margin is thin: 10 + 12 + 4 = 26.
+- The Instagram worker on the other host is one more RQ program: up to 3 connections, 6 while a job runs. That makes
+  32 in the busiest case, so with this worker set the pooler to 40 rather than 30.
 - Migrations at boot use a separate, short-lived connection (`NullPool`); scripts run by hand
   (`scripts/*.py`) open their own pool too.
 - If the total exceeds the pooler's limit, lower the settings rather than adding gunicorn or RQ processes. A request that can't get a connection waits `DB_POOL_TIMEOUT` (20 s) and then fails.
@@ -157,8 +159,11 @@ total = Σ over processes (pool_size + max_overflow)  must stay below the pooler
   worker still takes new pages from Postgres, but nothing that got stuck is tried again until Redis is back.
 - Once a day the same loop deletes `bookmark_events` rows older than `BOOKMARK_EVENTS_RETENTION_DAYS`
   (default 30, `0` keeps them forever), 5000 rows per statement.
-- `GET /api/health/queue` (with `X-Internal-Token: $INTERNAL_HEALTH_TOKEN`) shows queue depth,
-  failed jobs and active workers.
+- `GET /health/workers` is public and answers 503 with the names of the workers that have stopped. An RQ worker
+  counts as stopped once its entry in Redis is gone (up to about half an hour after it died), the page worker once
+  a save has waited 30 minutes for it. `uptime-monitor.yml` opens an issue when that happens.
+- `GET /api/health/queue` (with `X-Internal-Token: $INTERNAL_HEALTH_TOKEN`) shows depth, failed jobs and active
+  workers of every RQ queue, and what waits in Postgres with the oldest wait of each kind.
 - Useful queries:
 
 ```sql
@@ -202,8 +207,8 @@ For a deployment that should not depend on per-user Gemini keys, set an OpenAI-c
 With it on, all analysis, Ask, intent and explanation calls use it, users are not asked for a Gemini
 key, and the cooldown applies to the provider key: a 429 (using `Retry-After`) or a 402 (empty
 balance) pauses calls instead of failing every bookmark. Users' page text is sent to the provider,
-so use one you trust with it. A partly set configuration (a missing URL, key or model) is reported
-at startup and Fuze stays on Gemini.
+so use one you trust with it. With a partly set configuration (a missing URL, key or model) production
+refuses to start; elsewhere it is reported and Fuze stays on Gemini.
 
 ## Error tracking (Sentry)
 
@@ -313,7 +318,8 @@ uptime check alone uses about 1,500 of the 2,000 free minutes a month: slow it d
 
 Production refuses to start unless `SECRET_KEY` and `JWT_SECRET_KEY` are set, at least 16
 characters and not a known default. `API_KEY_ENCRYPTION_KEY` is optional; when set it gets the same
-checks. Rotating `JWT_SECRET_KEY` signs everyone out.
+checks. A server still running on the value `.env.example` used to give starts, but logs `sample_secret_in_use`.
+Rotating `JWT_SECRET_KEY` signs everyone out.
 
 Users' Gemini keys are stored encrypted. Without `API_KEY_ENCRYPTION_KEY` the encryption key is
 derived from `SECRET_KEY`, so rotating `SECRET_KEY` makes every stored key undecryptable and users
